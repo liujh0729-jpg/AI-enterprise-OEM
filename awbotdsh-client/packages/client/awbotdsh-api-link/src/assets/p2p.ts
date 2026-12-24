@@ -109,7 +109,7 @@ export function createP2PAssetOps(ctx: Context): P2PAssetOps {
       })
       return { fileSha256: manifest.root, version: 1 }
     },
-    download: async (hit, destination) => {
+    download: async (hit, destination, onProgress) => {
       const svc = service()
       if (!svc) return { ok: false, bytes: 0, name: '', error: 'P2P 服务未就绪：请启用「智慧工作」插件' }
       const seeders = (await svc.findAssets(hit.fileSha256, hit.version))
@@ -152,6 +152,7 @@ export function createP2PAssetOps(ctx: Context): P2PAssetOps {
         sources,
         sink: new FilePieceSink(destination, hit.fileSha256),
         concurrency: 4,
+        ...(onProgress ? { onProgress: (state: { completedPieces: number; totalPieces: number }) => onProgress(state.completedPieces, state.totalPieces) } : {}),
       })
       return {
         ok: result.ok,

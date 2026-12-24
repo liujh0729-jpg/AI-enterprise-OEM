@@ -39,7 +39,7 @@ describe('tender row normalization', () => {
     })
     expect(data.project_name).toBe('A')
     expect(data.region).toBe('江苏')
-    expect(data.budget).toBe('')
+    expect(data.budget).toBeNull()
   })
 
   it('parses JSON arrays from fenced or noisy replies', () => {

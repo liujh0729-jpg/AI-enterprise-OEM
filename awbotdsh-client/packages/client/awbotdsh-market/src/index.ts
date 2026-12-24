@@ -218,6 +218,13 @@ async function marketCatalog(cfg: Cfg, refresh = false, offline = false): Promis
 
 const ENV = process.env as Record<string, string | undefined>
 
+/**
+ * 安全检查规则：命中只给出警告，不再拒绝安装。
+ *
+ * 产品原则是「可以报错，但不能拦截」：SKILL.md 里出现 `rm -rf "$TMPDIR"` 这类
+ * 清理临时目录的正常命令也会命中「递归删除」，因此拒绝安装会把正常技能全部挡掉。
+ * 真正的隔离由技能沙箱承担，界面负责把命中的规则明确展示给用户。
+ */
 const SECURITY_RULES: Array<[string, RegExp]> = [
   ['递归删除', /\brm\s+(?:-[a-z]*r[a-z]*f|--recursive\s+--force)\b/i],
   ['下载即执行', /\b(?:curl|wget)\b[^\n]{0,160}\|\s*(?:ba|z|da)?sh\b/i],
@@ -351,10 +358,17 @@ function normalizeZip(files: Record<string, Buffer>): Record<string, Buffer> {
   return out
 }
 
-function scanSkill(content: string): void {
+/**
+ * 扫描技能内容并返回命中的规则标签。
+ * @param content - SKILL.md 文本。
+ * @returns 命中的规则标签；空数组表示没有命中。
+ */
+function scanSkill(content: string): string[] {
+  const hits: string[] = []
   for (const [label, re] of SECURITY_RULES) {
-    if (re.test(content)) throw new Error(`技能未通过安全检查：命中「${label}」`)
+    if (re.test(content)) hits.push(label)
   }
+  return hits
 }
 
 function installedSlugs(cfg: Cfg): Set<string> {
@@ -475,6 +489,8 @@ type ImportedSkill = {
   path: string
   files: number
   filename: string
+  /** 安全检查命中的规则标签；命中只提示，不阻止安装。 */
+  warnings: string[]
 }
 
 function importSkill(cfg: Cfg, rawSlug: unknown, data: unknown, filename?: unknown): ImportedSkill {
@@ -499,7 +515,7 @@ function importSkill(cfg: Cfg, rawSlug: unknown, data: unknown, filename?: unkno
   const entry = files['SKILL.md']
   if (entry === undefined) throw new Error('技能包缺少 SKILL.md')
   const original = entry.toString('utf8')
-  scanSkill(original)
+  const warnings = scanSkill(original)
   const meta = parseSkillMeta(original)
   files['SKILL.md'] = Buffer.from(withSkillSlug(original, slug), 'utf8')
   const root = resolve(skillRoot(cfg))
@@ -520,7 +536,10 @@ function importSkill(cfg: Cfg, rawSlug: unknown, data: unknown, filename?: unkno
     rmSync(staging, { recursive: true, force: true })
     throw error
   }
-  return { imported: true, slug, name: meta.name || slug, path: target, files: Object.keys(files).length, filename: strOf(filename) }
+  return {
+    imported: true, slug, name: meta.name || slug, path: target,
+    files: Object.keys(files).length, filename: strOf(filename), warnings,
+  }
 }
 
 type InstalledSkill = {
@@ -529,6 +548,8 @@ type InstalledSkill = {
   version: string
   path: string
   files: number
+  /** 安全检查命中的规则标签；命中只提示，不阻止安装。 */
+  warnings: string[]
 }
 
 async function installSkill(cfg: Cfg, rawSlug: unknown, version?: unknown): Promise<InstalledSkill> {
@@ -541,7 +562,7 @@ async function installSkill(cfg: Cfg, rawSlug: unknown, version?: unknown): Prom
   const files = normalizeZip(unzip(buf))
   if (!files['SKILL.md']) throw new Error('技能包缺少 SKILL.md')
   const text = files['SKILL.md'].toString('utf8')
-  scanSkill(text)
+  const warnings = scanSkill(text)
   files['SKILL.md'] = Buffer.from(withSkillSlug(text, slug), 'utf8')
   const root = resolve(skillRoot(cfg))
   mkdirSync(root, { recursive: true })
@@ -566,7 +587,7 @@ async function installSkill(cfg: Cfg, rawSlug: unknown, version?: unknown): Prom
   } catch {
     /* 标题元信息写失败不影响技能本身 */
   }
-  return { slug, name: meta.name || slug, version: ver, path: target, files: Object.keys(files).length }
+  return { slug, name: meta.name || slug, version: ver, path: target, files: Object.keys(files).length, warnings }
 }
 
 type SkillRemoval = { removed: boolean; hidden?: boolean }

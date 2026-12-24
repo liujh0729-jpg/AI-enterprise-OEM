@@ -7,8 +7,8 @@ import { bindSnapshotSelector } from '@deepseek-ai/dsh-client-test-runtime'
 import type { ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { SettingsNamespaceView } from '@deepseek-ai/dsh-api-remotes/client'
 import {
-  CATEGORY_KINDS, CategoryDefaultsSection, defaultOf, kindHasDefault, kindLabelKey, profileModelIds,
-  providerGroups, rowModelIds, withoutKind,
+  CATEGORY_KINDS, CategoryDefaultsSection, capabilityOfModelId, defaultOf, groupsForKind, kindHasDefault,
+  kindLabelKey, profileModelIds, providerGroups, rowModelIds, withoutKind,
 } from '../src/client/CategoryDefaultsSection.tsx'
 import type {
   CategoryDefaultsSectionProps, ModelDefaultRef, ModelDefaultsSettings,
@@ -129,7 +129,7 @@ function card(label: string): HTMLElement {
 describe('category default reads', () => {
   it('names every fixed category, with only `other` display-only', () => {
     expect(CATEGORY_KINDS).toEqual([
-      'image', 'video', 'audio', 'music', 'text', 'vision', 'repair', 'embedding', 'enhance', 'other',
+      'image', 'video', 'audio', 'music', 'text', 'vision', 'repair', 'embedding', 'enhance', 'threeD', 'other',
     ])
     for (const kind of CATEGORY_KINDS) {
       expect(en[kindLabelKey(kind)]).toBeTruthy()
@@ -156,6 +156,36 @@ describe('category default reads', () => {
     expect(rowModelIds(state.rows[2]!, state.namespaces)).toEqual([])
     // A route with no settings namespace behind it has no profile to read.
     expect(rowModelIds(providerRow('live', 'Live', '', []), state.namespaces)).toEqual([])
+  })
+
+  it('classifies 3D model ids as `threeD` without pulling image models in', () => {
+    expect(capabilityOfModelId('hy3d-2.1')).toBe('threeD')
+    expect(capabilityOfModelId('hunyuan3d-2')).toBe('threeD')
+    expect(capabilityOfModelId('tripo-v2')).toBe('threeD')
+    expect(capabilityOfModelId('stable-fast-3d')).toBe('threeD')
+    expect(capabilityOfModelId('image-to-3d-v1')).toBe('threeD')
+    expect(capabilityOfModelId('seedream-4.0')).toBe('image')
+    expect(capabilityOfModelId('dall-e-3')).toBe('image')
+    expect(capabilityOfModelId('topaz-upscale')).toBe('enhance')
+    expect(capabilityOfModelId('text-embedding-3-large')).toBe('embedding')
+  })
+
+  it('groups 3D models under the threeD tab only', () => {
+    const groups = [
+      {
+        provider: 'dsh', displayName: 'DSH',
+        models: ['hy3d-2.1', 'hunyuan3d-2', 'tripo-v2', 'seedream-4.0', 'topaz-upscale'],
+      },
+    ]
+    expect(groupsForKind(groups, 'threeD')).toEqual([
+      { provider: 'dsh', displayName: 'DSH', models: ['hy3d-2.1', 'hunyuan3d-2', 'tripo-v2'] },
+    ])
+    expect(groupsForKind(groups, 'image')).toEqual([
+      { provider: 'dsh', displayName: 'DSH', models: ['seedream-4.0'] },
+    ])
+    expect(groupsForKind(groups, 'enhance')).toEqual([
+      { provider: 'dsh', displayName: 'DSH', models: ['topaz-upscale'] },
+    ])
   })
 
   it('reads and removes one category without mutating the published record', () => {
@@ -203,6 +233,28 @@ describe('CategoryDefaultsSection', () => {
     expect(within(text).queryByText('dall-e-3')).toBeNull()
     expect(within(text).getByText(en.inherited)).toBeTruthy()
     expect(within(text).queryByRole('button', { name: `${en.kindText}: ${en.restore}` })).toBeNull()
+  })
+
+  it('shows the 3D model tab and lists only 3D models in it', () => {
+    const state = pageState()
+    state.namespaces.get('llm-pi-ai')!.value = {
+      providers: {
+        openai: { models: [{ id: 'gpt-5' }, 'seedream-4.0', 'hy3d-2.1', 'tripo-v2'] },
+      },
+    }
+    mount(state, settingsForm({ modelDefaults: { threeD: { provider: 'openai', model: 'hy3d-2.1' } } }))
+    expect(screen.getAllByRole('tab')).toHaveLength(CATEGORY_KINDS.length)
+    expect(screen.getByRole('tab', { name: new RegExp(`^${en.kindThreeD}`) })).toBeTruthy()
+    const threeD = openTab(en.kindThreeD)
+    expect(within(threeD).getByText('hy3d-2.1')).toBeTruthy()
+    expect(within(threeD).getByText('tripo-v2')).toBeTruthy()
+    expect(within(threeD).queryByText('seedream-4.0')).toBeNull()
+    expect(within(threeD).queryByText('gpt-5')).toBeNull()
+    expect(within(threeD).getByRole('button', { name: `${en.kindThreeD}: ${en.restore}` })).toBeTruthy()
+    // A 3D model never leaks into the image tab.
+    const image = openTab(en.kindImage)
+    expect(within(image).getByText('seedream-4.0')).toBeTruthy()
+    expect(within(image).queryByText('hy3d-2.1')).toBeNull()
   })
 
   it('shows the display-only bucket without any default action', () => {

@@ -188,6 +188,8 @@ export interface ExcelWorkbook {
   sheets: ExcelSheet[]
   /** 当前活动工作表的 id。 */
   activeSheet: string
+  /** 工作簿级定义名称：名称 → 引用（如 Sheet1!$A$1:$B$10）。 */
+  definedNames?: Record<string, string>
   /** 每次成功落盘的操作轮次，用于前端判断是否过期。 */
   revision: number
   createdAt: string
@@ -198,6 +200,7 @@ export interface ExcelWorkbook {
 export interface XlsxReadResult {
   sheets: ExcelSheet[]
   meta: XlsxMeta
+  definedNames?: Record<string, string>
 }
 
 /** 包级元信息。 */

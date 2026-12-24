@@ -9,6 +9,8 @@ export const zh = {
   allow: '允许',
   allowOnce: '允许一次',
   allowAlways: '始终允许',
+  'answerFailed': '提交审批失败：{reason}',
+  'retry': '重试',
 } satisfies Record<string, string>
 
 /** Approval dictionary key union. */
@@ -23,6 +25,8 @@ export const en = {
   allow: 'Allow',
   allowOnce: 'Allow once',
   allowAlways: 'Always allow',
+  'answerFailed': 'Could not submit the decision: {reason}',
+  'retry': 'Retry',
 } satisfies Record<ApprovalKey, string>
 
 /** Japanese copy, checked against the English keys. */
@@ -34,6 +38,8 @@ export const ja = {
   'allow': '許可',
   'allowOnce': '1 回だけ許可',
   'allowAlways': '常に許可',
+  'answerFailed': '承認を送信できませんでした: {reason}',
+  'retry': '再試行',
 } satisfies Record<keyof typeof en, string>
 
 /** Spanish dictionary, checked against the English keys. */
@@ -45,6 +51,8 @@ export const es = {
   allow: 'Permitir',
   allowOnce: 'permitir una vez',
   allowAlways: 'Permitir siempre',
+  'answerFailed': 'No se pudo enviar la decisión: {reason}',
+  'retry': 'Reintentar',
 } satisfies Record<keyof typeof en, string>
 
 /** French dictionary, checked against the English keys. */
@@ -56,6 +64,8 @@ export const fr = {
   allow: 'Autoriser',
   allowOnce: 'Autoriser une fois',
   allowAlways: 'Toujours autoriser',
+  'answerFailed': 'Impossible d’envoyer la décision : {reason}',
+  'retry': 'Réessayer',
 } satisfies Record<keyof typeof en, string>
 
 /** German dictionary, checked against the English keys. */
@@ -67,6 +77,8 @@ export const de = {
   allow: 'Erlauben',
   allowOnce: 'Einmal zulassen',
   allowAlways: 'Immer zulassen',
+  'answerFailed': 'Entscheidung konnte nicht übermittelt werden: {reason}',
+  'retry': 'Erneut versuchen',
 } satisfies Record<keyof typeof en, string>
 
 /** Russian dictionary, checked against the English keys. */
@@ -78,6 +90,8 @@ export const ru = {
   allow: 'Разрешить',
   allowOnce: 'Разрешить один раз',
   allowAlways: 'Всегда разрешать',
+  'answerFailed': 'Не удалось отправить решение: {reason}',
+  'retry': 'Повторить',
 } satisfies Record<keyof typeof en, string>
 
 /** Portuguese dictionary, checked against the English keys. */
@@ -89,4 +103,6 @@ export const pt = {
   allow: 'Permitir',
   allowOnce: 'Permitir uma vez',
   allowAlways: 'Sempre permitir',
+  'answerFailed': 'Não foi possível enviar a decisão: {reason}',
+  'retry': 'Tentar novamente',
 } satisfies Record<keyof typeof en, string>

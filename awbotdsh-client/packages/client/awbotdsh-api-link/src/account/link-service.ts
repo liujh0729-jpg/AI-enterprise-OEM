@@ -23,12 +23,21 @@ export interface AWBotDSHLinkBinding {
   siteName: string
 }
 
+/** 自动修复请求通道：把一条校验过的错误交给 Agent 执行修复。 */
+export type FixRequester = (input: { module: string; content: string; detail?: string }) => Promise<{ ok: boolean; message: string }>
+
 /** 本机其它插件消费的设备绑定服务。 */
 export interface AWBotDSHLinkService {
   /** 当前激活档案；没有平台地址（本机未绑定）时返回 null。 */
   current(): AWBotDSHLinkBinding | null
   /** 重新读 link.json，并尽力用平台会话补昵称、头像与站点名；平台离线不抛错。 */
   refresh(): Promise<void>
+  /** 上报一条客户端错误（未绑定时进本地队列）。 */
+  reportError(input: unknown): Promise<{ delivered: boolean; queued: boolean; pending: number }>
+  /** 注入自动修复通道；传 undefined 清除。来源未实现时静默忽略。 */
+  setFixRequester(fn: FixRequester | undefined): void
+  /** 请求自动修复一条错误。 */
+  requestFix(input: unknown): Promise<{ ok: boolean; message: string }>
 }
 
 /** 服务读取的档案来源：由 LinkStore 实现，测试可替换成固定档案。 */
@@ -39,12 +48,18 @@ export interface LinkProfileSource {
   reload(): Promise<void>
   /** 用平台会话补昵称、头像与站点名。 */
   refreshProfile(): Promise<void>
+  /** 错误上报（可选：实现方提供时暴露给其它插件）。 */
+  reportError?(input: unknown): Promise<{ delivered: boolean; queued: boolean; pending: number }>
+  /** 注入自动修复通道（可选）。 */
+  setFixRequester?(fn: FixRequester | undefined): void
+  /** 请求自动修复一条错误（可选）。 */
+  requestFix?(input: unknown): Promise<{ ok: boolean; message: string }>
 }
 
 /**
  * 把档案来源包装成服务对象。
- * @param source - 当前档案的读取与刷新入口。
- * @returns 由 `ctx.provide('awbotdshLink', …)` 提供给其它插件的服务。
+ * @param source - 当前档案的读取与刷新入口；实现 reportError / setFixRequester / requestFix 时一并透出错误上报与自动修复能力。
+ * @returns 由 `ctx.provide('awbotdshLink', …)` 提供给其它插件的服务；来源未实现错误上报时 reportError / requestFix 抛出明确错误，setFixRequester 为空操作。
  */
 export function createLinkService(source: LinkProfileSource): AWBotDSHLinkService {
   return {
@@ -53,6 +68,17 @@ export function createLinkService(source: LinkProfileSource): AWBotDSHLinkServic
     refresh: async () => {
       await source.reload()
       await source.refreshProfile().catch(() => undefined)
+    },
+    reportError: async (input) => {
+      if (!source.reportError) throw new Error('错误上报服务不可用')
+      return source.reportError(input)
+    },
+    setFixRequester: (fn) => {
+      source.setFixRequester?.(fn)
+    },
+    requestFix: async (input) => {
+      if (!source.requestFix) throw new Error('错误上报服务不可用')
+      return source.requestFix(input)
     },
   }
 }

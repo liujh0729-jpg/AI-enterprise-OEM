@@ -1,6 +1,6 @@
 {
   "navigationBarTitleText": "休息设置",
   "enablePullDownRefresh": true,
-  "backgroundTextStyle": "dark",
+  "backgroundTextStyle": "@bgTxtStyle",
   "usingComponents": {}
 }

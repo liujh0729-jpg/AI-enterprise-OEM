@@ -5,7 +5,8 @@ import { totalmem } from 'node:os'
 import type { BilingualText, EnvCheckItem, EnvGroup, EnvReport, EnvStatus, Ipv6Check } from './types.js'
 import {
   blenderSpec, currentHome, currentPlatformName, dshHome as defaultDshHome, editorAppSpecs, editorCandidates, existsDir, existsFile,
-  findChrome, findDesktopApp, findEditors, PLUGIN_RENDERER_URL, probeHealth, runCommand,
+  findChrome, findDesktopApp, findEditors, PLUGIN_RENDERER_URL, probeHealth,
+  runCommand,
   toolsDir,
   type CommandResult, type CommandRunner, type CredentialProbe, type HealthProbe,
 } from './probe.js'
@@ -15,7 +16,6 @@ import { OLLAMA_BASE_URL, listOllamaModels, locateOllama } from '../models/ollam
 import { MEDIAKIT_API_KEY_REF, MEDIAKIT_DISPLAY_NAME, MEDIAKIT_LEGACY_API_KEY_REF } from '../models/mediakit.js'
 import { capabilityReports } from './requirements.js'
 import { strOf } from '../core/json.js'
-
 
 export interface ScanOptions {
   dshHome?: string
@@ -34,6 +34,10 @@ export interface ScanOptions {
   comfyuiSourceDir?: () => string | null | undefined | Promise<string | null | undefined>
   /** 共享算力插件当前的 ComfyUI 来源：bundled 或 external。 */
   comfyuiMode?: () => string | null | undefined | Promise<string | null | undefined>
+  /** 宿主模型通道是否有可用模型（只检查有无，不读取密钥）；未注入时报告为 info，不伪造 ok。 */
+  modelAvailable?: () => Promise<boolean> | boolean
+  /** 接口能力插件的媒体接口状态（小红书/抖音/微信公众号）；未注入时报告为 info。 */
+  mediaApiStatus?: () => Promise<{ available?: boolean; reason?: string }> | { available?: boolean; reason?: string }
 }
 
 /** 从 ComfyUI 源码目录读取版本号（comfyui_version.py 优先，其次 pyproject.toml）。 */
@@ -67,6 +71,23 @@ function text(zh: string, en: string): BilingualText {
 
 function firstLine(result: CommandResult): string {
   return strOf(result.stdout || result.stderr).split(/\r?\n/).map(line => line.trim()).find(Boolean) || ''
+}
+
+/**
+ * 探测一个 Node 模块是否可解析（可选依赖，不 require 执行）。
+ * @returns ok / 版本 / 解析到的路径；找不到时 ok=false。
+ */
+async function probeNodeModule (specifier: string): Promise<{ ok: boolean; version?: string; path?: string }> {
+  try {
+    const { createRequire } = await import('node:module')
+    const resolver = createRequire(import.meta.url)
+    const path = resolver.resolve(specifier) as string
+    const manifest = join(dirname(path), '..', 'package.json')
+    const parsed = JSON.parse(await readFile(manifest, 'utf8')) as { version?: string }
+    return { ok: true, ...(parsed.version ? { version: parsed.version } : {}), path }
+  } catch {
+    return { ok: false }
+  }
 }
 
 function item(
@@ -364,6 +385,8 @@ export async function scanEnvironment(options: ScanOptions = {}): Promise<EnvRep
   const ytdlpBin = platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp'
   const ytdlpBundled = join(dshHome, 'awbotdsh-link', 'tools', 'yt-dlp', ytdlpBin)
   const ytdlpCommand = await existsFile(ytdlpBundled) ? ytdlpBundled : 'yt-dlp'
+  // OCR 引擎：与智慧生态的 PDF 文字识别读同一个环境变量。
+  const tesseractCommand = env.AWBOT_TESSERACT?.trim() || 'tesseract'
   const chromeUrl = env.ST_CHROME_CDP_URL || 'http://127.0.0.1:9222'
   const faceswapUrl = (env.AWBOTDSH_FACESWAP_URL || 'http://127.0.0.1:18999').replace(/\/+$/, '')
   const configuredChrome = env.CHROME_PATH && await existsFile(env.CHROME_PATH) ? env.CHROME_PATH : ''
@@ -419,6 +442,7 @@ export async function scanEnvironment(options: ScanOptions = {}): Promise<EnvRep
   const [
     python, uv, ffmpeg, ffprobe, ytdlp, chromeInstalled, editors,
     aipddKey, mediakitKey, tosKey, editorApps, blenderApp,
+    tesseract, canvasModule, sharpModule,
   ] = await Promise.all([
     detectPython(run, platform),
     run('uv', ['--version'], { timeoutMs: 4000 }),
@@ -433,6 +457,9 @@ export async function scanEnvironment(options: ScanOptions = {}): Promise<EnvRep
     hasCredential('VOLC_TOS_ACCESS_KEY_ID'),
     Promise.all(editorSpecs.map(spec => findDesktopApp(spec))),
     findDesktopApp(blender),
+    run(tesseractCommand, ['--version'], { timeoutMs: 4000 }),
+    probeNodeModule('@napi-rs/canvas'),
+    probeNodeModule('sharp'),
   ])
   const blenderCommand = blenderApp || blender.exe
   const blenderProbe = await tryRun(run, blenderCommand, ['--version'], 8000)
@@ -534,6 +561,43 @@ export async function scanEnvironment(options: ScanOptions = {}): Promise<EnvRep
     : item('ffprobe', 'runtime', 'missing', true,
       text('未找到 FFprobe', 'FFprobe was not found'),
       { hint: text('FFprobe 与 FFmpeg 同包提供；安装后重启客户端再检测', 'FFprobe ships with FFmpeg; install it and restart the client before rescanning') }))
+
+  // OCR 文字识别（AI PDF）：Tesseract 引擎 + 语言包。
+  const tesseractLine = firstLine(tesseract)
+  const tesseractVersion = /tesseract\s+v?(\d[\w.]*)/i.exec(tesseractLine)?.[1] || ''
+  const tesseractLanguages = tesseract.ok ? await tryRun(run, tesseractCommand, ['--list-langs'], 5000) : null
+  const languageList = tesseractLanguages
+    ? `${tesseractLanguages.stdout}\n${tesseractLanguages.stderr}`.split(/\r?\n/).map(line => line.trim()).filter(line => line && !/^List of available/i.test(line))
+    : []
+  const hasChinese = languageList.some(language => /^chi_/i.test(language))
+  items.push(!tesseract.ok
+    ? item('tesseract', 'runtime', 'missing', false,
+      text('未找到 Tesseract（OCR 不可用）', 'Tesseract was not found (OCR unavailable)'),
+      {
+        hint: text('AI PDF 的「文字识别」需要 Tesseract；安装后设置 AWBOT_TESSERACT 或加入 PATH 再检测', 'PDF text recognition needs Tesseract; install it, then set AWBOT_TESSERACT or add it to PATH'),
+        downloadUrl: 'https://github.com/UB-Mannheim/tesseract/wiki',
+      })
+    : !hasChinese
+      ? item('tesseract', 'runtime', 'warn', false,
+        text(`Tesseract ${tesseractVersion || ''} 缺少中文语言包`, `Tesseract ${tesseractVersion || ''} is missing Chinese language data`),
+        { version: tesseractVersion, path: tesseractCommand, hint: text('识别中文需安装 chi_sim（及 eng）语言包', 'Chinese recognition needs the chi_sim (and eng) language data') })
+      : item('tesseract', 'runtime', 'ok', false,
+        text(`Tesseract ${tesseractVersion}（${languageList.length} 种语言）`, `Tesseract ${tesseractVersion} (${languageList.length} languages)`),
+        { version: tesseractVersion, path: tesseractCommand }))
+
+  // OCR 的页面栅格化（AI PDF）：@napi-rs/canvas，桌面端可选依赖。
+  items.push(canvasModule.ok
+    ? item('pdf-canvas', 'runtime', 'ok', false, text('页面栅格化组件已就绪（@napi-rs/canvas）', 'Page rasterizer ready (@napi-rs/canvas)'), { version: canvasModule.version ?? '', path: canvasModule.path ?? '' })
+    : item('pdf-canvas', 'runtime', 'missing', false,
+      text('未找到 @napi-rs/canvas（OCR 无法栅格化页面）', '@napi-rs/canvas was not found (OCR cannot rasterize pages)'),
+      { hint: text('OCR 需要先把页面渲染成图片；在桌面端安装该可选依赖后重试', 'OCR renders pages to images first; install this optional dependency on desktop and retry') }))
+
+  // 图像栅格化（流程图 / 思维导图 / 原型导出 PNG/JPG）：sharp。
+  items.push(sharpModule.ok
+    ? item('image-raster', 'runtime', 'ok', false, text('图像导出组件已就绪（sharp）', 'Image export ready (sharp)'), { version: sharpModule.version ?? '', path: sharpModule.path ?? '' })
+    : item('image-raster', 'runtime', 'missing', false,
+      text('未找到 sharp（图片导出不可用，SVG 导出不受影响）', 'sharp was not found (image export unavailable; SVG export still works)'),
+      { hint: text('导出 PNG/JPG 需要 sharp；可先在界面导出 SVG，或在桌面端启用图像组件后重试', 'PNG/JPG export needs sharp; export SVG first, or enable the image component on desktop and retry') }))
 
   {
     // 编码器决定合成成片的画质与兼容性：libx264 优先，缺失时合成会回退 mpeg4。
@@ -848,6 +912,65 @@ export async function scanEnvironment(options: ScanOptions = {}): Promise<EnvRep
     : item('key-tos', 'credentials', 'warn', false,
       text('TOS 凭据未配置，需要公网参考媒体的任务不可用', 'The TOS credential is missing; tasks needing public reference media are unavailable'),
       { hint: text('在「设置 → 创作 → 媒体存储」配置 VOLC_TOS_ACCESS_KEY_ID / VOLC_TOS_SECRET_ACCESS_KEY；本机文件任务不受影响，只检查是否存在', 'Configure VOLC_TOS_ACCESS_KEY_ID / VOLC_TOS_SECRET_ACCESS_KEY under Settings → Create → Media storage; local-file tasks are unaffected. Only existence is checked') }))
+
+  // 宿主模型通道：只检查「有没有可用模型」，不读取任何密钥；未注入时报告 info，绝不伪造 ok。
+  if (typeof options.modelAvailable === 'function') {
+    let available: boolean | null = null
+    try {
+      available = await options.modelAvailable()
+    } catch {
+      available = null
+    }
+    if (available === true) {
+      items.push(item('model-gateway', 'runtime', 'ok', false,
+        text('宿主模型通道可用', 'Host model gateway is available')))
+    } else if (available === false) {
+      items.push(item('model-gateway', 'runtime', 'warn', false,
+        text('宿主模型通道未配置可用模型', 'No model is configured for the host model gateway'),
+        { hint: text('在「设置 → 模型」配置可用模型，或在「智慧分析 → 设置」里绑定模型', 'Configure a model under Settings → Models, or bind one in Smart Work → Settings') }))
+    } else {
+      items.push(item('model-gateway', 'runtime', 'info', false,
+        text('未能读取宿主模型目录，无法确认模型通道', 'The host model catalog could not be read, so the model gateway cannot be verified'),
+        { hint: text('在「设置 → 模型」确认已配置可用模型', 'Check that a model is configured under Settings → Models') }))
+    }
+  } else {
+    items.push(item('model-gateway', 'runtime', 'info', false,
+      text('宿主模型通道未检测（当前环境未注入模型目录）', 'Host model gateway not checked (no model catalog injected)'),
+      { hint: text('在「设置 → 模型」配置可用模型', 'Configure a model under Settings → Models') }))
+  }
+
+  // AIPDD 媒体接口（小红书/抖音/微信公众号）：来自接口能力插件 awbotdshMediaApi 的状态；未注入时报告 info。
+  if (typeof options.mediaApiStatus === 'function') {
+    let status: { available?: boolean; reason?: string } | null = null
+    try {
+      status = await options.mediaApiStatus()
+    } catch {
+      status = null
+    }
+    if (status && status.available === true) {
+      items.push(item('media-api', 'credentials', 'ok', false,
+        text('AIPDD 媒体接口可用', 'AIPDD media API is available')))
+    } else if (status && status.available === false) {
+      items.push(item('media-api', 'credentials', 'warn', false,
+        text('AIPDD 媒体接口不可用', 'AIPDD media API is unavailable'),
+        {
+          hint: text(
+            '确认已安装并启用接口能力插件（awbotdsh-api-link），并在「设置 → 接口能力」完成平台配对、打开总开关'
+              + (status.reason ? `（${status.reason}）` : ''),
+            'Confirm the API capabilities plugin (awbotdsh-api-link) is installed and enabled, pair the platform under Settings → API capabilities and turn on the master switch'
+              + (status.reason ? ` (${status.reason})` : ''),
+          ),
+        }))
+    } else {
+      items.push(item('media-api', 'credentials', 'info', false,
+        text('未能读取 AIPDD 媒体接口状态', 'The AIPDD media API status could not be read'),
+        { hint: text('在「设置 → 接口能力」检查总开关与平台配对', 'Check the master switch and platform pairing under Settings → API capabilities') }))
+    }
+  } else {
+    items.push(item('media-api', 'credentials', 'info', false,
+      text('AIPDD 媒体接口未检测（当前环境未注入接口状态）', 'AIPDD media API not checked (no API status injected)'),
+      { hint: text('在「设置 → 接口能力」检查总开关与平台配对', 'Check the master switch and platform pairing under Settings → API capabilities') }))
+  }
 
   const electron = strOf(process.versions.electron)
   items.push(item('client-runtime', 'runtime', electron ? 'ok' : 'info', false,

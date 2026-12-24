@@ -92,7 +92,7 @@
 .receiver-address {
   margin-top: 8rpx;
   font-size: 26rpx;
-  color: #5e534c;
+  color: var(--text-secondary, #5e534c);
   line-height: 1.5;
 }
 
@@ -113,14 +113,14 @@
   height: 96rpx;
   border-radius: 14rpx;
   margin-right: 18rpx;
-  background: #f7efec;
+  background: var(--bg-placeholder, #f7efec);
 }
 
 .line-placeholder {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #d8b9ae;
+  color: var(--text-placeholder, #d8b9ae);
   font-weight: 700;
 }
 
@@ -132,7 +132,7 @@
 .line-price {
   margin-top: 6rpx;
   font-size: 23rpx;
-  color: #948b84;
+  color: var(--text-muted, #948b84);
 }
 
 .line-total {
@@ -145,20 +145,20 @@
   justify-content: space-between;
   padding: 8rpx 0;
   font-size: 26rpx;
-  color: #6c625b;
+  color: var(--text-secondary, #6c625b);
 }
 
 .amount-row.total {
   margin-top: 10rpx;
   padding-top: 16rpx;
-  border-top: 1rpx solid #f1ece8;
+  border-top: 1rpx solid var(--border, #f1ece8);
   font-size: 28rpx;
-  color: #2c2622;
+  color: var(--text-primary, #2c2622);
   font-weight: 700;
 }
 
 .minus {
-  color: #d0453f;
+  color: var(--brand-text, #d0453f);
 }
 
 .timeline {
@@ -168,7 +168,7 @@
 .timeline-item {
   position: relative;
   padding: 0 0 26rpx 30rpx;
-  border-left: 2rpx solid #f0e9e4;
+  border-left: 2rpx solid var(--border, #f0e9e4);
 }
 
 .timeline-item:last-child {
@@ -183,24 +183,24 @@
   width: 16rpx;
   height: 16rpx;
   border-radius: 50%;
-  background: #e64340;
+  background: var(--brand-solid, #e64340);
 }
 
 .timeline-content {
   font-size: 26rpx;
-  color: #4a403a;
+  color: var(--text-secondary, #4a403a);
   line-height: 1.5;
 }
 
 .timeline-time {
   margin-top: 6rpx;
   font-size: 22rpx;
-  color: #a89d95;
+  color: var(--text-muted, #a89d95);
 }
 
 .remark-text {
   font-size: 26rpx;
-  color: #5e534c;
+  color: var(--text-secondary, #5e534c);
   line-height: 1.6;
 }
 
@@ -217,22 +217,22 @@
   justify-content: flex-end;
   gap: 14rpx;
   padding: 18rpx 28rpx;
-  background: #ffffff;
-  box-shadow: 0 -8rpx 24rpx rgba(44, 38, 34, 0.08);
+  background: var(--bg-card, #ffffff);
+  box-shadow: var(--shadow-bar, 0 -8rpx 24rpx rgba(44, 38, 34, 0.08));
   z-index: 10;
 }
 
 .action-btn {
   padding: 16rpx 30rpx;
   border-radius: 999rpx;
-  border: 1rpx solid #e5ddd7;
-  color: #6c625b;
+  border: 1rpx solid var(--border-strong, #e5ddd7);
+  color: var(--text-secondary, #6c625b);
   font-size: 26rpx;
 }
 
 .action-primary {
-  border-color: #e64340;
-  background: #e64340;
+  border-color: var(--brand, #e64340);
+  background: var(--brand-solid, #e64340);
   color: #ffffff;
   font-weight: 600;
 }

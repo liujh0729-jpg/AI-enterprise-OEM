@@ -1,6 +1,16 @@
 const api = require("./utils/api");
 const session = require("./utils/session");
 
+/** 暗色模式下保留 app.json + theme.json 的暗色变量，不再用品牌色覆盖导航栏。 */
+function isDarkTheme() {
+  try {
+    const info = wx.getAppBaseInfo ? wx.getAppBaseInfo() : wx.getSystemInfoSync();
+    return !!(info && info.theme === "dark");
+  } catch (e) {
+    return false;
+  }
+}
+
 App({
   globalData: {
     bootstrap: null,
@@ -9,6 +19,7 @@ App({
   },
 
   onLaunch() {
+    this.bindThemeChange();
     this.globalData.ready = this.loadBootstrap();
     this.recordPromoterClick();
   },
@@ -45,7 +56,7 @@ App({
     const theme = (data && data.theme) || {};
     const color = theme.themeColor || "#1a73e8";
     this.globalData.bootstrap = data || null;
-    wx.setNavigationBarColor({ frontColor: "#ffffff", backgroundColor: color });
+    this.applyChrome(color, false);
     wx.setNavigationBarTitle({
       title: theme.navigationTitle || (data && data.shopName) || "健康管理",
     });
@@ -55,6 +66,23 @@ App({
         if (text) wx.setTabBarItem({ index, text, fail: () => undefined });
       });
     }
+  },
+
+  /** 浅色下用品牌色覆盖导航栏；暗色保留 theme.json 的暗色变量。 */
+  applyChrome(color, forceLight) {
+    if (color) this._chromeColor = color;
+    if (!this._chromeColor) return;
+    if (!forceLight && isDarkTheme()) return;
+    wx.setNavigationBarColor({ frontColor: "#ffffff", backgroundColor: this._chromeColor });
+  },
+
+  /** 系统主题切换时只恢复浅色品牌色；切到暗色交给 theme.json。 */
+  bindThemeChange() {
+    if (this._themeChangeBound || !wx.onThemeChange) return;
+    this._themeChangeBound = true;
+    wx.onThemeChange((res) => {
+      if (res && res.theme === "light") this.applyChrome("", true);
+    });
   },
 
   ensureReady() {

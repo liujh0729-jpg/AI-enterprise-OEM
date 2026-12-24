@@ -1,6 +1,6 @@
 {
   "navigationBarTitleText": "问诊",
   "enablePullDownRefresh": true,
-  "backgroundTextStyle": "dark",
+  "backgroundTextStyle": "@bgTextStyle",
   "usingComponents": {}
 }

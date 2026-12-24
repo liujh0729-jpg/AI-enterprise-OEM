@@ -11,19 +11,19 @@
   width: 150rpx;
   height: 150rpx;
   border-radius: 16rpx;
-  background: #e8eaee;
+  background: var(--bg-placeholder, #e8eaee);
   border: 3rpx solid transparent;
   box-sizing: border-box;
 }
 
 .body-chip.on .body-thumb {
-  border-color: var(--primary);
+  border-color: var(--brand, var(--primary));
 }
 
 .body-thumb-empty {
   line-height: 150rpx;
   text-align: center;
-  color: #8a8f99;
+  color: var(--text-muted, #8a8f99);
   font-size: 34rpx;
 }
 
@@ -36,7 +36,7 @@
 }
 
 .body-chip.on .body-thumb-name {
-  color: var(--primary);
+  color: var(--brand, var(--primary));
 }
 
 .hint {
@@ -66,7 +66,7 @@
 .upload-box {
   margin-top: 16rpx;
   height: 160rpx;
-  border: 2rpx dashed #c3c7cf;
+  border: 2rpx dashed var(--border-strong, #c3c7cf);
   border-radius: 16rpx;
   display: flex;
   align-items: center;
@@ -82,8 +82,8 @@
   display: flex;
   align-items: center;
   padding: 20rpx 28rpx calc(20rpx + env(safe-area-inset-bottom));
-  background: #ffffff;
-  box-shadow: 0 -6rpx 24rpx rgba(0, 0, 0, 0.06);
+  background: var(--bg-card, #ffffff);
+  box-shadow: var(--shadow-bar, 0 -6rpx 24rpx rgba(0, 0, 0, 0.06));
 }
 
 .cost {
@@ -94,20 +94,20 @@
 .cost-value {
   font-size: 40rpx;
   font-weight: 600;
-  color: var(--primary);
+  color: var(--brand, var(--primary));
 }
 
 .cost-label {
   margin-left: 6rpx;
   font-size: 22rpx;
-  color: #8a8f99;
+  color: var(--text-muted, #8a8f99);
 }
 
 .balance {
   flex: 1;
   margin-left: 20rpx;
   font-size: 24rpx;
-  color: #8a8f99;
+  color: var(--text-muted, #8a8f99);
 }
 
 .submit {
@@ -117,6 +117,7 @@
   text-align: center;
   border-radius: 42rpx;
   background: var(--primary);
+  background-image: linear-gradient(var(--btn-shade, transparent), var(--btn-shade, transparent));
   color: #ffffff;
   font-size: 30rpx;
 }
@@ -131,7 +132,7 @@
   right: 0;
   top: 0;
   bottom: 0;
-  background: rgba(0, 0, 0, 0.45);
+  background: var(--mask, rgba(0, 0, 0, 0.45));
   z-index: 20;
   display: flex;
   align-items: flex-end;
@@ -140,7 +141,7 @@
 .sheet {
   width: 100%;
   max-height: 70vh;
-  background: #ffffff;
+  background: var(--bg-card, #ffffff);
   border-radius: 28rpx 28rpx 0 0;
   padding: 28rpx 28rpx calc(28rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
@@ -161,7 +162,7 @@
 .group-name {
   margin: 16rpx 0 4rpx;
   font-size: 24rpx;
-  color: #8a8f99;
+  color: var(--text-muted, #8a8f99);
 }
 
 .voice-row {
@@ -169,12 +170,12 @@
   align-items: center;
   justify-content: space-between;
   padding: 24rpx 8rpx;
-  border-bottom: 1rpx solid #f0f1f3;
+  border-bottom: 1rpx solid var(--border, #f0f1f3);
   font-size: 28rpx;
 }
 
 .link {
   margin-top: 16rpx;
-  color: var(--primary);
+  color: var(--brand, var(--primary));
   font-size: 26rpx;
 }

@@ -80,10 +80,26 @@
   hub.text['hub.mh.template'] = { zh: '提取与拆解模板', en: 'Extraction template' }
   hub.text['hub.mh.uploadStart'] = { zh: '上传并开始提取', en: 'Upload and extract' }
   hub.text['hub.mh.noComments'] = { zh: '这条作品还没有高赞评论。', en: 'No top comments yet.' }
+  hub.text['hub.mh.deleteTitle'] = { zh: '删除素材', en: 'Delete material' }
+  hub.text['hub.mh.deleteConfirm'] = { zh: '删除素材「{title}」？此操作不可恢复。', en: 'Delete material "{title}"? This cannot be undone.' }
+  hub.text['hub.mh.batchDeleteConfirm'] = { zh: '删除所选 {count} 条素材？此操作不可恢复。', en: 'Delete {count} selected materials? This cannot be undone.' }
+  hub.text['hub.mh.historyHint'] = { zh: '已切换到全部来源并重置筛选条件', en: 'Switched to all sources and reset filters' }
+  hub.text['hub.mh.select'] = { zh: '选择', en: 'Select' }
+  hub.text['hub.mh.sort'] = { zh: '排序', en: 'Sort' }
 
   function mediaState (S) {
-    if (!S.hubMedia) S.hubMedia = { data: null, source: 'all', keyword: '', platform: '', kind: '', minLikes: '', downloadedOnly: false, transcriptOnly: false, sort: 'recent', selected: {}, detail: null, detailTab: 'polished', error: '' }
+    if (!S.hubMedia) S.hubMedia = { data: null, source: 'all', keyword: '', platform: '', kind: '', minLikes: '', downloadedOnly: false, transcriptOnly: false, sort: 'recent', selected: {}, detail: null, detailTab: 'polished', error: '', loadedScope: null }
     return S.hubMedia
+  }
+
+  // 详情弹层的 Esc 监听：每次 render 都会重建弹层节点，所以用一个模块级变量保存当前 handler，
+  // 弹层关闭或重新渲染时移除旧的监听，避免泄漏。
+  var detailEscHandler = null
+  function clearDetailEsc () {
+    if (detailEscHandler) {
+      document.removeEventListener('keydown', detailEscHandler)
+      detailEscHandler = null
+    }
   }
 
   hub.register('media-hub', function (ctx) {
@@ -91,13 +107,19 @@
     var h = core.h
     var t = core.t
     var current = mediaState(core.S)
-    var reload = function () { current.data = null; core.render() }
+    var scope = (ctx && ctx.platform && ctx.platform !== 'all') ? ctx.platform : ''
+    if (current.loadedScope !== scope) {
+      current.loadedScope = scope
+      current.data = null
+    }
+    var reload = function () { current.data = null; current.loadedScope = scope; core.render() }
     if (!current.data) {
       var params = new URLSearchParams()
       params.set('source', current.source)
       params.set('sort', current.sort)
       if (current.keyword) params.set('keyword', current.keyword)
-      if (current.platform) params.set('platform', current.platform)
+      var effectivePlatform = scope || current.platform
+      if (effectivePlatform) params.set('platform', effectivePlatform)
       if (current.kind) params.set('kind', current.kind)
       if (current.minLikes) params.set('minLikes', current.minLikes)
       if (current.downloadedOnly) params.set('downloadedOnly', 'true')
@@ -119,6 +141,12 @@
       var map = { DONE: 'hub.mh.statusTranscript', RUNNING: 'hub.mh.statusExtracting', FAILED: 'hub.mh.statusFailed' }
       return t(map[row.transcriptStatus] || 'hub.mh.statusMeta')
     }
+    var closeDetail = function () {
+      clearDetailEsc()
+      current.detail = null
+      core.render()
+    }
+    if (!current.detail) clearDetailEsc()
     var openDetail = function (id) {
       core.api('hub/media?id=' + id).then(function (detail) {
         current.detail = detail
@@ -134,12 +162,21 @@
           : tab === 'raw' ? (detail.rawText || detail.text || t('common.none'))
             : tab === 'comments' ? ((detail.comments || []).length ? (detail.comments || []).map(function (row) { return '[' + row.likes + '] ' + row.user + '：' + row.text }).join('\n') : t('hub.mh.noComments'))
               : (detail.text || t('common.none'))
-      return h('div', { class: 'modal-backdrop', onclick: function (event) { if (event.target === event.currentTarget) { current.detail = null; core.render() } } },
+      // 每次 render 都会重建弹层：先移除上一次的 Esc 监听，再绑定当前这份。
+      clearDetailEsc()
+      detailEscHandler = function (event) {
+        if (event.key === 'Escape' || event.key === 'Esc') {
+          event.preventDefault()
+          closeDetail()
+        }
+      }
+      document.addEventListener('keydown', detailEscHandler)
+      return h('div', { class: 'modal-backdrop', role: 'dialog', 'aria-modal': 'true', tabindex: '-1', onclick: function (event) { if (event.target === event.currentTarget) closeDetail() } },
         h('div', { class: 'modal', style: 'width:min(900px,96vw)' },
           h('div', { class: 'toolbar' },
             h('h3', { style: 'margin:0' }, detail.title || ('#' + detail.id)),
             h('div', { class: 'spacer' }),
-            h('button', { class: 'btn small', onclick: function () { current.detail = null; core.render() } }, t('common.close'))),
+            h('button', { class: 'btn small', onclick: closeDetail }, t('common.close'))),
           h('div', { class: 'tabs' },
             [['polished', 'hub.mh.tabPolished'], ['raw', 'hub.mh.tabRaw'], ['original', 'hub.mh.tabOriginal'], ['visual', 'hub.mh.tabVisual'], ['analysis', 'hub.mh.tabAnalysis'], ['comments', 'hub.mh.tabComments']].map(function (item) {
               return h('button', { class: 'tab' + (tab === item[0] ? ' active' : ''), onclick: function () { current.detailTab = item[0]; core.render() } }, t(item[1]))
@@ -147,18 +184,25 @@
           h('div', { class: 'excerpt', style: 'white-space:pre-wrap;max-height:320px;overflow:auto;margin:8px 0' }, body),
           h('div', { class: 'toolbar', style: 'flex-wrap:wrap' },
             h('button', { class: 'btn small primary', onclick: function () {
-              core.api('hub/media/extract', { id: detail.id, model: core.S.aiModel }).then(function () { current.detail = null; reload() }).catch(function (error) { core.reportError(t('common.error'), error) })
+              core.api('hub/media/extract', { id: detail.id, model: core.S.aiModel }).then(function () { closeDetail(); reload() }).catch(function (error) { core.reportError(t('common.error'), error) })
             } }, t('hub.mh.extractOne')),
             h('button', { class: 'btn small', onclick: function () {
               core.api('hub/media/extract', { id: detail.id, model: core.S.aiModel }).then(function () { openDetail(detail.id) }).catch(function (error) { core.reportError(t('common.error'), error) })
             } }, t('hub.mh.reExtract')),
-            h('button', { class: 'btn small', onclick: function () { core.S.hub.nav = 'publish'; core.render() } }, t('hub.mh.toPublish')),
+            h('button', { class: 'btn small', onclick: function () { core.setHubNav('publish') } }, t('hub.mh.toPublish')),
             h('button', { class: 'btn small', onclick: function () {
-              if (navigator.clipboard) navigator.clipboard.writeText(detail.text || '').then(function () { core.toast(t('common.saved'), 'ok') }).catch(function () {})
+              core.copyText(detail.text || '')
             } }, t('hub.mh.copyDesc')),
             detail.url ? h('a', { class: 'btn small', href: core.safeHref(detail.url), target: '_blank', rel: 'noreferrer' }, t('hub.mh.origin')) : null,
             h('button', { class: 'btn small danger', onclick: function () {
-              core.api('hub/media/delete', { ids: [detail.id] }).then(function () { current.detail = null; reload() }).catch(function (error) { core.reportError(t('common.error'), error) })
+              core.confirmDialog(t('hub.mh.deleteTitle'), t('hub.mh.deleteConfirm', { title: detail.title || ('#' + detail.id) })).then(function (yes) {
+                if (!yes) return
+                core.api('hub/media/delete', { ids: [detail.id] }).then(function () {
+                  core.toast(t('common.deleted'), 'ok')
+                  closeDetail()
+                  reload()
+                }).catch(function (error) { core.reportError(t('common.error'), error) })
+              })
             } }, t('hub.mh.delete')),
             h('span', { class: 'spacer' }),
             ['TXT', 'SRT', 'MD', 'JSON'].map(function (format) {
@@ -171,16 +215,39 @@
       })),
       h('div', { class: 'muted', style: 'margin:6px 0' }, t('hub.mh.note')),
       h('div', { class: 'toolbar', style: 'flex-wrap:wrap' },
-        h('button', { class: 'btn small', onclick: function () { core.toast(t('hub.mh.history'), 'ok') } }, t('hub.mh.history')),
-        h('input', { type: 'search', placeholder: t('hub.mh.search'), value: current.keyword, style: 'min-width:220px', onchange: function (event) { current.keyword = event.target.value.trim(); reload() } }),
-        core.singleSelect([{ value: '', label: t('hub.mh.platform') }].concat((hub.PLATFORMS || []).map(function (item) { return { value: item.key, label: item.label } })), current.platform, function (value) { current.platform = value; reload() }),
-        core.singleSelect([{ value: '', label: t('hub.mh.kind') }, { value: 'VIDEO', label: t('hub.mh.kindVideo') }, { value: 'GALLERY', label: t('hub.mh.kindImage') }], current.kind, function (value) { current.kind = value; reload() }),
-        h('input', { type: 'number', min: 0, placeholder: t('hub.mh.minLikes'), value: current.minLikes, style: 'width:96px', onchange: function (event) { current.minLikes = event.target.value; reload() } }),
-        h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: current.downloadedOnly, onchange: function (event) { current.downloadedOnly = event.target.checked; reload() } }), t('hub.mh.downloadedOnly')),
-        h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: current.transcriptOnly, onchange: function (event) { current.transcriptOnly = event.target.checked; reload() } }), t('hub.mh.transcriptOnly')),
-        core.singleSelect([{ value: 'recent', label: t('hub.mh.sortRecent') }, { value: 'new', label: t('hub.mh.sortNew') }, { value: 'like', label: t('hub.mh.sortLike') }, { value: 'comment', label: t('hub.mh.sortComment') }], current.sort, function (value) { current.sort = value; reload() }),
+        h('button', { class: 'btn small', onclick: function () {
+          current.source = 'all'
+          current.keyword = ''
+          current.platform = ''
+          current.kind = ''
+          current.minLikes = ''
+          current.downloadedOnly = false
+          current.transcriptOnly = false
+          current.sort = 'recent'
+          core.toast(t('hub.mh.historyHint'), 'ok')
+          reload()
+        } }, t('hub.mh.history')),
+        h('input', { type: 'search', placeholder: t('hub.mh.search'), 'aria-label': t('hub.mh.search'), value: current.keyword, style: 'min-width:220px', onchange: function (event) { current.keyword = event.target.value.trim(); reload() } }),
+        (function () {
+          var platformFilter = core.singleSelect([{ value: '', label: t('hub.mh.platform') }].concat((hub.PLATFORMS || []).map(function (item) { return { value: item.key, label: item.label } })), scope || current.platform, function (value) { current.platform = value; reload() })
+          platformFilter.setAttribute('aria-label', t('hub.mh.platform'))
+          return platformFilter
+        })(),
+        (function () {
+          var kindFilter = core.singleSelect([{ value: '', label: t('hub.mh.kind') }, { value: 'VIDEO', label: t('hub.mh.kindVideo') }, { value: 'GALLERY', label: t('hub.mh.kindImage') }], current.kind, function (value) { current.kind = value; reload() })
+          kindFilter.setAttribute('aria-label', t('hub.mh.kind'))
+          return kindFilter
+        })(),
+        h('input', { type: 'number', min: 0, placeholder: t('hub.mh.minLikes'), 'aria-label': t('hub.mh.minLikes'), value: current.minLikes, style: 'width:96px', onchange: function (event) { current.minLikes = event.target.value; reload() } }),
+        h('label', { class: 'check' }, h('input', { type: 'checkbox', 'aria-label': t('hub.mh.downloadedOnly'), checked: current.downloadedOnly, onchange: function (event) { current.downloadedOnly = event.target.checked; reload() } }), t('hub.mh.downloadedOnly')),
+        h('label', { class: 'check' }, h('input', { type: 'checkbox', 'aria-label': t('hub.mh.transcriptOnly'), checked: current.transcriptOnly, onchange: function (event) { current.transcriptOnly = event.target.checked; reload() } }), t('hub.mh.transcriptOnly')),
+        (function () {
+          var sortFilter = core.singleSelect([{ value: 'recent', label: t('hub.mh.sortRecent') }, { value: 'new', label: t('hub.mh.sortNew') }, { value: 'like', label: t('hub.mh.sortLike') }, { value: 'comment', label: t('hub.mh.sortComment') }], current.sort, function (value) { current.sort = value; reload() })
+          sortFilter.setAttribute('aria-label', t('hub.mh.sort'))
+          return sortFilter
+        })(),
         h('div', { class: 'spacer' }),
-        h('button', { class: 'btn small', onclick: function () { core.toast(t('hub.mh.localExtract'), 'ok') } }, t('hub.mh.localExtract')),
+        h('button', { class: 'btn small', onclick: function () { core.setHubNav('download') } }, t('hub.mh.localExtract')),
         h('button', { class: 'btn small', onclick: function () {
           core.downloadText('media-hub.csv', [['标题', '作者', '平台', '赞', '评']].concat(items.map(function (row) { return [row.title, row.author, row.platform, row.likes, row.comments] })).map(function (line) { return line.join(',') }).join('\n'), 'text/csv')
         } }, t('hub.mh.exportTable'))),
@@ -191,10 +258,19 @@
           h('button', { class: 'btn small', onclick: function () {
             core.downloadText('selected-transcripts.csv', items.filter(function (row) { return selectedIds.indexOf(row.id) >= 0 }).map(function (row) { return row.id + ',' + (row.title || '') }).join('\n'), 'text/csv')
           } }, t('hub.mh.exportSelected')),
-          h('button', { class: 'btn small danger', onclick: function () { core.api('hub/media/delete', { ids: selectedIds }).then(function () { current.selected = {}; reload() }).catch(function (error) { core.reportError(t('common.error'), error) }) } }, t('hub.mh.batchDelete')),
+          h('button', { class: 'btn small danger', onclick: function () {
+            core.confirmDialog(t('hub.mh.deleteTitle'), t('hub.mh.batchDeleteConfirm', { count: selectedIds.length })).then(function (yes) {
+              if (!yes) return
+              core.api('hub/media/delete', { ids: selectedIds }).then(function () {
+                core.toast(t('common.deleted'), 'ok')
+                current.selected = {}
+                reload()
+              }).catch(function (error) { core.reportError(t('common.error'), error) })
+            })
+          } }, t('hub.mh.batchDelete')),
           h('button', { class: 'btn small', onclick: function () { current.selected = {}; core.render() } }, t('hub.mh.clearSel')))) : null,
       items.length ? core.table([
-        { title: '', render: function (row) { return h('input', { type: 'checkbox', checked: Boolean(current.selected[row.id]), onchange: function () { current.selected[row.id] = !current.selected[row.id]; core.render() } }) } },
+        { title: '', render: function (row) { return h('input', { type: 'checkbox', 'aria-label': t('hub.mh.select'), checked: Boolean(current.selected[row.id]), onchange: function () { current.selected[row.id] = !current.selected[row.id]; core.render() } }) } },
         { title: t('hub.mh.colPlatform'), render: function (row) { return h('div', null, h('div', { class: 'cell-strong' }, (hub.platform(row.platform) || {}).label || row.platform), h('div', { class: 'muted' }, row.source)) } },
         { title: t('hub.mh.colContent'), render: function (row) { return h('button', { class: 'btn small', onclick: function () { openDetail(row.id) } }, (row.title || '作品 #' + row.id).slice(0, 40)) } },
         { title: t('hub.mh.colAuthor'), render: function (row) { return (row.author || '') + (row.task ? ' · ' + row.task : '') } },
@@ -241,17 +317,14 @@
       h('div', { class: 'toolbar' },
         h('span', { class: 'muted' }, '已选 ' + chosen.length),
         h('div', { class: 'spacer' }),
-        h('button', { class: 'btn small', disabled: !chosen.length, onclick: function () {
-          state.hub.nav = 'publish'
-          core.render()
-        } }, '去矩阵群发'),
+        h('button', { class: 'btn small', disabled: !chosen.length, onclick: function () { core.setHubNav('publish') } }, '去矩阵群发'),
         h('button', { class: 'btn small primary', disabled: !chosen.length, onclick: function () {
           core.api('hub/media/batch', { ids: chosen.map(Number) }).then(function () { core.toast(t('common.saved'), 'ok') }).catch(function (error) { core.reportError(t('common.error'), error) })
         } }, '批量提取文案')),
       items.length ? h('div', { class: 'grid' }, items.map(function (item) {
         return h('article', { class: 'panel', style: 'margin-bottom:8px' },
           h('label', { class: 'check' },
-            h('input', { type: 'checkbox', checked: Boolean(picked[item.id]), onchange: function () { toggle(item.id) } }),
+            h('input', { type: 'checkbox', 'aria-label': t('hub.mh.select') + ' ' + (item.title || item.url || ('#' + item.id)), checked: Boolean(picked[item.id]), onchange: function () { toggle(item.id) } }),
             h('strong', null, item.title || item.url || ('#' + item.id))),
           h('div', { class: 'muted' }, [item.platform, item.author, '赞 ' + (item.likes || 0), '评 ' + (item.comments || 0)].filter(Boolean).join(' · ')))
       })) : h('div', { class: 'notice' }, t('hub.pick.empty')))

@@ -8,7 +8,7 @@
 }
 
 .tabs {
-  background: #fff;
+  background: var(--bg-card, #fff);
   white-space: nowrap;
 }
 
@@ -23,13 +23,13 @@
   padding: 8rpx 24rpx;
   border-radius: 24rpx;
   font-size: 26rpx;
-  color: #5c6068;
-  background: #f2f3f5;
+  color: var(--text-secondary, #5c6068);
+  background: var(--bg-subtle, #f2f3f5);
 }
 
 .tab.on {
-  background: #3370ff;
-  color: #fff;
+  background: var(--brand, #3370ff);
+  color: var(--text-inverse, #fff);
 }
 
 .filter-note {
@@ -38,7 +38,7 @@
 
 .status {
   font-size: 26rpx;
-  color: #3370ff;
+  color: var(--brand, #3370ff);
 }
 
 .row-line {
@@ -52,5 +52,5 @@
 .amount {
   font-size: 32rpx;
   font-weight: 600;
-  color: #1f2329;
+  color: var(--text-primary, #1f2329);
 }

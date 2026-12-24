@@ -2576,7 +2576,9 @@ describe('WorkspaceBrowser', () => {
     fireEvent.compositionEnd(input)
     fireEvent.keyDown(input, { key: 'Enter' })
     expect(renameWorkspace).toHaveBeenCalledWith(wid('alpha'), 'Renamed')
-    await waitFor(() => { expect(screen.getByRole('alert').textContent).toBe('rename conflict') })
+    await waitFor(() => { expect(screen.getByRole('alert').textContent).toBe(zh['rename.workspace.failed']) })
+    fireEvent.click(screen.getByRole('button', { name: zh['error.details.show'] }))
+    expect(screen.getByText('rename conflict')).toBeTruthy()
     // The dialog stays for retry; typing clears the error; Cancel closes.
     fireEvent.change(input, { target: { value: 'Renamed2' } })
     expect(screen.queryByRole('alert')).toBeNull()
@@ -2593,7 +2595,9 @@ describe('WorkspaceBrowser', () => {
     browser.openDialog(wid('alpha'), 'Alpha', 'rename')
     fireEvent.change(screen.getByLabelText('工作区名称'), { target: { value: 'Other' } })
     fireEvent.click(screen.getByRole('button', { name: '重命名' }))
-    await waitFor(() => { expect(screen.getByRole('alert').textContent).toBe('denied') })
+    await waitFor(() => { expect(screen.getByRole('alert').textContent).toBe(zh['rename.workspace.failed']) })
+    fireEvent.click(screen.getByRole('button', { name: zh['error.details.show'] }))
+    expect(screen.getByText('denied')).toBeTruthy()
   })
 
   it('confirms Workspace deletion, explains retention, and blocks duplicate submission', async () => {
@@ -2639,15 +2643,93 @@ describe('WorkspaceBrowser', () => {
     })
     browser.openDialog(wid('alpha'), 'Alpha', 'delete')
     fireEvent.click(screen.getByRole('button', { name: '删除工作区' }))
-    await waitFor(() => { expect(screen.getByRole('alert').textContent).toBe('storage unavailable') })
+    await waitFor(() => { expect(screen.getByRole('alert').textContent).toBe(zh['delete.workspace.failed']) })
+    fireEvent.click(screen.getByRole('button', { name: zh['error.details.show'] }))
+    expect(screen.getByText('storage unavailable')).toBeTruthy()
     expect(screen.getByRole('dialog', { name: '删除工作区' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '删除工作区' }))
-    await waitFor(() => { expect(screen.getByRole('alert').textContent).toBe('denied') })
+    await waitFor(() => { expect(screen.getByRole('alert').textContent).toBe(zh['delete.workspace.failed']) })
+    fireEvent.click(screen.getByRole('button', { name: zh['error.details.show'] }))
+    expect(screen.getByText('denied')).toBeTruthy()
+    expect(screen.queryByText('storage unavailable')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '取消' }))
     expect(screen.queryByRole('dialog', { name: '删除工作区' })).toBeNull()
   })
 
-  it('Cancel, Escape, and Close dismiss deletion without calling the action', () => {
+  it('offers to stop waiting after a long rename and closes without cancelling the server work', async () => {
+  vi.useFakeTimers()
+  try {
+    const pending = Promise.withResolvers<void>()
+    const renameWorkspace = vi.fn(() => pending.promise)
+    const browser = mount({
+      useWorkspaces: hook(workspaceState([workspace('alpha', [], 'Alpha')])),
+      renameWorkspace,
+    })
+    browser.openDialog(wid('alpha'), 'Alpha', 'rename')
+    fireEvent.change(screen.getByLabelText('工作区名称'), { target: { value: 'Renamed' } })
+    fireEvent.click(screen.getByRole('button', { name: '重命名' }))
+    const cancel = screen.getByRole<HTMLButtonElement>('button', { name: '取消' })
+    expect(cancel.disabled).toBe(true)
+    await act(async () => { await vi.advanceTimersByTimeAsync(29_999) })
+    expect(screen.queryByRole('button', { name: zh['wait.stopAndClose'] })).toBeNull()
+    await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+    expect(screen.getByRole('status').textContent).toBe(zh['wait.timeoutNotice'])
+    const stop = screen.getByRole<HTMLButtonElement>('button', { name: zh['wait.stopAndClose'] })
+    expect(stop.disabled).toBe(false)
+    fireEvent.click(stop)
+    expect(screen.queryByRole('dialog', { name: '重命名工作区' })).toBeNull()
+    await act(async () => { pending.reject(new Error('late failure')); await Promise.resolve() })
+    expect(screen.queryByRole('dialog', { name: '重命名工作区' })).toBeNull()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('offers to stop waiting after a long delete and ignores a late settlement after closing', async () => {
+  vi.useFakeTimers()
+  try {
+    const pending = Promise.withResolvers<void>()
+    const deleteWorkspace = vi.fn(() => pending.promise)
+    const browser = mount({
+      useWorkspaces: hook(workspaceState([workspace('alpha', [], 'Alpha')])),
+      deleteWorkspace,
+    })
+    browser.openDialog(wid('alpha'), 'Alpha', 'delete')
+    fireEvent.click(screen.getByRole('button', { name: '删除工作区' }))
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '取消' }).disabled).toBe(true)
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
+    expect(screen.getByText(zh['wait.timeoutNotice'])).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: zh['wait.stopAndClose'] }))
+    expect(screen.queryByRole('dialog', { name: '删除工作区' })).toBeNull()
+    await act(async () => { pending.resolve(undefined); await Promise.resolve() })
+    expect(screen.queryByRole('dialog', { name: '删除工作区' })).toBeNull()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('ignores a late delete rejection after the dialog was closed from a timeout', async () => {
+  vi.useFakeTimers()
+  try {
+    const pending = Promise.withResolvers<void>()
+    const deleteWorkspace = vi.fn(() => pending.promise)
+    const browser = mount({
+      useWorkspaces: hook(workspaceState([workspace('alpha', [], 'Alpha')])),
+      deleteWorkspace,
+    })
+    browser.openDialog(wid('alpha'), 'Alpha', 'delete')
+    fireEvent.click(screen.getByRole('button', { name: '删除工作区' }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: '删除工作区' })).toBeNull()
+    await act(async () => { pending.reject(new Error('late delete failure')); await Promise.resolve() })
+    expect(screen.queryByRole('dialog', { name: '删除工作区' })).toBeNull()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('Cancel, Escape, and Close dismiss deletion without calling the action', () => {
     const deleteWorkspace = vi.fn(async () => {})
     const browser = mount({
       useWorkspaces: hook(workspaceState([workspace('alpha', [], 'Alpha')])),

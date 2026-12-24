@@ -4,7 +4,7 @@
 
 .tabs {
   display: flex;
-  background: #ffffff;
+  background: var(--bg-card, #ffffff);
   border-radius: 18rpx;
   padding: 8rpx;
   margin: 20rpx 0;
@@ -15,24 +15,24 @@
   text-align: center;
   padding: 18rpx 0;
   border-radius: 14rpx;
-  color: #7a6f67;
+  color: var(--text-muted, #7a6f67);
   font-size: 27rpx;
 }
 
 .tab-active {
-  background: #fdf0ef;
-  color: #c73b36;
+  background: var(--brand-soft, #fdf0ef);
+  color: var(--brand-text, #c73b36);
   font-weight: 700;
 }
 
 .coupon {
   display: flex;
   align-items: center;
-  background: #ffffff;
+  background: var(--bg-card, #ffffff);
   border-radius: 22rpx;
   padding: 26rpx;
   margin-bottom: 18rpx;
-  box-shadow: 0 8rpx 22rpx rgba(44, 38, 34, 0.05);
+  box-shadow: var(--shadow-card, 0 8rpx 22rpx rgba(44, 38, 34, 0.05));
 }
 
 .coupon-off {
@@ -41,7 +41,7 @@
 
 .coupon-value {
   width: 150rpx;
-  color: #e64340;
+  color: var(--brand, #e64340);
   font-size: 44rpx;
   font-weight: 700;
   text-align: center;
@@ -52,7 +52,7 @@
   flex: 1;
   min-width: 0;
   padding-left: 16rpx;
-  border-left: 1rpx dashed #f0e2dc;
+  border-left: 1rpx dashed var(--border, #f0e2dc);
 }
 
 .coupon-name {
@@ -63,19 +63,19 @@
 .coupon-meta {
   margin-top: 6rpx;
   font-size: 22rpx;
-  color: #948b84;
+  color: var(--text-muted, #948b84);
 }
 
 .coupon-state {
   font-size: 23rpx;
-  color: #a89d95;
+  color: var(--text-muted, #a89d95);
   margin-left: 12rpx;
 }
 
 .coupon-btn {
   padding: 12rpx 24rpx;
   border-radius: 999rpx;
-  background: #e64340;
+  background: var(--brand-solid, #e64340);
   color: #ffffff;
   font-size: 24rpx;
   font-weight: 600;

@@ -8,7 +8,8 @@ Page({
     group: null,
     posts: [],
     activities: [],
-    loading: true
+    loading: true,
+    error: ""
   },
 
   onLoad: function (options) {
@@ -34,7 +35,7 @@ Page({
 
   load: function () {
     var that = this;
-    this.setData({ loading: true });
+    this.setData({ loading: true, error: "" });
     Promise.all([
       api.groupDetail(this.data.id),
       api.posts({ groupId: this.data.id, page: 1, pageSize: 20, tab: "latest" }),
@@ -48,13 +49,20 @@ Page({
           group: result[0],
           posts: posts,
           activities: (result[2] && result[2].list) || [],
-          loading: false
+          loading: false,
+          error: ""
         });
       })
       .catch(function (error) {
-        that.setData({ loading: false });
-        wx.showToast({ title: (error && error.message) || "加载失败", icon: "none" });
+        that.setData({
+          loading: false,
+          error: (error && error.message) || "加载失败"
+        });
       });
+  },
+
+  retry: function () {
+    this.load();
   },
 
   join: function () {
@@ -79,20 +87,45 @@ Page({
       content: "退出后仍可重新加入；已发布的帖子保留。",
       success: function (res) {
         if (!res.confirm) return;
-        api.groupLeave(that.data.id).then(function () {
-          that.load();
-        });
+        api
+          .groupLeave(that.data.id)
+          .then(function () {
+            wx.showToast({ title: "已退出圈子", icon: "none" });
+            that.load();
+          })
+          .catch(function (error) {
+            // 退出失败不改本地状态，停留原页面以便重试。
+            wx.showToast({
+              title: (error && error.message) || "退出失败，请稍后重试",
+              icon: "none"
+            });
+          });
       }
     });
   },
 
   follow: function () {
     var that = this;
-    auth.ensureLogin().then(function () {
-      api.groupFollow(that.data.id, !that.data.group.isFollowing).then(function (group) {
+    auth
+      .ensureLogin()
+      .then(function () {
+        var following = !!(that.data.group && that.data.group.isFollowing);
+        return api.groupFollow(that.data.id, !following);
+      })
+      .then(function (group) {
         that.setData({ group: group });
+        wx.showToast({
+          title: group && group.isFollowing ? "已关注" : "已取消关注",
+          icon: "none"
+        });
+      })
+      .catch(function (error) {
+        // 关注失败不改本地状态，保留原按钮让用户重试。
+        wx.showToast({
+          title: (error && error.message) || "操作失败，请稍后重试",
+          icon: "none"
+        });
       });
-    });
   },
 
   createPost: function () {

@@ -1,10 +1,16 @@
 /** Shared approval presentation; each caller retains its decision policy and answer channel. */
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import { Button, StateDot } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { FactoryComponentPropsOf } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from './contract/slots.ts'
 import css from './ApprovalPanel.module.css'
 import { ApprovalWarning } from './ApprovalWarning.tsx'
+
+const FAILURE_STYLE: CSSProperties = {
+  display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8,
+  padding: '0 16px 12px', color: 'var(--dsw-alias-state-error-primary)', fontSize: 13, lineHeight: '20px',
+}
+const FAILURE_TEXT_STYLE: CSSProperties = { flex: 1, minWidth: 0, overflowWrap: 'anywhere' }
 
 /**
  * Render one decision with caller-owned actions and an optional persistent choice.
@@ -20,6 +26,7 @@ function ApprovalFlow(props: FactoryComponentPropsOf<'conversation.approval.card
   const detail = props.callId === undefined ? null : props.renderSlot('conversation.approval.detail', { callId: props.callId })
   const Portal = props.useDocumentPortal()
   const [answered, setAnswered] = useState(false)
+  const [failure, setFailure] = useState<{ message: string; retry: () => Promise<void> } | null>(null)
   const waiting = useRef(false)
   const active = useRef(true)
   const composing = useRef(false)
@@ -32,10 +39,13 @@ function ApprovalFlow(props: FactoryComponentPropsOf<'conversation.approval.card
     if (waiting.current || !canAnswer()) return
     waiting.current = true
     setAnswered(true)
-    void send().catch(() => {
+    setFailure(null)
+    void send().catch((error: unknown) => {
       if (!active.current || !canAnswer()) return
       waiting.current = false
       setAnswered(false)
+      const message = error instanceof Error && error.message !== '' ? error.message : String(error)
+      setFailure({ message, retry: send })
     })
   }, [canAnswer])
   const keydown = (event: KeyboardEvent<HTMLDivElement>): void => {
@@ -43,8 +53,11 @@ function ApprovalFlow(props: FactoryComponentPropsOf<'conversation.approval.card
     if (event.defaultPrevented || !event.currentTarget.contains(document.activeElement)
       || element.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""]') !== null) return
     if (event.key !== 'Enter' && event.key !== 'Escape') return
-    if (event.key === 'Enter' && element.closest('button, a[href], [role="button"]') !== null) return
-    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+    if (event.key === 'Enter') {
+      // A bare Enter in the card body is never a grant; explicit buttons keep their native activation.
+      if (element.closest('button, a[href], [role="button"]') !== null) return
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return
+    } else if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
     event.preventDefault()
     event.stopPropagation()
     // oxlint-disable-next-line typescript/no-deprecated -- IME 229 covers engines without isComposing.
@@ -84,6 +97,14 @@ function ApprovalFlow(props: FactoryComponentPropsOf<'conversation.approval.card
           {description !== undefined && <p className={css.description}>{description}</p>}
           {detail !== null && <div className={css.command}>{detail}</div>}
         </div>
+        {failure !== null && (
+          <div style={FAILURE_STYLE} role="alert">
+            <span style={FAILURE_TEXT_STYLE}>{t('answerFailed', { reason: failure.message })}</span>
+            <Button variant="outline" disabled={answered} onClick={() => { answer(failure.retry) }}>
+              {t('retry')}
+            </Button>
+          </div>
+        )}
         <div className={css.actionRow}>
           <Button variant="outline" className={css.reject} disabled={answered} onClick={answerReject}>
             {t('reject')}

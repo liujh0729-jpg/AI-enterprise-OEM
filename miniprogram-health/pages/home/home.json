@@ -1,6 +1,6 @@
 {
   "navigationBarTitleText": "健康管理",
   "enablePullDownRefresh": true,
-  "backgroundTextStyle": "dark",
+  "backgroundTextStyle": "@bgTextStyle",
   "usingComponents": {}
 }

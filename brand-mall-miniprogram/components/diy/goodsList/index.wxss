@@ -17,7 +17,7 @@
   width: 100%;
   height: 340rpx;
   border-radius: 12rpx;
-  background: #f4f5f7;
+  background: var(--bg-placeholder, #f4f5f7);
   display: block;
 }
 
@@ -28,14 +28,14 @@
 .card-title,
 .row-title {
   font-size: 28rpx;
-  color: #1f1f1f;
+  color: var(--text-primary, #1f1f1f);
   line-height: 40rpx;
 }
 
 .card-sub,
 .row-sub {
   font-size: 24rpx;
-  color: #9aa0aa;
+  color: var(--text-muted, #9aa0aa);
   margin-top: 4rpx;
 }
 
@@ -48,21 +48,21 @@
 }
 
 .price {
-  color: #fa3534;
+  color: var(--brand, #fa3534);
   font-size: 30rpx;
   font-weight: 600;
 }
 
 .sales {
-  color: #b0b5bd;
+  color: var(--text-placeholder, #b0b5bd);
   font-size: 22rpx;
 }
 
 .row-item {
   display: flex;
   align-items: flex-start;
-  background: #fff;
-  border: 1rpx solid #eeeeee;
+  background: var(--bg-card, #fff);
+  border: 1rpx solid var(--border, #eeeeee);
   border-radius: 12rpx;
   padding: 16rpx;
   margin-bottom: 16rpx;
@@ -73,7 +73,7 @@
   width: 160rpx;
   height: 160rpx;
   border-radius: 10rpx;
-  background: #f4f5f7;
+  background: var(--bg-placeholder, #f4f5f7);
   margin-right: 16rpx;
   flex-shrink: 0;
 }

@@ -7,7 +7,7 @@
   display: flex;
   align-items: center;
   padding: 20rpx 0;
-  border-bottom: 1rpx solid #eef0f3;
+  border-bottom: 1rpx solid var(--divider, #eef0f3);
 }
 
 .field.column {
@@ -17,7 +17,7 @@
 
 .label {
   width: 200rpx;
-  color: #4e5969;
+  color: var(--text-secondary, #4e5969);
   font-size: 27rpx;
   flex-shrink: 0;
 }
@@ -40,7 +40,7 @@
 }
 
 .picker-value {
-  color: #3370ff;
+  color: var(--brand, #3370ff);
   font-size: 27rpx;
 }
 
@@ -59,7 +59,7 @@
   width: 160rpx;
   height: 160rpx;
   border-radius: 12rpx;
-  background: #f7f8fa;
+  background: var(--bg-input, #f7f8fa);
   margin-right: 16rpx;
   margin-bottom: 12rpx;
 }
@@ -74,8 +74,8 @@
   bottom: 8rpx;
   padding: 2rpx 10rpx;
   border-radius: 10rpx;
-  background: rgba(0, 0, 0, 0.5);
-  color: #fff;
+  background: var(--mask, rgba(0, 0, 0, 0.5));
+  color: var(--text-inverse, #fff);
   font-size: 20rpx;
 }
 
@@ -83,17 +83,17 @@
   width: 160rpx;
   height: 160rpx;
   border-radius: 12rpx;
-  border: 1rpx dashed #c9cdd4;
+  border: 1rpx dashed var(--border, #c9cdd4);
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #8a8f99;
+  color: var(--text-muted, #8a8f99);
   font-size: 24rpx;
 }
 
 .error {
   margin-top: 18rpx;
-  color: #f53f3f;
+  color: var(--danger, #e5484d);
   font-size: 25rpx;
   line-height: 1.6;
 }
@@ -106,30 +106,30 @@
   margin-top: 18rpx;
   padding: 16rpx;
   border-radius: 12rpx;
-  background: #f7f9ff;
+  background: var(--brand-soft, #f7f9ff);
 }
 
 .order-no {
   font-size: 26rpx;
-  color: #4e5969;
+  color: var(--text-secondary, #4e5969);
 }
 
 .badge {
   padding: 4rpx 14rpx;
   border-radius: 16rpx;
   font-size: 22rpx;
-  background: #eef3ff;
-  color: #3370ff;
+  background: var(--brand-soft, #eef3ff);
+  color: var(--brand, #3370ff);
 }
 
 .badge-ACCEPTED {
-  background: #e9f7ef;
-  color: #1f9d55;
+  background: var(--success-soft, #e9f7ef);
+  color: var(--success-text, #1f9d55);
 }
 
 .badge-REJECTED {
-  background: #fdecec;
-  color: #c62828;
+  background: var(--danger-soft, #fdecec);
+  color: var(--danger, #e5484d);
 }
 
 .reason {
@@ -141,7 +141,7 @@
 .reply {
   margin-top: 10rpx;
   font-size: 26rpx;
-  color: #1f2329;
+  color: var(--text-primary, #1f2329);
   line-height: 1.6;
 }
 

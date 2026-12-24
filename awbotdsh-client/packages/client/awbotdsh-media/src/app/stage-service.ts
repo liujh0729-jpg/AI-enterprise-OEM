@@ -12,12 +12,16 @@ import { STAGE_SCHEMA_VERSION } from '../contract/stage.ts'
 import type { StageDocument, StageId, StageShot } from '../contract/stage.ts'
 import { emptyStageDocument, normalizeStageDocument } from '../stage/domain/normalize.ts'
 import { addShot, deleteShot, duplicateShot } from '../stage/domain/shots.ts'
-import { addActor, updateActor } from '../stage/domain/scene.ts'
+import { addActor, addModelActor, updateActor } from '../stage/domain/scene.ts'
 import { captureCameraKeyframe, applyTimeline } from '../stage/domain/keyframes.ts'
 import { loadStage, listStages, removeStage, saveStage } from '../stage/adapters/stage-store.ts'
 import { convertBlendToGlb, detectBlender } from '../stage/adapters/blender-cli.ts'
 import { whiteModelRegisterLocal } from '../library/white-model.ts'
 import type { WhiteModelAsset } from '../types.ts'
+import type { Generate3dInput, Generate3dResult } from '../contract/model3d.ts'
+import { generateModel3d, readModel3dCatalog } from '../models/model3d.ts'
+import type { Model3dCatalog } from '../contract/model3d.ts'
+import type { StageActor } from '../contract/stage.ts'
 import { AppService } from './deps.ts'
 import { loadProject, projectDir } from '../store.js'
 
@@ -52,6 +56,39 @@ function newStageId(): StageId {
 
 /** Stage 上下文：导演台文档的用例入口。 */
 export class StageService extends AppService {
+  /** 图片生成 3D 可用的模型目录（DSH 模型网关里的模型 + 当前默认）。 */
+  async model3dCatalog(): Promise<Model3dCatalog> {
+    return readModel3dCatalog(this.ctx, this.currentSettings())
+  }
+
+  /**
+   * 上传图片生成 3D 模型并加入导演台活动镜头（模型 actor）。
+   *
+   * @param input - 输入图片、可选提示词、显式模型与目标导演台。
+   * @returns 生成结果；成功时额外带更新后的导演台文档与新增的 actor。
+   */
+  async generate3d(
+    input: Generate3dInput & { readonly stageId: string },
+  ): Promise<Generate3dResult & { readonly stage?: StageDocument; readonly actor?: StageActor }> {
+    const projectId = text(input.projectId)
+    const stageId = text(input.stageId)
+    if (!projectId) throw new Error('请提供项目 id')
+    if (!stageId) throw new Error('请提供导演台 id')
+    const document = await this.getStage(projectId, stageId)
+    const generated = await generateModel3d(this.ctx, this.currentSettings(), {
+      projectId,
+      imageBase64: input.imageBase64,
+      ...(input.mime ? { mime: input.mime } : {}),
+      ...(input.prompt ? { prompt: input.prompt } : {}),
+      ...(input.model ? { model: input.model } : {}),
+    }, this.workspaceDir)
+    if (!generated.ok || !generated.artifact) return generated
+    const baseName = (input.prompt ?? '').trim().slice(0, 40) || '图片生成模型'
+    const { document: nextDocument, actor } = addModelActor(document, baseName, generated.artifact.file)
+    const saved = await saveStage(this.workspaceDir, nextDocument)
+    return { ...generated, stage: saved, actor }
+  }
+
   /** 列出项目的全部导演台（索引视图）。 */
   async listStages(projectId: string): Promise<Record<string, unknown>> {
     const id = text(projectId)
@@ -252,7 +289,7 @@ export class StageService extends AppService {
         ...entry,
         timeline: {
           ...entry.timeline,
-          ...(typeof timeline.fps === 'number' ? { fps: timeline.fps as StageShot['timeline']['fps'] } : {}),
+          ...(typeof timeline.fps === 'number' ? { fps: timeline.fps } : {}),
           ...(typeof timeline.durationSeconds === 'number' ? { durationSeconds: timeline.durationSeconds } : {}),
         },
       } : entry)) }

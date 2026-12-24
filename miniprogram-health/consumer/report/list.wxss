@@ -1,6 +1,6 @@
 .report {
   padding: 24rpx 0;
-  border-bottom: 1rpx solid #f0f1f5;
+  border-bottom: 1rpx solid var(--border-subtle, #f0f1f5);
 }
 
 .report:last-child {
@@ -27,7 +27,7 @@
   height: 14rpx;
   margin-left: 8rpx;
   border-radius: 50%;
-  background: #f5413d;
+  background: var(--danger, #e5484d);
   vertical-align: middle;
 }
 

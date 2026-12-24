@@ -106,6 +106,7 @@ describe('internal artifact build order', () => {
       ...hostOnly ? [] : [
         ['--filter', '@deepseek-ai/dsh-desktop', 'run', 'bundle'],
         ['exec', 'tsdown', '--config-loader', 'native', '--env.DSH_BUILD_FACE', 'client'],
+        ['exec', 'tsx', 'scripts/build-client-package-artifacts.ts'],
       ],
     ]
     expect(commands()).toEqual(expected.map(args => ({ args, title: 'Inherited Build Title' })))
@@ -156,13 +157,14 @@ describe('internal artifact build order', () => {
       ['exec', 'tsdown', '--config-loader', 'native', '--env.DSH_BUILD_FACE', 'host'],
       ['--filter', '@deepseek-ai/dsh-desktop', 'run', 'bundle'],
       ['exec', 'tsdown', '--config-loader', 'native', '--env.DSH_BUILD_FACE', 'client'],
+      ['exec', 'tsx', 'scripts/build-client-package-artifacts.ts'],
       ['exec', 'tsdown', '--config-loader', 'native', '--config', 'benchmarks/tsdown.config.ts'],
       ['run', 'build:web'],
       ['run', 'test:bench:built'],
     ].map(args => ({ args, title: 'Inherited Build Title' })))
 
     expect(() => { buildLibraryArtifacts(root, false) }).toThrow('host compiler exited with')
-    expect(commands()).toHaveLength(7)
+    expect(commands()).toHaveLength(8)
   })
 })
 

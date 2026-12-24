@@ -62,5 +62,16 @@ export function registerGenerationRoutes(api: ApiContext): void {
     body.input,
   )) })
   api.postJson('tools/cancel', (_req, res, _url, body) => { send(res, 200, service.toolboxCancel(text(body.id))) })
+  // 提示词助手：优化 / 反向词 / 平台适配，规则来自随包 prompt-master 技能。
+  api.postJson('tools/prompt-assist', async (_req, res, _url, body) => {
+    const action = text(body.action)
+    if (action !== 'optimize' && action !== 'negative' && action !== 'adapt') throw new Error('action 只能是 optimize / negative / adapt')
+    send(res, 200, await service.promptAssist({
+      action,
+      text: text(body.text),
+      ...(text(body.platform) ? { platform: text(body.platform) } : {}),
+      ...(text(body.style) ? { style: text(body.style) } : {}),
+    }))
+  })
   api.postJson('cancel', (_req, res, _url, body) => { send(res, 200, service.cancelJob(text(body.jobId))) })
 }

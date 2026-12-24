@@ -130,10 +130,16 @@ export function registerLinkRoutes(ctx: Context, deps: RouteDeps): void {
           if (!service) throw new Error('数字资产配置未就绪')
           if (req.method !== 'GET' && req.method !== 'HEAD') { sendJson(res, 405, { error: '不支持的方法' }); return }
           const url = new URL(req.url || '/', 'http://local')
-          const open = await service.openFileStream({ rel: assetRelOf(url.searchParams.get('rel')) })
-          res.writeHead(200, {
+          // 支持单段 Range：分片下载只读需要的字节段，不再整文件从头流。
+          const range = /^bytes=(\d+)-(\d*)$/.exec(String(req.headers.range || '').trim())
+          const open = await service.openFileStream({
+            rel: assetRelOf(url.searchParams.get('rel')),
+            ...(range ? { start: Number(range[1]), ...(range[2] ? { length: Number(range[2]) - Number(range[1]) + 1 } : {}) } : {}),
+          })
+          res.writeHead(range ? 206 : 200, {
             'content-type': 'application/octet-stream',
             'content-length': String(open.size),
+            ...(range ? { 'content-range': `bytes ${String(open.start)}-${String(open.start + open.size - 1)}/${String(open.total)}`, 'accept-ranges': 'bytes' } : {}),
             'cache-control': 'no-store',
             'x-content-type-options': 'nosniff',
           })

@@ -1,5 +1,5 @@
 {
   "navigationBarTitleText": "更多推荐",
   "enablePullDownRefresh": true,
-  "backgroundColor": "#f5f6f8"
+  "backgroundColor": "@bgColor"
 }

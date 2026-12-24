@@ -18,10 +18,10 @@
   height: 56rpx;
   line-height: 52rpx;
   text-align: center;
-  border: 1rpx solid #dcdfe6;
+  border: 1rpx solid var(--border, #dcdfe6);
   border-radius: 50%;
   font-size: 32rpx;
-  color: #5c6068;
+  color: var(--text-secondary, #5c6068);
 }
 
 .stepper-value {

@@ -29,7 +29,7 @@ export interface PlatformModelService {
 
 /** Every category default key published by 设置 → 模型. */
 export const MODEL_DEFAULT_KINDS = [
-  'text', 'vision', 'image', 'video', 'audio', 'asr', 'music', 'repair', 'embedding', 'enhance',
+  'text', 'vision', 'image', 'video', 'audio', 'asr', 'music', 'repair', 'embedding', 'enhance', 'threeD',
 ] as const
 
 export type ModelDefaultKind = typeof MODEL_DEFAULT_KINDS[number]

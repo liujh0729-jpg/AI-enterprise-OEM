@@ -134,12 +134,15 @@ export function mediaAipddTools(ctx: Context): ToolDefinition[] {
         const prompt = strOf(args.prompt).trim()
         if (!prompt) throw new Error('请提供 prompt')
         const model = await chooseModel(ctx, 'video', args.model, exec.signal)
+        const duration = args.duration === undefined ? undefined : Math.max(1, numberOr(args.duration, 5))
+        const resolution = args.resolution ? strOf(args.resolution) : ''
         const result = await apiJson(ctx, AIPDD_ENDPOINTS.videos, {
           json: {
             model,
             prompt,
-            ...(args.duration === undefined ? {} : { duration: Math.max(1, numberOr(args.duration, 5)) }),
-            ...(args.resolution ? { resolution: strOf(args.resolution) } : {}),
+            // AIPDD 正式字段是 duration_seconds / video_resolution，旧名一并保留兼容自定义网关。
+            ...(duration === undefined ? {} : { duration, duration_seconds: duration }),
+            ...(resolution ? { resolution, video_resolution: resolution } : {}),
             ...(args.ratio ? { ratio: strOf(args.ratio) } : {}),
           },
           signal: exec.signal,

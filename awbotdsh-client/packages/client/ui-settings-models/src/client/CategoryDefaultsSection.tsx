@@ -1,7 +1,7 @@
 /**
  * Per-category model defaults editor, rendered in the Models page footer.
  *
- * The ten categories are fixed: nine carry a default the user can set or
+ * The eleven categories are fixed: ten carry a default the user can set or
  * restore, and `other` only shows what the remaining capabilities fall back to.
  * The available models come from the page store's own provider rows: each
  * row's directory entry names its provider and display name, and the settings
@@ -41,7 +41,7 @@ export interface ModelDefaultsSettings {
  * for capabilities no category covers.
  */
 export const CATEGORY_KINDS = [
-  'image', 'video', 'audio', 'music', 'text', 'vision', 'repair', 'embedding', 'enhance', 'other',
+  'image', 'video', 'audio', 'music', 'text', 'vision', 'repair', 'embedding', 'enhance', 'threeD', 'other',
 ] as const
 
 /** One listed category kind. */
@@ -81,6 +81,7 @@ export function kindLabelKey(kind: CategoryKind): CategoryDefaultsKey {
     case 'repair': return 'kindRepair'
     case 'embedding': return 'kindEmbedding'
     case 'enhance': return 'kindEnhance'
+    case 'threeD': return 'kindThreeD'
     case 'other': return 'other'
     default: return assertNever(kind)
   }
@@ -94,18 +95,23 @@ export interface ProviderModelGroup {
 }
 
 /** The capability a model id names; `other` is the fallback for unknown ids. */
-export type ModelCapability = 'image' | 'video' | 'audio' | 'music' | 'asr' | 'vision' | 'text' | 'embedding' | 'enhance' | 'other'
+export type ModelCapability = 'image' | 'video' | 'audio' | 'music' | 'asr' | 'vision' | 'text' | 'embedding' | 'enhance' | 'threeD' | 'other'
 
 /**
  * Classify one model id into a capability by its name only (the catalog has no
- * modality field). Order matters: embedding ids often contain "text", and
- * enhancement models may be image or video based, so both are read first.
+ * modality field). Order matters: embedding ids often contain "text",
+ * enhancement models may be image or video based, and 3D models often carry
+ * "image" in their name, so all three are read first.
  * @param id - model id as the provider advertises it.
  * @returns the capability, or `other` when the id says nothing.
  */
 export function capabilityOfModelId(id: string): ModelCapability {
   if (/embed|rerank/i.test(id)) return 'embedding'
   if (/upscale|super[-_ ]?res|enhance|martencode|topaz|seedvr|esrgan/i.test(id)) return 'enhance'
+  // 3D model families (Hy3D / Hunyuan3D / Tripo / Meshy / …), read before the
+  // image and video rules because 3D ids often contain "image". Never a bare
+  // "3d" match: that is too broad, and the backend `kindFromName` agrees.
+  if (/hy3d|hunyuan3d|tripo|meshy|trellis|rodin|sf3d|stable[-_ ]?fast[-_ ]?3d|image[-_ ]?to[-_ ]?3d/i.test(id)) return 'threeD'
   if (/whisper|transcrib|\basr\b/i.test(id)) return 'asr'
   if (/image|dall|flux|seedream|imagen|t2i/i.test(id)) return 'image'
   if (/video|veo|sora|kling|seedance|t2v|i2v/i.test(id)) return 'video'

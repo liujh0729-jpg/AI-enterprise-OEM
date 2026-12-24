@@ -22,6 +22,7 @@ import { ContentEndpoints as contentEndpoints } from "./content";
 import { mailEndpoints } from "./mail";
 import { notificationsEndpoints } from "./notifications";
 import { feedbackEndpoints } from "./feedback";
+import { appIssueEndpoints } from "./app-issues";
 import { orgStaffEndpoints } from "./org-staff";
 import { serviceDeskEndpoints } from "./service-desk";
 import { livecodeEndpoints } from "./livecode";
@@ -15695,6 +15696,7 @@ type ModuleEndpoints = typeof adminPageEndpoints &
   typeof mailEndpoints &
   typeof notificationsEndpoints &
   typeof feedbackEndpoints &
+  typeof appIssueEndpoints &
   typeof orgStaffEndpoints &
   typeof serviceDeskEndpoints &
   typeof livecodeEndpoints &
@@ -15790,6 +15792,7 @@ export const endpoints: ModuleEndpoints & typeof localEndpoints = {
   ...mailEndpoints,
   ...notificationsEndpoints,
   ...feedbackEndpoints,
+  ...appIssueEndpoints,
   ...orgStaffEndpoints,
   ...serviceDeskEndpoints,
   ...livecodeEndpoints,

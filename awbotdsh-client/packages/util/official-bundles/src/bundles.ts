@@ -73,6 +73,9 @@ export const RETIRED_BUNDLES: ReadonlySet<string> = new Set([
   // 2026-12-16：Remote 改由 @aipdd/dsh-awbotdsh-api-link 以子 fiber 挂载；
   // 老 profile 里的独立条目会再挂一份，导致 dshRemote 重复 provide。
   '@aipdd/aipdd-ds-harness-remote',
+  // 2026-12-22：本地算力并入 @aipdd/dsh-awbotdsh-api-link；不退役旧名的话，
+  // 老 profile 会残留 local-compute 条目并因包不存在报「包不可用」。
+  '@aipdd/dsh-awbotdsh-local-compute',
 ])
 
 /** The bundle list a `dsh plugin` init uses for a name with no shipped template. */

@@ -1,12 +1,16 @@
 /**
- * 账号矩阵：11 平台的账号、登录态（内置 Chromium profile）、分组、代理与作品同步。
+ * 账号矩阵：11 平台的账号托管（登录、Cookie/Token 导入、分组、标签、代理与作品同步）。
  *
- * 登录：打开内置 Chromium 到平台登录页，用户扫码后登录态保存在浏览器 profile 里，
- * 跨次运行保留；本模块只记录账号元数据与 profile 目录。
- * 作品同步：读取账号主页公开作品并写入本地库（去重按键：平台 + 作品 id）。
+ * 多平台托管：
+ * - 扫码/网页登录：走内置 Chromium 打开对应平台的登录页 / 创作者中心，用户登录后
+ *   「检测并建档」从当前页面读取昵称与主页地址，自动建立账号记录；
+ * - Cookie / Token 导入：凭据只写入宿主凭据服务（ctx.credentials），状态库只记
+ *   `credentialKind`，不保存明文；
+ * - 作品同步：打开该账号的平台主页读取页面，更新同步时间与预览。
  */
-import type { HubModule } from './hub.ts'
-import type { HubAccount } from './hub-store.ts'
+import { credentialRef } from '@deepseek-ai/dsh-credentials'
+import type { HubDeps, HubModule } from './hub.ts'
+import type { HubAccount, HubAccountGroup } from './hub-store.ts'
 
 /** 各平台的登录入口（主页与登录页）。 */
 export const PLATFORM_LOGIN: Record<string, { name: string, home: string, login: string }> = {
@@ -23,13 +27,142 @@ export const PLATFORM_LOGIN: Record<string, { name: string, home: string, login:
   youtube: { name: 'YouTube', home: 'https://www.youtube.com', login: 'https://www.youtube.com' },
 }
 
+/** 各平台的创作者中心（发布 / 内容管理入口）。 */
+export const PLATFORM_STUDIO: Record<string, string> = {
+  douyin: 'https://creator.douyin.com/creator-micro/content/upload',
+  xhs: 'https://creator.xiaohongshu.com/publish/publish',
+  rednote: 'https://creator.rednote.com',
+  kuaishou: 'https://cp.kuaishou.com',
+  channels: 'https://channels.weixin.qq.com/platform/post/create',
+  tiktok: 'https://www.tiktok.com/tiktokstudio/upload',
+  bilibili: 'https://member.bilibili.com/platform/upload/video/frame',
+  instagram: 'https://www.instagram.com',
+  twitter: 'https://x.com/compose/post',
+  facebook: 'https://www.facebook.com',
+  youtube: 'https://studio.youtube.com',
+}
+
 export const ACCOUNT_ROLES: ReadonlyArray<{ value: string; label: string }> = [
   { value: 'MAIN', label: '创作主号（核心发布/私信）' },
   { value: 'COLLECT', label: '采集小号（监控/批量抓取）' },
   { value: 'GENERAL', label: '综合通用' },
 ]
 
+/** 页面检测结果：从已登录的平台页面尽力识别昵称与主页地址。 */
+export interface DetectedAccount {
+  detected: boolean
+  name: string
+  handle: string
+  homeUrl: string
+  hint: string
+}
+
+function decodeEntities (text: string): string {
+  return text
+    .replace(/&#x([0-9a-f]+);/giu, (_m, hex: string) => String.fromCodePoint(Number.parseInt(hex, 16)))
+    .replace(/&#(\d+);/gu, (_m, dec: string) => String.fromCodePoint(Number.parseInt(dec, 10)))
+    .replace(/&(amp|lt|gt|quot|apos|nbsp);/giu, (match, name: string) => ({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' })[name.toLowerCase()] ?? match)
+}
+
+/** 从页面 HTML 中提取一个字段（meta og:title 或 JSON 里的 nickname）。 */
+function firstMatch (patterns: RegExp[], html: string): string {
+  for (const pattern of patterns) {
+    const match = pattern.exec(html)
+    const value = (match?.[1] ?? '').trim()
+    if (value) return decodeEntities(value).replace(/\s+/gu, ' ').trim()
+  }
+  return ''
+}
+
+/** 去掉标题里平台自带的尾巴，例如「张三 - 抖音」「李四_哔哩哔哩_bilibili」。 */
+function cleanTitle (title: string): string {
+  return title
+    .replace(/\s*[-_|–—]\s*(抖音|小红书|快手|视频号|哔哩哔哩|bilibili|TikTok|Instagram|X|Twitter|Facebook|YouTube|RedNote).*$/iu, '')
+    .replace(/^\(?\d+\)?\s*/u, '')
+    .trim()
+}
+
+/**
+ * 从已登录页面识别账号信息。
+ * 只从页面本身可见的内容提取，识别不到就返回 detected=false 并提示手动填写。
+ * @param html - 当前页面 HTML。
+ * @param url - 当前页面地址。
+ * @param platform - 选择的平台。
+ */
+export function detectAccountFromPage (html: string, url: string, platform: string): DetectedAccount {
+  const site = PLATFORM_LOGIN[platform]
+  const homeGuess = (() => {
+    try {
+      const parsed = new URL(url)
+      const path = parsed.pathname
+      if (/\/user\/profile\/[^/]+/u.test(path) || /\/space\/[^/]+/u.test(path) || /\/u\/[^/]+/u.test(path) || /\/profile\/[^/]+/u.test(path) || /^\/@[^/]+/u.test(path) || /^\/[A-Za-z0-9_.]{3,}$/u.test(path)) return parsed.origin + path.replace(/\/$/u, '')
+    } catch { /* 页面地址不可解析时退回主页 */ }
+    return site?.home ?? url
+  })()
+  const title = firstMatch([/<meta[^>]*property=["']og:title["'][^>]*content=["']([^"']+)["']/iu, /<meta[^>]*content=["']([^"']+)["'][^>]*property=["']og:title["']/iu, /<title[^>]*>([\s\S]*?)<\/title>/iu], html)
+  const jsonName = firstMatch([
+    /"nickname"\s*:\s*"([^"]{1,40})"/u,
+    /"nickName"\s*:\s*"([^"]{1,40})"/u,
+    /"userName"\s*:\s*"([^"]{1,40})"/u,
+    /"screen_name"\s*:\s*"([^"]{1,40})"/u,
+    /"authorName"\s*:\s*"([^"]{1,40})"/u,
+    /"unique_id"\s*:\s*"([^"]{1,40})"/u,
+    /"mid"\s*:\s*"([^"]{1,40})"/u,
+  ], html)
+  const rawName = jsonName || cleanTitle(title)
+  // 未登录首页的通用标题（如「抖音-记录美好生活」）不要当昵称。
+  const genericTitle = /^(抖音|小红书|快手|视频号|哔哩哔哩|bilibili|TikTok|Instagram|X|Twitter|Facebook|YouTube|RedNote|首页|登录|Login|Home)[-_|–—\s]/iu
+  const name = rawName && rawName.length <= 40 && !genericTitle.test(rawName) && !/^(抖音|小红书|快手|视频号|哔哩哔哩|TikTok|Instagram|Twitter|Facebook|YouTube)$/iu.test(rawName)
+    ? rawName
+    : ''
+  const handle = firstMatch([
+    /"unique_id"\s*:\s*"([^"]{1,60})"/u,
+    /"user_id"\s*:\s*"([^"]{1,60})"/u,
+    /"sec_uid"\s*:\s*"([^"]{1,80})"/u,
+  ], html) || (() => {
+    const match = /\/(?:user\/profile|space|u|profile)\/([A-Za-z0-9_.-]+)/u.exec(url) ?? /^https?:\/\/[^/]+\/@([A-Za-z0-9_.-]+)/u.exec(url)
+    return match?.[1] ?? ''
+  })()
+  if (!name && !handle) {
+    return { detected: false, name: '', handle: '', homeUrl: homeGuess, hint: `未从当前页面识别到登录账号（平台：${site?.name ?? platform}）：请在浏览器里打开「我的主页」或登录后重试，或直接手动填写账号信息。` }
+  }
+  return { detected: true, name: name || handle, handle, homeUrl: homeGuess, hint: '已从当前页面识别账号信息，请核对后保存。' }
+}
+
+/** 组合出「账号可用的主页地址」：优先已记录主页，其次平台主页。 */
+export function homeUrlOf (account: Pick<HubAccount, 'platform' | 'homeUrl'>): string {
+  return account.homeUrl || PLATFORM_LOGIN[account.platform]?.home || ''
+}
+
+/** 从页面头部读 canonical / og:url，作为未显式传入地址时的兜底。 */
+function canonicalUrlOf (html: string): string {
+  const match = /<link[^>]*rel=["']canonical["'][^>]*href=["']([^"']+)["']/iu.exec(html)
+    ?? /<link[^>]*href=["']([^"']+)["'][^>]*rel=["']canonical["']/iu.exec(html)
+    ?? /<meta[^>]*property=["']og:url["'][^>]*content=["']([^"']+)["']/iu.exec(html)
+  return match?.[1] ?? ''
+}
+
 export function createAccountsModule (): HubModule {
+  /** 保存导入的 Cookie / Token 到宿主凭据服务；不写入状态库。 */
+  const saveSecret = async (deps: HubDeps, platform: string, accountId: number, secret: string): Promise<void> => {
+    const credentials = deps.ctx.get('credentials') as { set?: (ref: unknown, value: string) => Promise<unknown> } | undefined
+    if (!credentials || typeof credentials.set !== 'function') {
+      throw new Error('宿主凭据服务不可用：无法安全保存 Cookie / Token，请检查宿主凭据配置后重试')
+    }
+    await credentials.set(credentialRef(`HUB_ACCOUNT_${platform.toUpperCase()}_${accountId}`), secret)
+  }
+  const groupsOf = (deps: HubDeps): Array<{ id: number, name: string, count: number, color: string, region: string, note: string }> => {
+    const db = deps.store.snapshot()
+    const counts = new Map<string, number>()
+    for (const account of db.accounts) if (account.group) counts.set(account.group, (counts.get(account.group) ?? 0) + 1)
+    const merged: Array<{ id: number, name: string, count: number, color: string, region: string, note: string }> = db.accountGroups.map(group => ({
+      id: group.id, name: group.name, count: counts.get(group.name) ?? 0, color: group.color, region: group.region, note: group.note,
+    }))
+    for (const [name, count] of counts) {
+      if (!merged.some(group => group.name === name)) merged.push({ id: 0, name, count, color: '', region: '', note: '' })
+    }
+    return merged
+  }
   return {
     name: 'accounts',
     actions: ['accounts', 'groups'],
@@ -48,16 +181,10 @@ export function createAccountsModule (): HubModule {
           unread: db.dmThreads.reduce((sum, thread) => sum + (thread.unread || 0), 0),
           healthy: accounts.filter(item => item.status === 'ACTIVE').length,
         }
-        return { accounts, groups: db.accounts.reduce<Array<{ name: string; count: number }>>((out, item) => {
-          const found = out.find(group => group.name === item.group)
-          if (found) found.count += 1
-          else out.push({ name: item.group || '', count: 1 })
-          return out
-        }, []), roles: ACCOUNT_ROLES, platforms: PLATFORM_LOGIN, health }
+        return { accounts, groups: groupsOf(deps), roles: ACCOUNT_ROLES, platforms: PLATFORM_LOGIN, studio: PLATFORM_STUDIO, health }
       }
       if (action === 'groups') {
-        const db = deps.store.snapshot()
-        return { groups: [...new Set(db.accounts.map(item => item.group).filter(Boolean))] }
+        return { groups: groupsOf(deps).map(group => group.name) }
       }
       throw new Error('接口不存在')
     },
@@ -66,9 +193,28 @@ export function createAccountsModule (): HubModule {
         const platform = String(body.platform || '')
         const target = PLATFORM_LOGIN[platform]
         if (!target) throw new Error('未知的平台')
-        const text = await deps.browser.openTab(target.login)
-        // 打开窗口即保留登录态；用户扫码后在窗口里完成登录。
-        return { platform, opened: true, hint: '已在内置浏览器打开登录页，请在窗口里完成扫码登录；登录态会自动保留', detail: text.slice(0, 300) }
+        const entry = body.entry === 'studio' ? 'studio' : 'login'
+        const url = entry === 'studio' ? (PLATFORM_STUDIO[platform] || target.home) : target.login
+        const text = await deps.browser.openTab(url)
+        return {
+          platform, entry, opened: true,
+          hint: entry === 'studio'
+            ? '已在内置浏览器打开发布后台，请完成登录；登录后在「账号矩阵」点「检测并建档」补充账号信息'
+            : '已在内置浏览器打开登录页，请在窗口里完成扫码登录；完成后点「检测并建档」补充账号信息',
+          detail: text.slice(0, 300),
+        }
+      }
+      if (action === 'accounts/detect') {
+        const platform = String(body.platform || '')
+        if (!PLATFORM_LOGIN[platform]) throw new Error('未知的平台')
+        let html = ''
+        try {
+          html = await deps.browser.read({ mode: 'html', maxChars: 12_000 })
+        } catch {
+          html = await deps.browser.read({ mode: 'text', maxChars: 2_000 }).catch(() => '')
+        }
+        const result = detectAccountFromPage(html, String(body.url || '') || canonicalUrlOf(html), platform)
+        return result
       }
       if (action === 'accounts/add') {
         const platform = String(body.platform || '')
@@ -80,11 +226,46 @@ export function createAccountsModule (): HubModule {
           const row: HubAccount = {
             id, platform, name, handle: String(body.handle || ''), avatar: '', profileDir: `${platform}-${id}`,
             proxy: String(body.proxy || ''), status: 'ACTIVE', role: String(body.role || 'GENERAL'),
-            group: String(body.group || ''), followers: 0, prevFollowers: 0, lastSyncAt: '', createdAt: new Date().toISOString(),
+            group: String(body.group || ''), followers: 0, prevFollowers: 0, lastSyncAt: '',
+            createdAt: new Date().toISOString(),
+            credentialKind: body.credentialKind === 'cookie' || body.credentialKind === 'token' || body.credentialKind === 'qr' ? body.credentialKind : 'qr',
+            tags: Array.isArray(body.tags) ? body.tags.map((tag: unknown) => String(tag)).filter(Boolean) : [],
+            pinned: body.pinned === true,
+            homeUrl: String(body.homeUrl || ''),
           }
           db.accounts.push(row)
           return row
         })
+      }
+      if (action === 'accounts/import') {
+        const platform = String(body.platform || '')
+        if (!PLATFORM_LOGIN[platform]) throw new Error('未知的平台')
+        const secret = String(body.secret ?? body.cookie ?? body.token ?? '').trim()
+        if (!secret) throw new Error('请粘贴 Cookie 或 Token')
+        const kind = body.kind === 'cookie' ? 'cookie' : 'token'
+        const handle = String(body.handle || '').trim()
+        const name = String(body.name || '').trim() || handle || `${PLATFORM_LOGIN[platform]!.name}账号`
+        // 先建账号拿到 id，再把凭据写进宿主凭据服务；凭据失败则回滚账号记录。
+        const created = await deps.store.mutate((db) => {
+          const id = deps.store.nextId(db, 'accounts')
+          const row: HubAccount = {
+            id, platform, name, handle, avatar: '', profileDir: `${platform}-${id}`,
+            proxy: String(body.proxy || ''), status: 'ACTIVE', role: String(body.role || 'GENERAL'),
+            group: String(body.group || ''), followers: 0, prevFollowers: 0, lastSyncAt: '',
+            createdAt: new Date().toISOString(), credentialKind: kind, tags: [], pinned: false, homeUrl: String(body.homeUrl || ''),
+          }
+          db.accounts.push(row)
+          return row
+        })
+        try {
+          await saveSecret(deps, platform, created.id, secret)
+        } catch (error) {
+          await deps.store.mutate((db) => {
+            db.accounts = db.accounts.filter(item => item.id !== created.id)
+          })
+          throw error
+        }
+        return { id: created.id, account: created, saved: 'host-credentials' }
       }
       if (action === 'accounts/meta') {
         const id = Number(body.id || 0)
@@ -96,6 +277,9 @@ export function createAccountsModule (): HubModule {
           if (typeof body.name === 'string' && body.name.trim()) account.name = body.name.trim()
           if (typeof body.handle === 'string') account.handle = body.handle
           if (typeof body.proxy === 'string') account.proxy = body.proxy
+          if (typeof body.homeUrl === 'string') account.homeUrl = body.homeUrl
+          if (Array.isArray(body.tags)) account.tags = body.tags.map((tag: unknown) => String(tag).trim()).filter(Boolean)
+          if (typeof body.pinned === 'boolean') account.pinned = body.pinned
           return account
         })
       }
@@ -111,8 +295,40 @@ export function createAccountsModule (): HubModule {
             else if (op === 'proxy') account.proxy = value
             else if (op === 'direct') account.proxy = ''
           }
-          if (body.action === 'delete') db.accounts = db.accounts.filter(item => !ids.includes(item.id))
+          if (body.action === 'delete') {
+            db.accounts = db.accounts.filter(item => !ids.includes(item.id))
+          }
           return { affected: targets.length }
+        })
+      }
+      if (action === 'accounts/group/save') {
+        const name = String(body.name || '').trim()
+        if (!name) throw new Error('请填写分组名称')
+        return deps.store.mutate((db) => {
+          const existing = db.accountGroups.find(group => group.name === name)
+          if (existing) {
+            existing.color = String(body.color ?? existing.color)
+            existing.region = String(body.region ?? existing.region)
+            existing.note = String(body.note ?? existing.note)
+            return { id: existing.id, name: existing.name, updated: true }
+          }
+          const group: HubAccountGroup = {
+            id: deps.store.nextId(db, 'groups'), name,
+            color: String(body.color || ''), region: String(body.region || ''), note: String(body.note || ''),
+            createdAt: new Date().toISOString(),
+          }
+          db.accountGroups.push(group)
+          return { id: group.id, name: group.name, created: true }
+        })
+      }
+      if (action === 'accounts/group/delete') {
+        const id = Number(body.id || 0)
+        const name = String(body.name || '')
+        return deps.store.mutate((db) => {
+          const target = db.accountGroups.find(group => (id && group.id === id) || (name && group.name === name))
+          if (!target) throw new Error('分组不存在或已被删除')
+          db.accountGroups = db.accountGroups.filter(group => group.id !== target.id)
+          return { deleted: target.name }
         })
       }
       if (action === 'accounts/sync-works') {
@@ -120,12 +336,16 @@ export function createAccountsModule (): HubModule {
         const id = Number(body.id || 0)
         const account = id ? db.accounts.find(item => item.id === id) : db.accounts[0]
         if (!account) throw new Error('没有可同步的账号：请先在账号矩阵接入账号')
-        const target = PLATFORM_LOGIN[account.platform]
+        const url = homeUrlOf(account)
+        if (!url) throw new Error(`平台 ${account.platform} 没有可打开的主页地址`)
+        const opened = await deps.browser.openTab(url).catch((error: unknown) => {
+          throw new Error(`无法打开账号主页：${error instanceof Error ? error.message : String(error)}`)
+        })
         const text = await deps.browser.read({ mode: 'text', maxChars: 2000 }).catch(() => '')
         return deps.store.mutate((state) => {
           const row = state.accounts.find(item => item.id === account.id)
           if (row) row.lastSyncAt = new Date().toISOString()
-          return { accountId: account.id, platform: account.platform, home: target?.home || '', preview: text.slice(0, 400) }
+          return { accountId: account.id, platform: account.platform, home: url, preview: (opened || text).slice(0, 400) }
         })
       }
       throw new Error('接口不存在')

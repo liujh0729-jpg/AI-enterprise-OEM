@@ -31,6 +31,7 @@ export const AGENT_DOMAIN_LABELS: Record<string, string> = {
   assistant: "页面副驾",
   bi: "BI智能分析",
   capabilities: "能力开通",
+  "client-errors": "客户端报错",
   collab: "协作底座",
   community: "创意社区",
   connections: "达人建联",
@@ -720,6 +721,9 @@ const AGENT_ACTION_PHRASES: Array<[string, string]> = [
 
 /** 复合词表覆盖不到、直译会别扭的少量动作，逐条给出人话。 */
 const AGENT_ACTION_TEXT: Record<string, string> = {
+  // AWBotDSH 问题反馈：客户端报错上报与平台后台合并列表
+  ClientError_report: "上报客户端错误",
+  AdminAppIssue_page: "查看问题反馈列表",
   Asset_postMessage: "发表留言",
   Insight_generateReport: "生成热点/趋势快报",
   Insight_tagAssets: "批量视觉打标资产",

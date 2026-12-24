@@ -141,6 +141,38 @@ export function screenCaptions(document: CaptionDocument, timing: CaptionTiming)
   })
 }
 
+/** 一个词的显示文本与它在整句里的时间。 */
+export interface TimedWord {
+  readonly text: string
+  readonly start: number
+  readonly end: number
+}
+
+/**
+ * 把一句话按词切分并分配时间：词时长与其显示宽度成正比，全程铺满 [start, end]。
+ * 中日文按字成词，拉丁文按空格成词，表情按码点整体保留。
+ * @param text - 一句话。
+ * @param start - 起始秒。
+ * @param end - 结束秒。
+ * @returns 带时间的词；空文本返回空数组。
+ */
+export function timeWords(text: string, start: number, end: number): TimedWord[] {
+  const cjk = '\u3000-\u30ff\u3400-\u9fff\uff00-\uffef'
+  const tokens = text.trim().match(new RegExp(`[${cjk}]|[^\\s${cjk}]+`, 'gu')) ?? []
+  if (tokens.length === 0) return []
+  const span = Math.max(0, end - start)
+  // 按码点长度加权：长词占更多时间，短词也至少分到一个最小份额。
+  const weights = tokens.map(token => Math.max(1, Array.from(token).length))
+  const total = weights.reduce((sum, weight) => sum + weight, 0)
+  let cursor = start
+  return tokens.map((token, index) => {
+    const duration = span * (weights[index] ?? 1) / total
+    const word = { text: token, start: cursor, end: index === tokens.length - 1 ? end : cursor + duration }
+    cursor = word.end
+    return word
+  })
+}
+
 /**
  * 按词数把一段纯文本切成 N:M 显示单元，并把连续单元分组为 cue。
  * @param id - 文档 id。

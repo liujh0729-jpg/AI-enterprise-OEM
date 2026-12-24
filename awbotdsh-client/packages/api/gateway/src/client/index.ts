@@ -383,7 +383,8 @@ class ClientRemoteService extends Service implements ClientRemote {
       await fiber
     } catch (error) {
       await fiber.dispose()
-      throw error
+      // Name the namespace: the bare fiber failure does not say which Host capability is missing.
+      throw new Error(`client api: Remote namespace ${JSON.stringify(name)} did not start: ${error instanceof Error ? error.message : String(error)}`, { cause: error })
     }
     /* v8 ignore next 3 -- a settled namespace fiber synchronously constructs its Service and installs the group. */
     if (service === undefined || installed === undefined) {

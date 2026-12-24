@@ -16,6 +16,7 @@ export type HubCounterKey =
   | 'riskEvents' | 'transcripts' | 'shares' | 'comments' | 'danmaku'
   | 'credentials' | 'mediaAssets' | 'draftGroups' | 'drafts' | 'analyticsSnapshots'
   | 'engagementTasks' | 'engagementRecords' | 'matrixPlans' | 'sniffed' | 'downloadTasks'
+  | 'intelLeads' | 'intelFeedback'
 
 export interface HubAccount {
   id: number
@@ -31,6 +32,23 @@ export interface HubAccount {
   followers: number
   prevFollowers: number
   lastSyncAt: string
+  createdAt: string
+  /** 多维标签与置顶（矩阵归类用，旧数据缺省按空 / false 处理）。 */
+  tags?: string[]
+  pinned?: boolean
+  /** 登录态来源：内置浏览器扫码登录、导入的 Cookie / Token，或未标记。 */
+  credentialKind?: 'qr' | 'cookie' | 'token' | ''
+  /** 登录后的账号主页链接（用于打开主页与同步作品）。 */
+  homeUrl?: string
+}
+
+/** 跨平台矩阵分组：账号通过 group 名称归属，组可以独立存在（还没有账号时也能先建）。 */
+export interface HubAccountGroup {
+  id: number
+  name: string
+  color: string
+  region: string
+  note: string
   createdAt: string
 }
 
@@ -217,6 +235,8 @@ export interface HubDatabase {
   version: 1
   counters: Record<HubCounterKey, number>
   accounts: HubAccount[]
+  /** 跨平台矩阵分组（账号通过 group 名称归属；组可独立存在）。 */
+  accountGroups: HubAccountGroup[]
   monitors: HubMonitor[]
   works: HubWork[]
   collections: HubCollection[]
@@ -243,6 +263,8 @@ export interface HubDatabase {
   // ---- 资源嗅探与下载任务（移植自 res-downloader / Videdown）。----
   sniffed: HubSniffedResource[]
   downloadTasks: HubDownloadTask[]
+  intelLeads: HubIntelLead[]
+  intelFeedback: HubIntelFeedback[]
 }
 
 /** 嗅探到的媒体资源：类型来自 MimeMap，下载状态与本地文件同下载任务关联。 */
@@ -280,7 +302,14 @@ export interface HubDownloadTask {
   updatedAt: string
 }
 
-/** 平台授权凭证：token 只存本地库，从不回显到面板。 */
+/**
+ * 平台授权凭证：token 只存本地库，从不回显到面板。
+ *
+ * 存储边界：accessToken/refreshToken 以明文存在 hub/state.json，文件由 writeJsonFile 以 0600
+ * 原子写入（目录 0700），只挡住同机其它用户；同用户的其它进程、备份与同步目录都能读到，
+ * 因此这里不是密钥保险箱。宿主凭据服务（ctx.credentials）才是长期归属，迁移由
+ * hub-credentials.ts 的读写方负责。
+ */
 export interface HubCredential {
   id: number
   platform: string
@@ -374,6 +403,41 @@ export interface HubMatrixPlan {
   createdAt: string
 }
 
+/** 线索：采集到的一条潜在客户记录。事实（原话、来源、指标）与分析（评分、理由、话术）分开存放。 */
+export interface HubIntelLead {
+  id: number
+  source: string
+  platform: string
+  name: string
+  contact: string
+  region: string
+  industry: string
+  quote: string
+  intentWords: string[]
+  intentLevel: 'HIGH' | 'MEDIUM' | 'LOW'
+  needType: string
+  score: number
+  grade: 'A' | 'B' | 'C'
+  scoreReasons: string[]
+  angle: string
+  stage: 'INTENT' | 'TENDER' | 'NEGOTIATION' | 'AWARDED' | 'CONTRACT' | ''
+  amount: number
+  dedupeKey: string
+  status: 'NEW' | 'CONTACTED' | 'REPLIED' | 'QUALIFIED' | 'WON' | 'LOST' | 'DROPPED'
+  notes: string
+  createdAt: string
+  updatedAt: string
+}
+
+/** 线索反馈：准/不准标注，用来修正后续评分权重。 */
+export interface HubIntelFeedback {
+  id: number
+  leadId: number
+  label: 'GOOD' | 'BAD' | 'MAYBE'
+  reason: string
+  at: string
+}
+
 const ZERO_COUNTERS: Record<HubCounterKey, number> = {
   accounts: 0, groups: 0, works: 0, monitors: 0, commentWatches: 0, danmakuWatches: 0,
   collections: 0, feeds: 0, dmThreads: 0, dmMessages: 0, publishes: 0, queueTasks: 0,
@@ -381,18 +445,110 @@ const ZERO_COUNTERS: Record<HubCounterKey, number> = {
   riskEvents: 0, transcripts: 0, shares: 0, comments: 0, danmaku: 0,
   credentials: 0, mediaAssets: 0, draftGroups: 0, drafts: 0, analyticsSnapshots: 0,
   engagementTasks: 0, engagementRecords: 0, matrixPlans: 0, sniffed: 0, downloadTasks: 0,
+  intelLeads: 0, intelFeedback: 0,
 }
 
 function emptyHub (): HubDatabase {
   return {
     version: 1,
     counters: { ...ZERO_COUNTERS },
-    accounts: [], monitors: [], works: [], collections: [], feeds: [], dmThreads: [],
+    accounts: [], accountGroups: [], monitors: [], works: [], collections: [], feeds: [], dmThreads: [],
     publishes: [], queueTasks: [], growthWatches: [], growthSnapshots: [], growthAlerts: [],
     notifications: [], webhooks: [], riskEvents: [], transcripts: [],
     credentials: [], mediaAssets: [], draftGroups: [], drafts: [], analyticsSnapshots: [],
     engagementTasks: [], engagementRecords: [], matrixPlans: [], sniffed: [], downloadTasks: [],
+    intelLeads: [], intelFeedback: [],
   }
+}
+
+type HubRecord = Record<string, unknown>
+
+const INTENT_LEVELS: ReadonlySet<string> = new Set(['HIGH', 'MEDIUM', 'LOW'])
+const LEAD_GRADES: ReadonlySet<string> = new Set(['A', 'B', 'C'])
+const LEAD_STAGES: ReadonlySet<string> = new Set(['INTENT', 'TENDER', 'NEGOTIATION', 'AWARDED', 'CONTRACT', ''])
+const LEAD_STATUSES: ReadonlySet<string> = new Set(['NEW', 'CONTACTED', 'REPLIED', 'QUALIFIED', 'WON', 'LOST', 'DROPPED'])
+const FEEDBACK_LABELS: ReadonlySet<string> = new Set(['GOOD', 'BAD', 'MAYBE'])
+
+function asRecord (value: unknown): HubRecord | null {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as HubRecord : null
+}
+
+function asText (value: unknown, fallback = ''): string {
+  if (typeof value === 'string') return value
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value)
+  return fallback
+}
+
+function asNumber (value: unknown, fallback = 0): number {
+  const parsed = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : NaN
+  return Number.isFinite(parsed) ? parsed : fallback
+}
+
+/** 只保留字符串元素：下游会直接遍历或 join，非数组/非字符串元素会让它抛错。 */
+function asTextList (value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
+}
+
+function asEnum<T extends string> (value: unknown, allowed: ReadonlySet<string>, fallback: T): T {
+  return typeof value === 'string' && allowed.has(value) ? value as T : fallback
+}
+
+/**
+ * 线索逐条归一化：state.json 是磁盘边界，可能是旧版本或手工改坏的内容。
+ * 非对象条目与没有正整数 id 的条目丢弃；枚举非法时落到安全默认（最低意向、C 级、NEW）。
+ */
+function normalizeIntelLead (value: unknown): HubIntelLead | null {
+  const row = asRecord(value)
+  const id = asNumber(row?.id)
+  if (!row || !Number.isInteger(id) || id <= 0) return null
+  return {
+    id,
+    source: asText(row.source),
+    platform: asText(row.platform),
+    name: asText(row.name),
+    contact: asText(row.contact),
+    region: asText(row.region),
+    industry: asText(row.industry),
+    quote: asText(row.quote),
+    intentWords: asTextList(row.intentWords),
+    intentLevel: asEnum(row.intentLevel, INTENT_LEVELS, 'LOW'),
+    needType: asText(row.needType),
+    score: asNumber(row.score),
+    grade: asEnum(row.grade, LEAD_GRADES, 'C'),
+    scoreReasons: asTextList(row.scoreReasons),
+    angle: asText(row.angle),
+    stage: asEnum(row.stage, LEAD_STAGES, ''),
+    amount: asNumber(row.amount),
+    dedupeKey: asText(row.dedupeKey),
+    status: asEnum(row.status, LEAD_STATUSES, 'NEW'),
+    notes: asText(row.notes),
+    createdAt: asText(row.createdAt),
+    updatedAt: asText(row.updatedAt),
+  }
+}
+
+/** 反馈逐条归一化：非法 label 落到 MAYBE，不丢有效 leadId 的标注。 */
+function normalizeIntelFeedback (value: unknown): HubIntelFeedback | null {
+  const row = asRecord(value)
+  const id = asNumber(row?.id)
+  if (!row || !Number.isInteger(id) || id <= 0) return null
+  return {
+    id,
+    leadId: asNumber(row.leadId),
+    label: asEnum(row.label, FEEDBACK_LABELS, 'MAYBE'),
+    reason: asText(row.reason),
+    at: asText(row.at),
+  }
+}
+
+function normalizeRows<T> (value: unknown, normalize: (row: unknown) => T | null): T[] {
+  if (!Array.isArray(value)) return []
+  const rows: T[] = []
+  for (const row of value) {
+    const normalized = normalize(row)
+    if (normalized) rows.push(normalized)
+  }
+  return rows
 }
 
 function normalizeHub (raw: unknown): HubDatabase {
@@ -404,7 +560,7 @@ function normalizeHub (raw: unknown): HubDatabase {
   return {
     version: 1,
     counters: { ...base.counters, ...(input.counters || {}) },
-    accounts: list('accounts'), monitors: list('monitors'), works: list('works'),
+    accounts: list('accounts'), accountGroups: list('accountGroups'), monitors: list('monitors'), works: list('works'),
     collections: list('collections'), feeds: list('feeds'), dmThreads: list('dmThreads'),
     publishes: list('publishes'), queueTasks: list('queueTasks'),
     growthWatches: list('growthWatches'), growthSnapshots: list('growthSnapshots'),
@@ -414,6 +570,8 @@ function normalizeHub (raw: unknown): HubDatabase {
     drafts: list('drafts'), analyticsSnapshots: list('analyticsSnapshots'),
     engagementTasks: list('engagementTasks'), engagementRecords: list('engagementRecords'),
     matrixPlans: list('matrixPlans'), sniffed: list('sniffed'), downloadTasks: list('downloadTasks'),
+    intelLeads: normalizeRows(input.intelLeads, normalizeIntelLead),
+    intelFeedback: normalizeRows(input.intelFeedback, normalizeIntelFeedback),
   }
 }
 

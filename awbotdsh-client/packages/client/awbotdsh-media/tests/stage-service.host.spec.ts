@@ -36,9 +36,9 @@ afterEach(async () => {
   await rm(workspace, { recursive: true, force: true })
 })
 
-function service(): StageService {
+function service(ctx: unknown = { get: () => undefined }): StageService {
   const deps: DramaDeps = {
-    ctx: {} as unknown as Context,
+    ctx: ctx as Context,
     jobs: null,
     jobProjects: new JobProjects(),
     llm: {} as DramaDeps['llm'],
@@ -48,6 +48,35 @@ function service(): StageService {
     host: {} as DramaDeps['host'],
   }
   return new StageService(deps)
+}
+
+/** 带 DSH 模型网关假实现的宿主 Context（图片生成 3D 走它）。 */
+function gatewayCtx(): Context {
+  const glb = new Uint8Array(16)
+  glb[0] = 0x67
+  glb[1] = 0x6c
+  glb[2] = 0x54
+  glb[3] = 0x46
+  new DataView(glb.buffer).setUint32(4, 2, true)
+  const reply = `data:model/gltf-binary;base64,${Buffer.from(glb).toString('base64')}`
+  return {
+    llm: {
+      listProviders: () => [{ id: 'dsh', name: 'DSH' }],
+      listModels: async () => [{ id: 'hy3d-2.1', name: 'Hunyuan3D 2.1' }],
+      prepareCall: async (config: { provider: string; model: string }) => ({
+        config,
+        stream: async function* () {
+          yield { type: 'text-delta', index: 0, text: reply }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        },
+      }),
+    },
+    get: (name: string) => {
+      if (name === 'awbotdshModelDefaults') return { get: (kind: string) => (kind === 'threeD' ? { provider: 'dsh', model: 'hy3d-2.1' } : null) }
+      if (name === 'attachments') return { saveImage: async () => ({ id: 'att-1', mediaType: 'image/png', width: 8, height: 8, bytes: 16 }) }
+      return undefined
+    },
+  } as unknown as Context
 }
 
 function stageFile(stageId: string): string {
@@ -119,7 +148,7 @@ describe('StageService 导演台服务', () => {
       shots,
     })
     expect(saved.schemaVersion).toBe(2)
-    expect(saved.title).toBe('未命名导演台')
+    expect(saved.title).toBe('未命名 3D')
     expect(saved.shots).toHaveLength(30)
     expect(saved.activeShotId).toBe('shot-a')
     expect(saved.shots[0]!.name).toBe('镜头')
@@ -184,5 +213,40 @@ describe('StageService 导演台服务', () => {
       base64: Buffer.from('zip').toString('base64'),
     })).rejects.toThrow(/不能登记为白模素材/)
     expect(await renderFiles()).toEqual([])
+  })
+
+  it('generate3d 生成 GLB 并以 model actor 加入活动镜头', async () => {
+    const created = await service(gatewayCtx()).createStage(PROJECT_ID, '图片生成')
+    const result = await service(gatewayCtx()).generate3d({
+      projectId: PROJECT_ID,
+      stageId: created.id,
+      imageBase64: 'data:image/png;base64,iVBORw0KGgo=',
+      prompt: '一把椅子',
+    })
+    expect(result.ok).toBe(true)
+    expect(result.artifact?.file).toMatch(/^stage\/models\/img3d-[a-z0-9]+\.glb$/)
+    expect(result.actor?.kind).toBe('model')
+    expect(result.stage?.shots[0]?.actors).toHaveLength(1)
+    const actor = result.stage?.shots[0]?.actors[0]
+    expect(actor?.kind).toBe('model')
+    expect(actor?.name).toBe('一把椅子')
+    expect(actor?.modelRef).toEqual({ type: 'file', file: result.artifact?.file })
+    const reloaded = await service(gatewayCtx()).getStage(PROJECT_ID, created.id)
+    expect(reloaded.shots[0]?.actors).toHaveLength(1)
+    expect(reloaded.shots[0]?.actors[0]?.modelRef).toEqual({ type: 'file', file: result.artifact?.file })
+  })
+
+  it('generate3d 未配置 3D 模型时返回 ok=false，不修改导演台', async () => {
+    const created = await service().createStage(PROJECT_ID, '未配置')
+    const result = await service().generate3d({
+      projectId: PROJECT_ID,
+      stageId: created.id,
+      imageBase64: 'data:image/png;base64,iVBORw0KGgo=',
+    })
+    expect(result.ok).toBe(false)
+    expect(result.error).toContain('3D 模型')
+    expect(result.stage).toBeUndefined()
+    const reloaded = await service().getStage(PROJECT_ID, created.id)
+    expect(reloaded.shots[0]?.actors).toHaveLength(0)
   })
 })

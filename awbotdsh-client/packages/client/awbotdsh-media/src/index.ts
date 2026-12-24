@@ -1,14 +1,15 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@aipdd/dsh-awbotdsh-api-link'
 import type {} from '@deepseek-ai/dsh-skill'
+import { packageRoot } from './package-root.js'
 import { applyComfyUI } from './tools/comfyui/index.js'
 import { registerRoutes } from './routes.js'
 import { CreationService } from './service.js'
 import {
   DRAMA_SKILL_CONTENT, DRAMA_SKILL_DESCRIPTION, DRAMA_SKILL_NAME, DRAMA_SKILL_WHEN,
+  PROMPT_SKILL_DESCRIPTION, PROMPT_SKILL_NAME, PROMPT_SKILL_WHEN,
   REVERSE_SKILL_DESCRIPTION, REVERSE_SKILL_NAME, REVERSE_SKILL_WHEN,
   VIDEO_SKILL_DESCRIPTION, VIDEO_SKILL_NAME, VIDEO_SKILL_WHEN,
 } from './skill.js'
@@ -33,7 +34,9 @@ export const name = 'awbotdsh-media'
  * @returns 去掉 frontmatter 的 Markdown 正文。
  */
 function readSkillEntry(folder: string): string {
-  const text = readFileSync(fileURLToPath(new URL(`../skill-assets/${folder}/SKILL.md`, import.meta.url)), 'utf8')
+  // 源码态（src/index.ts）与打包态（lib/index.js、可能位于 app.asar 内）到包根的层数不同，
+  // 由 packageRoot() 逐级向上解析，统一读 `<pkg>/skill-assets/<folder>/SKILL.md`。
+  const text = readFileSync(join(packageRoot(), 'skill-assets', folder, 'SKILL.md'), 'utf8')
   const withoutFrontmatter = text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '')
   return withoutFrontmatter.trim()
 }
@@ -67,7 +70,7 @@ export async function apply(ctx: Context): Promise<void> {
   // 把 /api/drama/mcp 端点注册进 MCP Hub（没有 mcp-manager 时静默跳过）。
   ctx.effect(() => registerMediaMcpHub(ctx))
   try {
-    await applyComfyUI(ctx, fileURLToPath(new URL('../assets/comfyui/', import.meta.url)))
+    await applyComfyUI(ctx, join(packageRoot(), 'assets', 'comfyui'))
   } catch (error) {
     ctx.logger.warn(`ComfyUI 宿主未就绪：${error instanceof Error ? error.message : String(error)}`)
   }
@@ -87,7 +90,7 @@ export async function apply(ctx: Context): Promise<void> {
   }))
   // 视频方法论技能：正文是入口页，参考手册与脚本原样放在 skill-assets/ 下，
   // 通过 resourceBase 告诉模型按需加载（渐进披露），不把近 1 MB 资料塞进上下文。
-  const skillAssets = fileURLToPath(new URL('../skill-assets/', import.meta.url))
+  const skillAssets = join(packageRoot(), 'skill-assets')
   ctx.effect(() => ctx.skills.register({
     name: VIDEO_SKILL_NAME,
     description: VIDEO_SKILL_DESCRIPTION,
@@ -103,6 +106,15 @@ export async function apply(ctx: Context): Promise<void> {
     content: readSkillEntry('reav'),
     whenToUse: REVERSE_SKILL_WHEN,
     resourceBase: { kind: 'directory', path: join(skillAssets, 'reav') },
+  }))
+  // 提示词创作技能：入口页做路由，正向/反向规则与平台语法等手册在 references/ 下按需加载。
+  ctx.effect(() => ctx.skills.register({
+    name: PROMPT_SKILL_NAME,
+    description: PROMPT_SKILL_DESCRIPTION,
+    source: 'runtime',
+    content: readSkillEntry('prompt-master'),
+    whenToUse: PROMPT_SKILL_WHEN,
+    resourceBase: { kind: 'directory', path: join(skillAssets, 'prompt-master') },
   }))
   ctx.logger.info('音视频已启用：原生工具箱 + 核心工具 + 本地剪辑草稿')
 }

@@ -10,7 +10,7 @@
   display: flex;
   align-items: center;
   min-height: 104rpx;
-  border-bottom: 1rpx solid #f3eeea;
+  border-bottom: 1rpx solid var(--border, #f3eeea);
 }
 
 .field:last-child {
@@ -20,14 +20,14 @@
 .label {
   width: 170rpx;
   font-size: 27rpx;
-  color: #4a403a;
+  color: var(--text-secondary, #4a403a);
 }
 
 .input {
   flex: 1;
   height: 104rpx;
   font-size: 27rpx;
-  color: #2c2622;
+  color: var(--text-primary, #2c2622);
 }
 
 .picker-value {
@@ -36,7 +36,7 @@
 }
 
 .placeholder {
-  color: #b0a69f;
+  color: var(--text-placeholder, #b0a69f);
 }
 
 .switch-row {

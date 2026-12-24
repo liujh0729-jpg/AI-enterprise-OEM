@@ -29,7 +29,7 @@ Page({
 
   load(page) {
     if (this.data.loading) return Promise.resolve();
-    this.setData({ loading: true });
+    this.setData({ loading: true, error: page === 1 ? "" : this.data.error });
     return auth
       .ensureMember()
       .then(() => api.orders({ page: page, pageSize: 10 }))
@@ -56,5 +56,9 @@ Page({
       .catch((error) => {
         this.setData({ loading: false, error: (error && error.message) || "加载失败" });
       });
+  },
+
+  retry() {
+    this.load(1);
   },
 });

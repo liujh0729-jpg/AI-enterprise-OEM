@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { compareVersions, detectCommands, extractExecutable, findDouyinCli, findInJson, stripInternalUrls } from '../../src/awb-marketing/hub/hub-douyin-cli.ts'
+import { compareVersions, bundledDouyinCliDirs, detectCommands, extractExecutable, findDouyinCli, findInJson, isAsarPath, stripInternalUrls } from '../../src/awb-marketing/hub/hub-douyin-cli.ts'
 import { gzipSync } from 'node:zlib'
 
 describe('douyin cli adapter', () => {
@@ -76,6 +76,47 @@ describe('douyin cli adapter', () => {
       expect(findDouyinCli(explicit, env, 'win32', bundled)).toBe(explicit)
       // 两者都没有时返回空串。
       expect(findDouyinCli(join(dir, 'missing.exe'), env, 'win32', join(dir, 'none'))).toBe('')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('treats app.asar paths as unusable and prefers resources over the package copy', () => {
+    expect(isAsarPath('F:\\Program Files\\AWB1\\resources\\app.asar\\dsh\\node_modules\\x\\douyin-open-cli.exe')).toBe(true)
+    expect(isAsarPath('/Applications/AWB.app/Contents/Resources/app.asar/dsh/douyin-open-cli')).toBe(true)
+    expect(isAsarPath('F:\\Program Files\\AWB1\\resources\\app.asar.unpacked\\dsh\\douyin-open-cli.exe')).toBe(false)
+    expect(isAsarPath('F:\\Program Files\\AWB1\\resources\\douyin-open-cli\\douyin-open-cli.exe')).toBe(false)
+
+    // 打包后 resourcesPath 指向真实磁盘，必须排在 app.asar 内的插件包目录之前。
+    const dirs = bundledDouyinCliDirs('F:\\Program Files\\AWB1\\resources\\app.asar\\dsh\\node_modules\\@aipdd\\pkg', {
+      resourcesPath: 'F:\\Program Files\\AWB1\\resources', execPath: undefined, platform: 'win32',
+    })
+    expect(dirs).toEqual(['F:\\Program Files\\AWB1\\resources\\douyin-open-cli'])
+
+    // 没有 resourcesPath 时从 execPath 推导 resources 目录（Windows）。
+    const derivedWin = bundledDouyinCliDirs('', { resourcesPath: undefined, execPath: 'F:\\Program Files\\AWB1\\AWBotDSH.exe', platform: 'win32' })
+    expect(derivedWin).toEqual([join('F:\\Program Files\\AWB1', 'resources', 'douyin-open-cli')])
+    // macOS 从 Contents/MacOS 推导 Contents/Resources。
+    const derivedMac = bundledDouyinCliDirs('', { resourcesPath: undefined, execPath: '/Applications/AWB.app/Contents/MacOS/AWBotDSH', platform: 'darwin' })
+    expect(derivedMac).toEqual([join('/Applications/AWB.app/Contents/MacOS', '..', 'Resources', 'douyin-open-cli')])
+
+    // 开发 / 源码模式：没有 app.asar，插件包内目录有效。
+    expect(bundledDouyinCliDirs('E:\\repo\\pkg', { resourcesPath: undefined, execPath: undefined, platform: 'win32' }))
+      .toEqual([join('E:\\repo\\pkg', 'runtime', 'vendor', 'douyin-open-cli')])
+
+    // findDouyinCli 跳过 asar 内的候选，回落到后面可执行的路径。
+    const dir = mkdtempSync(join(tmpdir(), 'dy-asar-'))
+    try {
+      const asarDir = join(dir, 'app.asar', 'runtime')
+      const real = join(dir, 'resources')
+      mkdirSync(asarDir, { recursive: true })
+      mkdirSync(real, { recursive: true })
+      writeFileSync(join(asarDir, 'douyin-open-cli.exe'), 'x')
+      writeFileSync(join(real, 'douyin-open-cli.exe'), 'x')
+      const env = { LOCALAPPDATA: join(dir, 'nope'), PATH: '' } as NodeJS.ProcessEnv
+      expect(findDouyinCli('', env, 'win32', [asarDir, real])).toBe(join(real, 'douyin-open-cli.exe'))
+      // 只有 asar 内存在时视为未安装，而不是返回无法 spawn 的路径。
+      expect(findDouyinCli('', env, 'win32', asarDir)).toBe('')
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

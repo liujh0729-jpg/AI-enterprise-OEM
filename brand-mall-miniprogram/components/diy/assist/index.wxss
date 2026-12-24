@@ -6,13 +6,13 @@
 .button {
   height: 80rpx;
   border-radius: 40rpx;
-  border: 1rpx solid #eeeeee;
-  background: #fff;
+  border: 1rpx solid var(--border, #eeeeee);
+  background: var(--bg-card, #fff);
   display: flex;
   align-items: center;
   justify-content: center;
   font-size: 26rpx;
-  color: #333;
+  color: var(--text-primary, #333);
 }
 
 .qr-wrap {
@@ -24,7 +24,7 @@
   height: 200rpx;
   margin: 0 auto;
   border-radius: 12rpx;
-  background: #fafafa;
+  background: var(--bg-soft, #fafafa);
   display: block;
 }
 
@@ -32,13 +32,13 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  border: 1rpx dashed #dcdfe6;
-  color: #adb2bb;
+  border: 1rpx dashed var(--border, #dcdfe6);
+  color: var(--text-placeholder, #adb2bb);
   font-size: 22rpx;
 }
 
 .qr-label {
   font-size: 24rpx;
-  color: #666;
+  color: var(--text-secondary, #666);
   margin-top: 10rpx;
 }

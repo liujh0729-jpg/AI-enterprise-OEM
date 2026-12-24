@@ -1,0 +1,22 @@
+{
+  "light": {
+    "navBgColor": "#3370ff",
+    "navTxtStyle": "white",
+    "bgColor": "#f5f6f8",
+    "bgTxtStyle": "dark",
+    "tabFontColor": "#6b7280",
+    "tabSelectedColor": "#3370ff",
+    "tabBgColor": "#ffffff",
+    "tabBorderStyle": "black"
+  },
+  "dark": {
+    "navBgColor": "#1b1f27",
+    "navTxtStyle": "white",
+    "bgColor": "#0f1115",
+    "bgTxtStyle": "light",
+    "tabFontColor": "#8c93a1",
+    "tabSelectedColor": "#3370ff",
+    "tabBgColor": "#181b20",
+    "tabBorderStyle": "white"
+  }
+}

@@ -14,6 +14,7 @@ import type {
   StageDocument,
   StageExportSettings,
   StageFCurveKeypoint,
+  StagePrimitive,
   StageRenderSettings,
   StageShot,
   StageStrip,
@@ -21,7 +22,7 @@ import type {
 import { fromStageInterpolation } from '../stage/domain/fcurve.ts'
 import { DEFAULT_EXPORT_SETTINGS, DEFAULT_RENDER_SETTINGS } from '../stage/domain/normalize.ts'
 import { DragNumberField, PanelBlock, Select, Slider, Toggle, TreeList, type TreeNode } from '../blender-ui/index.ts'
-import { ViewportEditor, type GizmoMode, type GizmoSpace, type ShadingMode, type ViewportTransform } from './viewport/index.ts'
+import { VIEWPORT_LAYOUTS, ViewportEditor, type GizmoMode, type GizmoSpace, type ShadingMode, type ViewportTransform } from './viewport/index.ts'
 import {
   CurveEditor, DopeSheet, MarkerEditor, NlaEditor, Playhead, SequencerEditor,
   type DopeSheetRow, type EditorCurve,
@@ -49,6 +50,16 @@ export interface EditorContext {
   readonly shading: ShadingMode
   readonly gizmoMode: GizmoMode
   readonly gizmoSpace: GizmoSpace
+  /** 界面语言（`zh` 开头为中文）。 */
+  readonly locale?: string
+  /** 3D 视口多视图布局（单视图 / 双视图 / 四视图）。 */
+  readonly viewportLayout?: 'single' | 'dual' | 'quad'
+  /** 切换 3D 视口多视图布局。 */
+  readonly onViewportLayoutChange?: (layout: 'single' | 'dual' | 'quad') => void
+  /** 在活动镜头里放置人形角色或基础几何体。 */
+  readonly onAddActor?: (kind: 'humanoid' | 'primitive', primitive?: StagePrimitive) => void
+  /** 打开模型导入文件选择框。 */
+  readonly onImportModel?: () => void
   /** 导出设置对话框是否打开（由 DirectorDesk 持有）。 */
   readonly exportOpen: boolean
   /** 导出进度；空闲时为 null。 */
@@ -132,26 +143,95 @@ function withTransport(ctx: EditorContext, body: ReactNode): ReactNode {
 
 /** 3D 视口：真实 ViewportEditor。 */
 function viewportEditor(ctx: EditorContext): ReactNode {
-  if (!ctx.shot) return placeholder('3D 视图', '打开或新建导演台后显示场景。')
-  return createElement(ViewportEditor, {
-    shot: ctx.shot,
-    frame: ctx.frame,
-    selectedIds: new Set(ctx.selectedId ? [ctx.selectedId] : []),
-    shading: ctx.shading,
-    gizmoMode: ctx.gizmoMode,
-    gizmoSpace: ctx.gizmoSpace,
-    ...(ctx.shot.reference ? { reference: ctx.shot.reference } : {}),
-    onTransform: ctx.onTransform,
-    onSelectionChange: ctx.onSelectionChange,
-    onShadingChange: ctx.onShadingChange,
-    onGizmoModeChange: ctx.onGizmoModeChange,
-    onFrame: ctx.onFrame,
-  })
+  if (!ctx.shot) return placeholder('3D 视图', '打开或新建 3D 场景后显示场景。')
+  return createElement('div', { className: styles.viewportEditorWrap },
+    viewportLayoutBar(ctx),
+    viewportPlaceBar(ctx),
+    createElement(ViewportEditor, {
+      shot: ctx.shot,
+      frame: ctx.frame,
+      selectedIds: new Set(ctx.selectedId ? [ctx.selectedId] : []),
+      shading: ctx.shading,
+      gizmoMode: ctx.gizmoMode,
+      gizmoSpace: ctx.gizmoSpace,
+      layout: ctx.viewportLayout ?? 'single',
+      ...(ctx.locale === undefined ? {} : { locale: ctx.locale }),
+      ...(ctx.shot.reference ? { reference: ctx.shot.reference } : {}),
+      onTransform: ctx.onTransform,
+      onSelectionChange: ctx.onSelectionChange,
+      onShadingChange: ctx.onShadingChange,
+      onGizmoModeChange: ctx.onGizmoModeChange,
+      onFrame: ctx.onFrame,
+    }))
+}
+
+/** 3D 视口里可直接放置的内置几何体（顺序即按钮顺序）。 */
+const STAGE_PRIMITIVES: readonly { readonly id: StagePrimitive; readonly label: string }[] = [
+  { id: 'box', label: '立方体' },
+  { id: 'sphere', label: '球体' },
+  { id: 'cylinder', label: '圆柱体' },
+  { id: 'cone', label: '圆锥体' },
+  { id: 'plane', label: '平面' },
+]
+
+/** 3D 视口放置 / 导入工具条：添加人形、各基础几何体与导入模型。 */
+function viewportPlaceBar(ctx: EditorContext): ReactNode {
+  if (!ctx.shot) return null
+  return createElement('div', {
+    className: styles.viewportPlaceBar,
+    role: 'group',
+    'aria-label': '放置与导入',
+    'data-testid': 'director-viewport-place-bar',
+  },
+  createElement('span', { className: styles.viewportLayoutLabel }, '放置'),
+  createElement('button', {
+    type: 'button',
+    className: styles.viewportLayoutButton,
+    'data-testid': 'director-place-humanoid',
+    onClick: () => ctx.onAddActor?.('humanoid'),
+  }, '+ 人形'),
+  STAGE_PRIMITIVES.map(item => createElement('button', {
+    key: item.id,
+    type: 'button',
+    className: styles.viewportLayoutButton,
+    'data-testid': `director-place-${item.id}`,
+    onClick: () => ctx.onAddActor?.('primitive', item.id),
+  }, `+ ${item.label}`)),
+  createElement('span', { className: styles.viewportPlaceSep }),
+  createElement('button', {
+    type: 'button',
+    className: styles.viewportLayoutButton,
+    'data-testid': 'director-import-model',
+    onClick: () => ctx.onImportModel?.(),
+  }, '导入模型…'),
+  )
+}
+
+/** 3D 视口布局切换下拉（单视图 / 双视图 / 四视图）。 */
+function viewportLayoutBar(ctx: EditorContext): ReactNode {
+  const current = ctx.viewportLayout ?? 'single'
+  if (!ctx.shot) return null
+  return createElement('div', {
+    className: styles.viewportLayoutBar,
+    role: 'group',
+    'aria-label': '视图布局',
+    'data-testid': 'director-viewport-layout-bar',
+  },
+  createElement('span', { className: styles.viewportLayoutLabel }, '视图布局'),
+  VIEWPORT_LAYOUTS.map(item => createElement('button', {
+    key: item.id,
+    type: 'button',
+    className: `${styles.viewportLayoutButton} ${current === item.id ? styles.viewportLayoutButtonActive : ''}`,
+    'aria-pressed': current === item.id,
+    'data-testid': `director-layout-${item.id}`,
+    onClick: () => ctx.onViewportLayoutChange?.(item.id),
+  }, item.labelZh)),
+  )
 }
 
 /** 大纲：镜头/角色树 + 镜头操作。 */
 function outlinerEditor(ctx: EditorContext): ReactNode {
-  if (!ctx.document || !ctx.shot) return placeholder('大纲', '没有打开的导演台。')
+  if (!ctx.document || !ctx.shot) return placeholder('大纲', '没有打开的 3D 场景。')
   const nodes: TreeNode[] = [
     ...ctx.document.shots.map(shot => ({
       id: `shot:${shot.id}`,
@@ -185,7 +265,7 @@ function outlinerEditor(ctx: EditorContext): ReactNode {
 
 /** 属性检查器：对象变换/关节、相机、灯光、时间轴与渲染输出。 */
 function propertiesEditor(ctx: EditorContext): ReactNode {
-  if (!ctx.shot) return placeholder('属性', '没有打开的导演台。')
+  if (!ctx.shot) return placeholder('属性', '没有打开的 3D 场景。')
   const shot = ctx.shot
   const actor = shot.actors.find(item => item.id === ctx.selectedId)
   const row = (label: string, control: ReactNode): ReactNode =>
@@ -273,7 +353,7 @@ function dopeRows(shot: StageShot): DopeSheetRow[] {
 }
 
 function dopeSheetEditor(ctx: EditorContext): ReactNode {
-  if (!ctx.shot) return placeholder('Dope Sheet', '没有打开的导演台。')
+  if (!ctx.shot) return placeholder('Dope Sheet', '没有打开的 3D 场景。')
   return withTransport(ctx, createElement(DopeSheet, {
     rows: dopeRows(ctx.shot),
     frame: ctx.frame,
@@ -409,7 +489,7 @@ function renderEditorView(ctx: EditorContext): ReactNode {
 }
 
 function referenceEditor(ctx: EditorContext): ReactNode {
-  if (!ctx.shot) return placeholder('参考素材', '没有打开的导演台。')
+  if (!ctx.shot) return placeholder('参考素材', '没有打开的 3D 场景。')
   const reference = ctx.shot.reference
   return createElement('div', { className: styles.propsBody },
     createElement(PanelBlock, { id: 'ref', title: '参考素材叠加', open: true, onToggle: () => ctx.onTogglePanel('ref') },
@@ -441,7 +521,7 @@ function renderEditor(ctx: EditorContext, kind: EditorKind, renderTracking: () =
     case 'sequencer': return sequencerEditor(ctx)
     case 'nla': return nlaEditor(ctx)
     case 'markers': return markerEditor(ctx)
-    case 'tracking': return ctx.document ? renderTracking() : placeholder('跟踪/重建', '打开导演台后导入视频。')
+    case 'tracking': return ctx.document ? renderTracking() : placeholder('跟踪/重建', '打开 3D 场景后导入视频。')
     case 'compositor': return compositorEditor(ctx)
     case 'render': return renderEditorView(ctx)
     case 'reference': return referenceEditor(ctx)

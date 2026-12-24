@@ -215,6 +215,17 @@ describe('MailEngine light index and compose', () => {
     expect(readFileSync(join(dir, 'mailbox', 'local', saved[0]?.file ?? ''), 'utf8')).toBe('m1')
     expect(move).toHaveBeenCalledWith('1', 'Deleted Messages')
     expect(mailbox.state.records.filter(record => record.action === 'KEEP_LOCAL' && record.status === 'failed')).toEqual([])
+
+    // 本地保存的邮件能在面板里列出、读取、导出并删除，删除会同时清掉磁盘文件。
+    const key = saved[0]?.key ?? ''
+    expect(await engine.handle('local-mails', { accountId: 'a1' })).toHaveLength(1)
+    const read = await engine.handle('read-local-mail', { id: 'a1', key }) as { text: string }
+    expect(read.text).toBe('m1')
+    const exported = await engine.handle('export-local-mail', { id: 'a1', key }) as { name: string; base64: string }
+    expect(Buffer.from(exported.base64, 'base64').toString('utf8')).toBe('m1')
+    expect(await engine.handle('remove-local-mail', { id: 'a1', key })).toEqual({ removed: true })
+    expect(mailbox.localMails('a1')).toEqual([])
+    expect(() => readFileSync(join(dir, 'mailbox', 'local', saved[0]?.file ?? ''), 'utf8')).toThrow()
   })
 
   it('leaves the server copy alone when local saving is off', async () => {

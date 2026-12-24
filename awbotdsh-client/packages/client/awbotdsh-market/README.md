@@ -24,6 +24,10 @@ A plugin present in several sources keeps one row, and the higher-priority sourc
 
 **Loading.** While the first answer is pending the panel shows a skeleton grid: six card placeholders in the same three-column grid and of the same size as real cards, built from the existing `adm-*` classes and CSS variables. Catalog rows that arrive first render immediately, and GitHub rows are prepended when they arrive.
 
+## Skill installation
+
+Installing a SkillHub skill downloads its zip and installs it into `$DSH_HOME/skills/<slug>`. A safety scan reads `SKILL.md` for high-risk patterns (recursive deletion, download-and-execute, reverse shell, cloud metadata address, hardcoded private keys, disk destruction) and reports every match as a `warnings` entry in the install result. **A match never blocks installation**: the skill is installed as usual and the Client shows the matched rule names in the detail dialog and the status line, so a normal `rm -rf "$TMPDIR"` cleanup line does not make a skill uninstallable. The same scan runs when importing a local zip or Markdown skill.
+
 ## Configuration
 
 Namespace `awbotdsh-market`:

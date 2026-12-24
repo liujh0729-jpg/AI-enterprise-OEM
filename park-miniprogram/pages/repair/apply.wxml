@@ -30,10 +30,14 @@
       <view wx:for="{{images}}" wx:key="*this" class="quick" data-index="{{index}}" bindtap="removeImage">
         <image src="{{item}}" mode="aspectFill" style="width: 100%; height: 120rpx; border-radius: 8rpx;" />
       </view>
-      <view wx:if="{{images.length < 9}}" class="quick" bindtap="chooseImages">＋ 添加</view>
+      <view wx:for="{{failedImages}}" wx:key="*this" class="quick" data-index="{{index}}" bindtap="onFailedImageTap">
+        <view>上传失败</view>
+        <view class="muted" style="font-size: 20rpx;">点击重试/移除</view>
+      </view>
+      <view wx:if="{{images.length + failedImages.length < 9}}" class="quick" bindtap="chooseImages">＋ 添加</view>
     </view>
   </view>
 
-  <view class="btn" bindtap="submit">{{submitting ? "提交中…" : "提交工单"}}</view>
+  <view class="btn" bindtap="submit">{{uploading ? "图片上传中…" : (submitting ? "提交中…" : "提交工单")}}</view>
   <view class="btn ghost" bindtap="goList">查看我的工单</view>
 </view>

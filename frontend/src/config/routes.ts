@@ -193,6 +193,13 @@ export const ADMIN_SECTIONS: AdminSection[] = [
     group: "billing",
   },
   {
+    key: "app-issues",
+    name: "问题反馈",
+    icon: "horn",
+    desc: "AWBotDSH 客户端的问题反馈：用户提交的建议（建议页签）与客户端出错时自动上报的报错（报错页签）合并查看，可按模块 / 内容 / 提交人搜索。",
+    group: "operation",
+  },
+  {
     key: "platform-agents",
     name: "平台代理商",
     icon: "peoples",

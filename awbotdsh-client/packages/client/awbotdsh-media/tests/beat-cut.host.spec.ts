@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { beatGridFromLoudness, firstBeatFromEnergy, planBeatSegments, planDuration, sourceSpans } from '../src/toolbox/impl/beat-cut.js'
+import { beatGridFromLoudness, firstBeatFromEnergy, planBeatSegments, planDuration, sourceSpans, volumeExpression } from '../src/toolbox/impl/beat-cut.js'
 
 describe('卡点规划', () => {
   it('按拍长切段并轮流使用素材', () => {
@@ -74,5 +74,24 @@ describe('从响度拟合节拍网格', () => {
   it('拒绝样本太少或没有起伏的输入', () => {
     expect(beatGridFromLoudness(samples.slice(0, 10))).toBeNull()
     expect(beatGridFromLoudness(samples.map(sample => ({ ...sample, lufs: -30 })))).toBeNull()
+  })
+})
+
+describe('闪避音量表达式', () => {
+  it('单点退化为基础音量', () => {
+    expect(volumeExpression([{ timeSec: 0, gain: 1 }], 0.6)).toBe('0.60')
+  })
+
+  it('多点生成分段线性 if 表达式并乘上基础音量', () => {
+    const expr = volumeExpression([
+      { timeSec: 0, gain: 1 },
+      { timeSec: 2, gain: 0.3 },
+      { timeSec: 4, gain: 1 },
+    ], 0.5)
+    expect(expr).toContain('if(lt(t,4.000)')
+    expect(expr).toContain('if(lt(t,2.000)')
+    expect(expr.endsWith('*0.50')).toBe(true)
+    // 第一段从 1 降到 0.3：斜率是负的。
+    expect(expr).toMatch(/1\.0000\+-0\.\d+\*\(t-0\.000\)/u)
   })
 })

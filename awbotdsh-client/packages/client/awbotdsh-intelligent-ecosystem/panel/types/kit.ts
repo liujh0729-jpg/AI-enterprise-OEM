@@ -42,6 +42,17 @@ export interface ModalAction {
 /** 弹窗：返回关闭句柄；不传 actions 时给一个「关闭」按钮。 */
 export type ShowModal = (title: string, body: unknown, actions?: ModalAction[] | null, wide?: boolean) => { close: () => void }
 
+export interface ConfirmOptions {
+  title?: string
+  confirmLabel?: string
+  cancelLabel?: string
+  /** 危险动作确认键使用危险色（默认 true）。 */
+  danger?: boolean
+}
+
+/** 统一样式确认框：确认返回 true，取消 / 关闭返回 false。 */
+export type ConfirmDialog = (message: unknown, options?: ConfirmOptions) => Promise<boolean>
+
 /** app.ts 提供给 analysis-views / daily-views 的能力包。 */
 export interface PanelKit {
   h: H
@@ -54,6 +65,8 @@ export interface PanelKit {
   formatTime: FormatTime
   render: Render
   showModal: ShowModal
+  /** 统一样式确认框：破坏性操作确认用。 */
+  confirmDialog: ConfirmDialog
   /** 可绑定的技能目录（日常工作用）。 */
   skills?: () => Array<{ name: string; description: string }>
   /** 可绑定的知识库项目（日常工作用）。 */
@@ -68,6 +81,13 @@ export interface PanelKit {
   history?: (kind: 'fde' | 'consulting') => any[]
   /** 跳到宿主的 AI 邮箱面板（日常工作用）；宿主未接线时卡片不出现。 */
   openMail?: () => void
+  /**
+   * 打开宿主的三栏 AI Agent（右栏为当前功能页）并预填提示词。
+   * 独立打开面板（没有宿主）时返回 false，调用方可退回页内 AI 侧栏。
+   */
+  askAiAgent?: (input: { kind: string; title?: string; prompt: string; what?: string; id?: number }) => boolean
+  /** 数据采集页：视图内部请求切换页签（如监控页的「配置本地微信通道」跳到采集设置）。 */
+  onTabChange?: (key: string) => void
 }
 
 /** 子视图模块：挂到 window 命名空间上的安装函数。 */

@@ -47,12 +47,12 @@ Page({
     wx.showModal({
       title: "删除地址",
       content: "删除后该地址不再用于下单收货，确定删除吗？",
-      confirmColor: "#f5413d",
+      confirmColor: "#e5484d",
       success: async (res) => {
         if (!res.confirm) return;
         try {
           await api.removeAddress(id);
-          wx.showToast({ title: "已删除" });
+          wx.showToast({ title: "已删除", icon: "none" });
           this.load();
         } catch (error) {
           wx.showToast({ title: error.message || "删除失败", icon: "none" });

@@ -24,6 +24,10 @@ export interface McpServerRow {
   readonly status: string | null
   /** 由插件注册（内置）的行：不能在 Hub 里停用或删除，只随插件生命周期存在。 */
   readonly managed?: boolean
+  /** 配置了 OAuth：只有这些服务器才显示授权/退出授权。 */
+  readonly hasOAuth?: boolean
+  /** 最近一次 OAuth 授权进度的可读摘要（有授权尝试时）。 */
+  readonly authorization?: string
 }
 
 /** 一个由 MCP 服务器注册到宿主的工具（详情展示用）。 */
@@ -158,6 +162,8 @@ interface McpServerDetailProps {
   readonly onRestart: () => void
   readonly onToggle: () => void
   readonly onEdit: () => void
+  readonly onAuthorize: () => void
+  readonly onSignOut: () => void
   readonly onClose: () => void
 }
 
@@ -203,6 +209,16 @@ function callExample(server: McpServerRow, tool: McpToolRow): string {
 function McpServerDetail(props: McpServerDetailProps): ReactNode {
   const { server } = props
   const fields = props.toolDetail === null ? [] : schemaFields(props.toolDetail.parameters)
+  // Escape closes the tool detail first, then the server detail.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return
+      if (props.toolDetail !== null) props.onCloseTool()
+      else props.onClose()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => { document.removeEventListener('keydown', onKey) }
+  }, [props.toolDetail, props.onCloseTool, props.onClose])
   return h('div', { className: 'adm-modal-mask', onClick: (event: { target: unknown; currentTarget: unknown }) => {
     if (event.target === event.currentTarget) props.onClose()
   } },
@@ -227,8 +243,20 @@ function McpServerDetail(props: McpServerDetailProps): ReactNode {
       h('button', { type: 'button', className: 'adm-btn', disabled: props.busy !== '', onClick: props.onRestart }, '重启'),
       server.managed === true
         ? null
-        : h('button', { type: 'button', className: 'adm-btn', disabled: props.busy !== '', onClick: props.onToggle }, server.enabled ? '停用' : '启用')),
-    h('div', { style: { fontSize: 13, fontWeight: 600 } }, `工具${props.toolsBusy ? '' : `（${props.tools.length}）`}`),
+        : h('button', { type: 'button', className: 'adm-btn', disabled: props.busy !== '', onClick: props.onToggle }, server.enabled ? '停用' : '启用'),
+      server.hasOAuth === true
+        ? h('button', { type: 'button', className: 'adm-btn', disabled: props.busy !== '', onClick: props.onAuthorize }, '授权')
+        : null,
+      server.hasOAuth === true
+        ? h('button', { type: 'button', className: 'adm-btn', disabled: props.busy !== '', onClick: props.onSignOut }, '退出授权')
+        : null),
+    server.hasOAuth === true
+      ? h('div', { className: 'adm-note', style: { whiteSpace: 'normal' } },
+        server.authorization === undefined
+          ? '该服务器使用 OAuth：点「授权」在浏览器完成登录；凭据只保存在本机。'
+          : `${server.authorization}。凭据只保存在本机；状态会随管理器刷新。`)
+      : h('div', { className: 'adm-note', style: { whiteSpace: 'normal' } }, '该服务器不需要 OAuth；若它提供登录，请在其配置里填写请求头或环境变量。'),
+    h('div', { style: { fontSize: 13, fontWeight: 500 } }, `工具${props.toolsBusy ? '' : `（${props.tools.length}）`}`),
     props.toolsBusy
       ? h('div', { className: 'adm-empty' }, '加载工具…')
       : props.toolsError
@@ -253,7 +281,7 @@ function McpServerDetail(props: McpServerDetailProps): ReactNode {
           h('div', { style: { fontSize: 12, color: 'var(--dsw-alias-label-tertiary,#9ca3af)', marginTop: 2 } }, `服务器：${server.name}`)),
         h('button', { type: 'button', className: 'adm-modal-close', 'aria-label': '返回', onClick: props.onCloseTool }, '×')),
       h('div', { className: 'adm-modal-desc' }, props.toolDetail.description || '（无描述）'),
-      h('div', { style: { fontSize: 13, fontWeight: 600 } }, '参数'),
+      h('div', { style: { fontSize: 13, fontWeight: 500 } }, '参数'),
       fields.length === 0
         ? h('div', { className: 'adm-note', style: { whiteSpace: 'normal' } }, '该工具不需要参数。')
         : h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
@@ -262,9 +290,9 @@ function McpServerDetail(props: McpServerDetailProps): ReactNode {
             h('span', { className: 'adm-badge plain' }, field.type),
             field.required ? h('span', { className: 'adm-badge' }, '必填') : null,
             field.description ? h('span', { className: 'adm-desc', style: { flex: 1, minWidth: 120 } }, field.description) : null))),
-      h('div', { style: { fontSize: 13, fontWeight: 600 } }, '如何调用'),
+      h('div', { style: { fontSize: 13, fontWeight: 500 } }, '如何调用'),
       h('pre', { style: codeStyle }, callExample(server, props.toolDetail)),
-      h('div', { style: { fontSize: 13, fontWeight: 600 } }, '参数 Schema'),
+      h('div', { style: { fontSize: 13, fontWeight: 500 } }, '参数 Schema'),
       h('pre', { style: codeStyle }, JSON.stringify(props.toolDetail.parameters, null, 2))))))
 }
 
@@ -441,7 +469,7 @@ export function McpHub({ face }: McpHubProps): ReactNode {
   return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
     h('div', { className: 'adm-row' },
       h('div', { style: { flex: 1, minWidth: 0 } },
-        h('div', { style: { fontSize: 14, fontWeight: 600 } }, 'MCP Hub'),
+        h('div', { style: { fontSize: 14, fontWeight: 500 } }, 'MCP Hub'),
         h('div', { className: 'adm-desc' }, '添加、导入、启用或测试 MCP 服务器；保存后由 MCP 管理器立即挂载。')),
       h('button', { type: 'button', className: 'adm-btn primary', disabled: busy !== '', onClick: () => { setDraft({ ...EMPTY_DRAFT }) } }, '+ 添加 MCP'),
       h('button', { type: 'button', className: 'adm-btn', disabled: busy !== '', onClick: () => { setImporting({ text: '', fallbackName: '', overwrite: false }) } }, '导入'),
@@ -474,6 +502,11 @@ export function McpHub({ face }: McpHubProps): ReactNode {
       onProbe: () => { void run(`probe:${detailServer.name}`, () => face.probe(detailServer.name)) },
       onRestart: () => { void run(`restart:${detailServer.name}`, () => face.restart(detailServer.name)) },
       onToggle: () => { void run(`toggle:${detailServer.name}`, () => face.setEnabled(detailServer.name, !detailServer.enabled)) },
+      onAuthorize: () => { void run(`auth:${detailServer.name}`, () => face.authorize(detailServer.name)) },
+      onSignOut: () => {
+        if (!window.confirm(`退出「${detailServer.name}」的 OAuth 授权并删除本地凭据？`)) return
+        void run(`signout:${detailServer.name}`, () => face.signOut(detailServer.name))
+      },
       onEdit: () => {
         const server = detailServer
         setDetail(null)

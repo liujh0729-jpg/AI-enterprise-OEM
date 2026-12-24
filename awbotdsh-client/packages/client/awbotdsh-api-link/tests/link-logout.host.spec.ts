@@ -140,6 +140,28 @@ describe('设备绑定解绑', () => {
 })
 
 describe('重新提交绑定', () => {
+  it('claimBinding 以对象方法调用并保留 this（真实 Remote 类会读 this.storageAvailable）', async () => {
+    const invoke = await boot(
+      async () => new Response(JSON.stringify({ ok: true, code: 0, data: {} }), { status: 200 }),
+      {
+        storageAvailable: true,
+        async claimBinding(this: { storageAvailable: boolean }, input: { serverUrl: string; code: string }) {
+          if (!this.storageAvailable) throw new Error('Local credential storage is unavailable.')
+          return {
+            serverUrl: input.serverUrl,
+            displayName: '张三',
+            platformToken: 'pt-1',
+            siteName: '测试站',
+            bot: { token: 'bot-1', hostId: 8, hostName: 'PC · AWBotDSH' },
+          }
+        },
+      },
+    )
+    const response = await invoke('claim', { baseUrl: 'https://platform.test', code: 'AB12-CD34' })
+    expect(response.status).toBe(200)
+    expect(response.body).toMatchObject({ username: '张三', loggedIn: true, paired: true })
+  })
+
   it('账号冲突时解除旧绑定且不重复使用已消费的绑定码', async () => {
     let attempts = 0
     const cleared: number[] = []

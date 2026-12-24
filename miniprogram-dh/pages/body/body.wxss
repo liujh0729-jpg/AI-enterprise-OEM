@@ -2,8 +2,8 @@
   margin: 20rpx 24rpx;
   padding: 20rpx 24rpx;
   border-radius: 16rpx;
-  background: #eef2ff;
-  color: #3b5bdb;
+  background: var(--brand-soft, #eef2ff);
+  color: var(--brand-muted, #3b5bdb);
   font-size: 24rpx;
   line-height: 1.6;
 }
@@ -16,14 +16,14 @@
   width: 160rpx;
   height: 160rpx;
   border-radius: 16rpx;
-  background: #e8eaee;
+  background: var(--bg-placeholder, #e8eaee);
   flex: none;
 }
 
 .body-cover-empty {
   line-height: 160rpx;
   text-align: center;
-  color: #b6bbc4;
+  color: var(--text-placeholder, #b6bbc4);
   font-size: 26rpx;
 }
 
@@ -45,13 +45,13 @@
 .body-fail {
   margin-top: 8rpx;
   font-size: 24rpx;
-  color: #e5484d;
+  color: var(--danger-text, #e5484d);
 }
 
 .body-time {
   margin-top: 8rpx;
   font-size: 22rpx;
-  color: #8a8f99;
+  color: var(--text-muted, #8a8f99);
 }
 
 .fab {
@@ -64,9 +64,10 @@
   text-align: center;
   border-radius: 46rpx;
   background: var(--primary);
+  background-image: linear-gradient(var(--btn-shade, transparent), var(--btn-shade, transparent));
   color: #ffffff;
   font-size: 30rpx;
-  box-shadow: 0 12rpx 28rpx rgba(51, 112, 255, 0.35);
+  box-shadow: var(--shadow-fab, 0 12rpx 28rpx rgba(51, 112, 255, 0.35));
 }
 
 .fab.disabled {

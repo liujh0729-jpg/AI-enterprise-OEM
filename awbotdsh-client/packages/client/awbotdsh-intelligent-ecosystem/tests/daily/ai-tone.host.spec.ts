@@ -61,6 +61,32 @@ describe('AI tone detection', () => {
     expect(report.issues.some(issue => issue.code === 'H_PERSONIFICATION')).toBe(true)
     expect(report.metrics.dashCount).toBeGreaterThanOrEqual(1)
   })
+
+  it('covers the extended humanizer rules without over-flagging normal prose', () => {
+    const doc: WordDoc = {
+      ...makeDoc(),
+      blocks: [
+        paragraph('r1', '这叫什么？这叫责任的转嫁。'),
+        paragraph('r2', '你以为孩子是在写作业，实际上他刷起了短视频。'),
+        paragraph('r3', '值得注意的是，这个方案还可以。'),
+        paragraph('r4', '不是英雄。不是圣人。只是普通人。'),
+        paragraph('r5', '他极其冷静，极其克制，极其准确地完成了任务。'),
+        paragraph('r6', '我给大家翻译成大白话，再扒一扒它的原理。'),
+        paragraph('r7', '我们进行文件清理操作，并执行参数传递处理。'),
+        paragraph('r8', '今天天气不错，我们去公园散步。'),
+      ],
+    }
+    const report = detectAiTone(doc)
+    const codes = (blockId: string): string[] => report.issues.filter(issue => issue.blockId === blockId).map(issue => issue.code)
+    expect(codes('r1')).toContain('A_RHETORICAL_QUESTION')
+    expect(codes('r2')).toContain('A_YOU_THINK')
+    expect(codes('r3')).toContain('A_FAKE_MARKER')
+    expect(codes('r4')).toContain('A_NNY')
+    expect(codes('r5')).toContain('B_STACKED_ADVERB')
+    expect(codes('r6')).toContain('B_FLIPPANT')
+    expect(codes('r7')).toContain('B_NOMINALIZATION')
+    expect(codes('r8')).toEqual([])
+  })
 })
 
 describe('AI tone rewrite', () => {

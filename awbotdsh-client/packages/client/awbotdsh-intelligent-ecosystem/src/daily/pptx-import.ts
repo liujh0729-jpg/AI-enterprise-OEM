@@ -1,5 +1,6 @@
 import { posix } from 'node:path'
 import { extractEntry, readCentralDirectory } from './xlsx-codec.ts'
+import { PPT_STYLES } from './ppt-styles.ts'
 
 const MAX_PPTX_BYTES = 48 * 1024 * 1024
 const MAX_SLIDES = 80
@@ -343,4 +344,85 @@ export function importPptx(bytes: Uint8Array): ImportedPptx {
   const core = textOfPart(parts, 'docProps/core.xml') ?? ''
   const title = decodeXml(core.match(/<dc:title\b[^>]*>([\s\S]*?)<\/dc:title>/)?.[1] ?? '').trim()
   return { title: title.slice(0, 200), slides }
+}
+
+/** 从 PPTX 里提取出的主题（配色与字体），用来生成自定义风格。 */
+export interface ExtractedPptxTheme {
+  title: string
+  colors: { primary: string; secondary: string; background: string; text: string; accent: string }
+  fonts: { heading: string; body: string }
+  /** 找到的主题色数（缺项用默认补全，用来提示质量）。 */
+  found: number
+}
+
+/** 主题色表里取某个 scheme 槽位的颜色：srgbClr 或 sysClr 的 lastClr。 */
+function schemeColor(themeXml: string, names: string[]): string | undefined {
+  for (const name of names) {
+    const block = new RegExp(`<a:${name}\\b[^>]*>([\\s\\S]*?)<\\/a:${name}>`).exec(themeXml)?.[1]
+    if (!block) continue
+    const srgb = /<a:srgbClr\b[^>]*val="([0-9a-fA-F]{6})"/.exec(block)?.[1]
+    if (srgb) return `#${srgb.toUpperCase()}`
+    const sys = /<a:sysClr\b[^>]*(?:lastClr="([0-9a-fA-F]{6})"|val="([0-9a-fA-F]{6})")/.exec(block)
+    const hex = sys?.[1] ?? sys?.[2]
+    if (hex) return `#${hex.toUpperCase()}`
+  }
+  return undefined
+}
+
+/** 主题字体：majorFont / minorFont 的 latin typeface，找不到时退到 ea 字体。 */
+function schemeFont(fontXml: string, name: 'majorFont' | 'minorFont'): string | undefined {
+  const block = new RegExp(`<a:${name}>([\\s\\S]*?)<\\/a:${name}>`).exec(fontXml)?.[1]
+  if (!block) return undefined
+  const latin = /<a:latin\b[^>]*typeface="([^"]*)"/.exec(block)?.[1]?.trim()
+  if (latin) return latin
+  const ea = /<a:ea\b[^>]*typeface="([^"]*)"/.exec(block)?.[1]?.trim()
+  return ea || undefined
+}
+
+/**
+ * 从 PPTX 提取主题（配色 + 字体）并给出推荐的风格配色。
+ * 只读主题与首张幻灯片背景，不改动任何文档。
+ */
+export function extractPptxTheme(bytes: Uint8Array): ExtractedPptxTheme {
+  const parts = parseZips(bytes)
+  const themeXml = textOfPart(parts, 'ppt/theme/theme1.xml') ?? [...parts.keys()]
+    .filter(name => /^ppt\/theme\/theme\d+\.xml$/.test(name))
+    .map(name => textOfPart(parts, name) ?? '')[0] ?? ''
+  const fontScheme = /<a:fontScheme\b[^>]*>([\s\S]*?)<\/a:fontScheme>/.exec(themeXml)?.[1] ?? ''
+  const background = schemeColor(themeXml, ['bg1', 'lt1'])
+  const text = schemeColor(themeXml, ['tx1', 'dk1'])
+  const primary = schemeColor(themeXml, ['accent1', 'dk1'])
+  const secondary = schemeColor(themeXml, ['accent2', 'tx2', 'dk2'])
+  const accent = schemeColor(themeXml, ['accent3', 'accent1'])
+  const heading = schemeFont(fontScheme, 'majorFont')
+  const body = schemeFont(fontScheme, 'minorFont')
+  const found = [background, text, primary, secondary, accent, heading, body].filter(Boolean).length
+  // 首张幻灯片各自带背景色时，以它为风格背景更贴近观感。
+  let slideBackground: string | undefined
+  const presentation = textOfPart(parts, 'ppt/presentation.xml') ?? ''
+  const presRels = parseRels(textOfPart(parts, 'ppt/_rels/presentation.xml.rels'))
+  const firstSlideRel = presentation.match(/<p:sldId\b[^>]*r:id="([^"]+)"/)
+  const firstSlidePath = firstSlideRel ? resolveTarget('ppt/presentation.xml', presRels.get(firstSlideRel[1] ?? '')?.target ?? '') : ''
+  if (firstSlidePath && parts.has(firstSlidePath)) {
+    const xml = textOfPart(parts, firstSlidePath) ?? ''
+    slideBackground = colorOf(xml.match(/<p:bg\b[^>]*>[\s\S]*?<a:srgbClr\b[^>]*val="([0-9a-fA-F]{6})"/)?.[1] ?? null)
+  }
+  const core = textOfPart(parts, 'docProps/core.xml') ?? ''
+  const title = decodeXml(core.match(/<dc:title\b[^>]*>([\s\S]*?)<\/dc:title>/)?.[1] ?? '').trim()
+  const base = PPT_STYLES[0] as { colors: ExtractedPptxTheme['colors']; fonts: ExtractedPptxTheme['fonts'] }
+  return {
+    title: title.slice(0, 200),
+    colors: {
+      primary: primary ?? base.colors.primary,
+      secondary: secondary ?? base.colors.secondary,
+      background: slideBackground ?? background ?? base.colors.background,
+      text: text ?? base.colors.text,
+      accent: accent ?? base.colors.accent,
+    },
+    fonts: {
+      heading: heading || base.fonts.heading,
+      body: body || base.fonts.body,
+    },
+    found,
+  }
 }

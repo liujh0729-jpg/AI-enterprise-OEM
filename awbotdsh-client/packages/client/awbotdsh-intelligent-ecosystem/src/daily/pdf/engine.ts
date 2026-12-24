@@ -375,21 +375,37 @@ export function pageContent (document: PdfDocument, pageIndex: number): Buffer {
   const page = document.pages[pageIndex]
   const raw = page ? document.objects.get(page.id)?.raw ?? '' : ''
   const contents = dictGet(raw, 'Contents')
+  const appended = appendedStreams.get(document)
   const parts: Buffer[] = []
   if (contents && 'ref' in contents) {
-    const stream = streamOf(document.text, contents.ref)
+    const stream = streamOf(document.text, contents.ref, appended)
     if (stream) parts.push(stream)
   } else if (contents && 'other' in contents) {
     for (const ref of contents.other.match(/(\d+)\s+\d+\s+R/g) ?? []) {
-      const stream = streamOf(document.text, Number(ref.split(/\s+/)[0]))
+      const stream = streamOf(document.text, Number(ref.split(/\s+/)[0]), appended)
       if (stream) parts.push(stream)
     }
   }
   return Buffer.concat(parts)
 }
 
-/** 页面的 /Resources 原文（直接字典或引用对象）。 */
-export function pageResources (document: PdfDocument, pageIndex: number): string {
+/**
+ * 新建一个内容流对象，并把页面 /Contents 指向它（替换原来的内容）。
+ * 用于页内文字编辑：原流保持不动，新流写入改写后的完整内容。
+ */
+export function setPageContent (document: PdfDocument, pageIndex: number, content: Buffer): void {
+  const page = document.pages[pageIndex]
+  if (!page) return
+  let streams = appendedStreams.get(document)
+  if (!streams) { streams = new Map(); appendedStreams.set(document, streams) }
+  const maxNum = Math.max(0, ...document.objects.keys(), ...streams.keys())
+  const streamNum = maxNum + 1
+  document.objects.set(streamNum, { num: streamNum, value: { other: '' }, raw: `<< /Length ${content.length} >>` })
+  streams.set(streamNum, content)
+  setPageEntry(document, pageIndex, 'Contents', `${streamNum} 0 R`)
+}
+
+/** 页面的 /Resources 原文（直接字典或引用对象）。 */export function pageResources (document: PdfDocument, pageIndex: number): string {
   const page = document.pages[pageIndex]
   const raw = page ? document.objects.get(page.id)?.raw ?? '' : ''
   const value = dictGet(raw, 'Resources')
@@ -517,6 +533,135 @@ export function appendPageOverlay (document: PdfDocument, pageIndex: number, ove
 /** 确保页面（或继承来的）资源字典里 /Font 下有 name → fontNum。 */
 function ensureFont (document: PdfDocument, pageIndex: number, name: string, fontNum: number): void {
   addPageResource(document, pageIndex, 'Font', name, fontNum)
+}
+
+/** 要贴到页面上的图片：宽高、编码方式（jpeg 原样 / rgb 需 Flate 压缩）与数据。 */
+export interface PdfImageOverlay {
+  width: number
+  height: number
+  kind: 'jpeg' | 'rgb'
+  data: Buffer
+}
+
+/**
+ * 在页面指定矩形里画一张图片（签名、印章等），保留原内容。
+ * 图片作为 Image XObject 登记到页面 /XObject 资源，内容流用 cm 定位后 Do 绘制。
+ * @param rect - 目标矩形（pt，左下角原点）。
+ */
+export function drawImageOnPage (document: PdfDocument, pageIndex: number, image: PdfImageOverlay, rect: { x: number; y: number; width: number; height: number }): void {
+  const page = document.pages[pageIndex]
+  const object = page ? document.objects.get(page.id) : undefined
+  if (!page || !object) throw new Error(`第 ${pageIndex + 1} 页不存在`)
+  if (rect.width <= 0 || rect.height <= 0) throw new Error('签名区域不能为空：请给出 width 与 height')
+  let streams = appendedStreams.get(document)
+  if (!streams) { streams = new Map(); appendedStreams.set(document, streams) }
+  const maxNum = Math.max(0, ...document.objects.keys(), ...streams.keys())
+  const imageNum = maxNum + 1
+  // 组装器把追加流视为「已解码」并去掉 /Filter，所以这里只能写未压缩的 RGB 像素。
+  if (image.kind !== 'rgb') throw new Error('签名图片只支持 PNG：请上传 PNG 或手写生成')
+  const imageData = image.data
+  document.objects.set(imageNum, {
+    num: imageNum, value: { other: '' },
+    raw: `<< /Type /XObject /Subtype /Image /Width ${image.width} /Height ${image.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Length ${imageData.length} >>`,
+  })
+  streams.set(imageNum, imageData)
+  addPageResource(document, pageIndex, 'XObject', 'SigImg', imageNum)
+  const overlay = `q ${rect.width.toFixed(2)} 0 0 ${rect.height.toFixed(2)} ${rect.x.toFixed(2)} ${rect.y.toFixed(2)} cm /SigImg Do Q`
+  const contentNum = imageNum + 1
+  const content = Buffer.from(overlay, 'latin1')
+  document.objects.set(contentNum, { num: contentNum, value: { other: '' }, raw: `<< /Length ${content.length} >>` })
+  streams.set(contentNum, content)
+  const existing = /\/Contents\s+(\d+)\s+0\s+R/.exec(object.raw)
+  const array = /\/Contents\s*\[([^\]]*)\]/.exec(object.raw)
+  if (array) object.raw = object.raw.replace(/\/Contents\s*\[[^\]]*\]/, `/Contents [${(array[1] ?? '').trim()} ${contentNum} 0 R]`)
+  else if (existing) object.raw = object.raw.replace(/\/Contents\s+\d+\s+0\s+R/, `/Contents [${existing[1]} 0 R ${contentNum} 0 R]`)
+  else object.raw = object.raw.replace(/^<<\s*/, `<< /Contents ${contentNum} 0 R `)
+}
+
+/** 注释类型：高亮、便签、删除线。 */
+export type PdfAnnotationKind = 'highlight' | 'note' | 'strikeout'
+
+/** 一条待写入的注释：页号（0 起）、矩形（pt，左下角原点）与文字。 */
+export interface PdfAnnotationInput {
+  page: number
+  kind: PdfAnnotationKind
+  x: number
+  y: number
+  width: number
+  height: number
+  text?: string
+  author?: string
+  color?: [number, number, number]
+}
+
+const ANNOTATION_KINDS: Record<PdfAnnotationKind, { subtype: string; label: string; defaultColor: [number, number, number] }> = {
+  highlight: { subtype: 'Highlight', label: '高亮', defaultColor: [1, 0.9, 0.25] },
+  note: { subtype: 'Text', label: '便签', defaultColor: [1, 0.8, 0.2] },
+  strikeout: { subtype: 'StrikeOut', label: '删除线', defaultColor: [0.9, 0.2, 0.2] },
+}
+
+/** 注释可用的类型与中文名。 */
+export function annotationKinds (): Array<{ kind: PdfAnnotationKind; label: string }> {
+  return (Object.keys(ANNOTATION_KINDS) as PdfAnnotationKind[]).map(kind => ({ kind, label: ANNOTATION_KINDS[kind].label }))
+}
+
+/** PDF 字面字符串：非 ASCII 文本写成带 BOM 的 UTF-16BE 十六进制串。 */
+function pdfTextString (value: string): string {
+  if (/^[\x20-\x7e]*$/.test(value)) return `(${value.replace(/[\\()]/g, '\\$&')})`
+  const hex = Buffer.from(value, 'utf16le').swap16().toString('hex').toUpperCase()
+  return `<FEFF${hex}>`
+}
+
+function formatDate (date: Date): string {
+  const pad = (value: number): string => String(value).padStart(2, '0')
+  return `D:${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`
+}
+
+/**
+ * 把注释写成真正的 PDF 注释对象并挂到页面的 /Annots 上（高亮 / 便签 / 删除线）。
+ * 注释外观由阅读器绘制，正文和文字不变；返回写入的条数。
+ */
+export function addAnnotations (document: PdfDocument, inputs: PdfAnnotationInput[]): number {
+  const byPage = new Map<number, string[]>()
+  for (const input of inputs) {
+    if (input.page < 0 || input.page >= document.pages.length) throw new Error(`第 ${input.page + 1} 页不存在`)
+    const spec = ANNOTATION_KINDS[input.kind]
+    const x1 = Math.min(input.x, input.x + input.width)
+    const y1 = Math.min(input.y, input.y + input.height)
+    const x2 = Math.max(input.x, input.x + input.width)
+    const y2 = Math.max(input.y, input.y + input.height)
+    const [r, g, b] = input.color ?? spec.defaultColor
+    const color = `${r} ${g} ${b}`
+    const rect = `[${x1.toFixed(2)} ${y1.toFixed(2)} ${x2.toFixed(2)} ${y2.toFixed(2)}]`
+    const contents = input.text?.trim() ? ` /Contents ${pdfTextString(input.text.trim().slice(0, 2000))}` : ''
+    const author = input.author?.trim() ? ` /T ${pdfTextString(input.author.trim().slice(0, 100))}` : ''
+    const date = ` /M (${formatDate(new Date())})`
+    const common = ` /Type /Annot /Subtype /${spec.subtype} /Rect ${rect} /C [${color}]${contents}${author}${date} /F 4 /P PAGE_REF`
+    // 高亮 / 删除线需要 QuadPoints（四角，固定顺序），便签只画图标。
+    const quads = input.kind === 'note' ? '' : ` /QuadPoints [${x1.toFixed(2)} ${y2.toFixed(2)} ${x2.toFixed(2)} ${y2.toFixed(2)} ${x1.toFixed(2)} ${y1.toFixed(2)} ${x2.toFixed(2)} ${y1.toFixed(2)}]`
+    const objectNum = Math.max(0, ...document.objects.keys()) + 1
+    document.objects.set(objectNum, { num: objectNum, value: { other: '' }, raw: `<<${common}${quads} >>` })
+    const list = byPage.get(input.page) ?? []
+    list.push(`${objectNum} 0 R`)
+    byPage.set(input.page, list)
+  }
+  for (const [pageIndex, refs] of byPage) {
+    const page = document.pages[pageIndex]
+    const object = page ? document.objects.get(page.id) : undefined
+    if (!page || !object) continue
+    for (const ref of refs) {
+      const num = Number(ref.split(' ')[0])
+      const annot = document.objects.get(num)
+      if (annot) annot.raw = annot.raw.replace('PAGE_REF', `${page.id} 0 R`)
+    }
+    const existing = /\/Annots\s*\[([^\]]*)\]/.exec(object.raw)
+    if (existing) object.raw = object.raw.replace(/\/Annots\s*\[[^\]]*\]/, `/Annots [${(existing[1] ?? '').trim()} ${refs.join(' ')}]`)
+    else if (/\/Annots\s+\d+\s+\d+\s+R/.test(object.raw)) {
+      const ref = /\/Annots\s+(\d+)\s+\d+\s+R/.exec(object.raw)?.[1] ?? ''
+      object.raw = object.raw.replace(/\/Annots\s+\d+\s+\d+\s+R/, `/Annots [${ref} 0 R ${refs.join(' ')}]`)
+    } else object.raw = object.raw.replace(/^<<\s*/, `<< /Annots [${refs.join(' ')}] `)
+  }
+  return inputs.length
 }
 
 /** 在页面的资源字典（含继承来的）里登记一个条目，例如 /ExtGState。 */
@@ -717,6 +862,64 @@ export function readFormFieldNodes (document: PdfDocument): Array<{ name: string
   }
   for (const field of fields.other.match(/(\d+)\s+\d+\s+R/g) ?? []) visit(Number(field.split(/\s+/)[0]), '', 0)
   return out
+}
+
+/** 表单控件的外观重绘结果。 */
+export interface FormAppearanceResult {
+  redrawn: number
+  skipped: string[]
+}
+
+/**
+ * 重绘表单控件外观：给每个带 /Rect 的字段生成统一的浅色边框与当前值文字（复选框画勾）。
+ * 外观流登记到 appendedStreams，随组装器一并写出；无 /Rect 或非文本字段跳过。
+ * @param document - 已打开的文档（原地修改）。
+ * @param options.fontSize - 文字大小（pt，默认按控件高度自适应）。
+ */
+export function redrawFormAppearances (document: PdfDocument, options: { fontSize?: number } = {}): FormAppearanceResult {
+  let streams = appendedStreams.get(document)
+  if (!streams) { streams = new Map(); appendedStreams.set(document, streams) }
+  const nodes = readFormFieldNodes(document)
+  const skipped: string[] = []
+  let redrawn = 0
+  for (const node of nodes) {
+    const rectValue = dictGet(node.object.raw, 'Rect')
+    const rect = rectValue && 'other' in rectValue
+      ? rectValue.other.match(/-?[\d.]+/g)?.map(Number) ?? []
+      : []
+    if (rect.length < 4) { skipped.push(node.name); continue }
+    const [x1, y1, x2, y2] = rect as [number, number, number, number]
+    const width = Math.abs(x2 - x1)
+    const height = Math.abs(y2 - y1)
+    if (width < 2 || height < 2) { skipped.push(node.name); continue }
+    const fontSize = Math.max(4, Math.min(options.fontSize ?? Math.round(height * 0.6), height - 2))
+    const value = node.value
+    let inner = ''
+    if (node.type === 'Btn') {
+      const box = Math.min(width, height) - 4
+      inner = value && value !== 'Off'
+        ? `q 0.15 0.4 0.85 rg ${(width - box) / 2 + 2} ${(height - box) / 2 + 2} ${box} ${box} re f Q`
+        : ''
+    } else if (value) {
+      // 单行显示：把换行压成空格，按宽度粗略截断，避免文字溢出控件。
+      const line = value.replace(/\s+/g, ' ').trim()
+      const maxChars = Math.max(1, Math.floor((width - 6) / (fontSize * 0.55)))
+      const shown = line.length > maxChars ? `${line.slice(0, Math.max(1, maxChars - 1))}…` : line
+      inner = `BT /Helv ${fontSize.toFixed(2)} Tf 0 0 0 rg 3 ${((height - fontSize) / 2 + fontSize * 0.22).toFixed(2)} Td ${pdfTextString(shown)} Tj ET`
+    }
+    const appearance = `q 1 1 1 rg 0 0 ${width.toFixed(2)} ${height.toFixed(2)} re f 0.6 0.6 0.62 RG 0.8 w 0.4 0.4 ${(width - 0.8).toFixed(2)} ${(height - 0.8).toFixed(2)} re S Q ${inner}`
+    const streamNum = Math.max(0, ...document.objects.keys(), ...streams.keys()) + 1
+    const bytes = Buffer.from(appearance, 'latin1')
+    document.objects.set(streamNum, {
+      num: streamNum, value: { other: '' },
+      raw: `<< /Type /XObject /Subtype /Form /BBox [0 0 ${width.toFixed(2)} ${height.toFixed(2)}] /Resources << /Font << /Helv ${streamNum + 1} 0 R >> >> /Length ${bytes.length} >>`,
+    })
+    streams.set(streamNum, bytes)
+    document.objects.set(streamNum + 1, { num: streamNum + 1, value: { other: '' }, raw: '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>' })
+    node.object.raw = setDictEntry(setDictEntry(node.object.raw, 'AP', `<< /N ${streamNum} 0 R >>`), 'DA', '(/Helv 0 Tf 0 g)')
+    redrawn += 1
+  }
+  return { redrawn, skipped }
 }
 
 /** 清空表单字段的值（扁平化前去掉 /AcroForm）。 */

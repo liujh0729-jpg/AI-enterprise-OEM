@@ -115,8 +115,9 @@ export const OFFICE_MCP_TOOLS: OfficeMcpTool[] = ([
   }, ['id', 'cell']],
   ['office_ppt_check', '检查 PPT 版式：越界、重叠、字号、对比度、文本溢出、遮挡与空页。', { id: idProp }, ['id']],
   ['office_ppt_fix', '按版式检查结果自动修复 PPT（可撤销）。', { id: idProp }, ['id']],
-  ['office_ppt_master', '编辑 PPT 母版：背景、强调色、字体、页脚、标识。', {
-    id: idProp, background: { type: 'string' }, accentColor: { type: 'string' }, headingFont: { type: 'string' },
+  ['office_ppt_master', '编辑 PPT 母版：背景、主题配色（主色/辅色/强调色/正文色）、字体、页脚、标识；字段传空串清除覆盖。', {
+    id: idProp, background: { type: 'string' }, accentColor: { type: 'string' }, primaryColor: { type: 'string' },
+    secondaryColor: { type: 'string' }, textColor: { type: 'string' }, headingFont: { type: 'string' },
     bodyFont: { type: 'string' }, footer: { type: 'string' }, showFooter: { type: 'boolean' }, logoText: { type: 'string' },
   }, ['id']],
   ['office_ppt_chart', '为 PPT 添加或修改原生图表元素。', {
@@ -143,7 +144,7 @@ export const OFFICE_MCP_TOOLS: OfficeMcpTool[] = ([
       'arrange', 'repair', 'clean', 'flatten', 'remove_annotations', 'remove_blank_pages', 'insert_blank_pages',
       'booklet', 'single_page', 'split_by_bookmarks', 'export_images', 'bookmarks', 'attachments', 'fields',
       'page_labels', 'extract_attachments', 'find', 'compare', 'split_ranges',
-      'to_markdown', 'insert_pages', 'split_by_text', 'to_table', 'to_tsv', 'to_jsonl', 'fill_form', 'ocr',
+      'to_markdown', 'insert_pages', 'split_by_text', 'to_table', 'to_tsv', 'to_jsonl', 'fill_form', 'ocr', 'edit_text', 'annotate', 'sign', 'restyle_form',
     ]),
     name: { type: 'string' }, base64: { type: 'string' }, ids: { type: 'array', items: { type: 'number' } },
     pages: { type: 'array', items: { type: 'number' } }, rotate: { type: 'object', additionalProperties: true },
@@ -160,11 +161,27 @@ export const OFFICE_MCP_TOOLS: OfficeMcpTool[] = ([
     values: { type: 'object', additionalProperties: true, description: 'fill_form 的字段名 → 值。' },
     flatten: { type: 'boolean', description: 'fill_form 后是否扁平化去掉交互控件。' },
     language: { type: 'string', description: 'ocr 的 Tesseract 语言，如 chi_sim+eng。' },
+    find: { type: 'string', description: 'edit_text 要查找的文字。' },
+    replace: { type: 'string', description: 'edit_text 的替换文字；空串表示删除。' },
+    annotations: { type: 'array', items: { type: 'object', additionalProperties: true }, description: 'annotate：{ page（1 起）, kind: highlight|note|strikeout, x, y, width, height, text?, author?, color? }。' },
+    image: { type: 'string', description: 'sign 的签名图片（PNG base64）。' },
+    x: { type: 'number', description: 'sign 的横向位置（pt，左下角原点）。' }, y: { type: 'number', description: 'sign 的纵向位置（pt）。' },
+    width: { type: 'number', description: 'sign 的签名宽度（pt）。' }, height: { type: 'number', description: 'sign 的签名高度（pt）。' },
+    signer: { type: 'string', description: 'sign 的签名人。' }, reason: { type: 'string', description: 'sign 的签名事由。' },
   }, ['action']],
   ['office_convert_file', '全能格式转换：docx/xlsx/pptx/pdf/md/html/csv/json/txt 与音视频格式转换（本机转换）。', {
     name: { type: 'string' }, from: { type: 'string' }, to: { type: 'string' },
     base64: { type: 'string' }, kind: actionProp(['file', 'media']),
   }, ['name', 'to', 'base64']],
+  ['office_diagram_create', '从结构化描述生成本机架构图 / 流程图文档：kind=swimlane（泳道）、layered（分层架构）或 matrix（矩阵）。纯本地布局。', {
+    kind: actionProp(['swimlane', 'layered', 'matrix']),
+    title: { type: 'string' },
+    lanes: { type: 'array', items: { type: 'object', additionalProperties: true }, description: 'swimlane：{ name, items: [{ label, detail?, id? }] }。' },
+    layers: { type: 'array', items: { type: 'object', additionalProperties: true }, description: 'layered：{ name, items: [{ label, detail?, id? }], color? }。' },
+    columns: { type: 'array', items: { type: 'string' }, description: 'matrix：列头。' },
+    rows: { type: 'array', items: { type: 'object', additionalProperties: true }, description: 'matrix：{ name, cells }。' },
+    links: { type: 'array', items: { type: 'object', additionalProperties: true }, description: '连线：{ from, to, label? }。' },
+  }, ['kind']],
   ['office_search', '跨本机 AI Word / Excel / PPT / PDF 文档库全文检索，返回类型、id、标题、命中位置、摘要与分数。', {
     query: { type: 'string', description: '检索词，多个词用空格分隔。' },
     kinds: { type: 'array', items: { type: 'string', enum: ['word', 'excel', 'ppt', 'pdf'] }, description: '只搜指定类型；省略搜全部。' },
@@ -189,6 +206,13 @@ export const OFFICE_MCP_TOOLS: OfficeMcpTool[] = ([
     action: actionProp(['export', 'import']),
     id: idProp,
     markdown: { type: 'string', description: 'action=import 时的 Markdown 大纲。' },
+  }, ['action']],
+  ['office_ppt_style', '从一份 PPTX 提取主题配色与字体并保存为自定义 PPT 风格，或删除已导入的自定义风格。', {
+    action: actionProp(['list', 'import', 'remove']),
+    base64: { type: 'string', description: 'import：.pptx 文件的 base64 内容。' },
+    name: { type: 'string', description: 'import：风格名；省略用 PPTX 标题。' },
+    filename: { type: 'string', description: 'import：原始文件名。' },
+    id: { type: 'string', description: 'remove：自定义风格 id（custom- 开头）。' },
   }, ['action']],
   ['office_pdf_text_diff', '逐页逐行对比两份 AI PDF 文本，返回页状态与行级 added/removed/changed。', {
     id: idProp,
@@ -217,11 +241,43 @@ export const OFFICE_MCP_TOOLS: OfficeMcpTool[] = ([
     to: actionProp(['srt', 'vtt', 'ass']),
     from: actionProp(['srt', 'vtt', 'ass']),
   }, ['text', 'to']],
+  ['office_novel', '小说创作工作流：6 问定位、章节规划、写章提示词、章节体检与导入 Word。', {
+    action: actionProp(['plan', 'prompt', 'check', 'import']),
+    emotion: { type: 'string' }, genre: { type: 'string' }, lead: { type: 'string' }, twist: { type: 'string' },
+    conflict: { type: 'string' }, targetWords: { type: 'number' }, chapter: { type: 'number' },
+    outline: { type: 'string' }, previousTail: { type: 'string' }, markdown: { type: 'string' },
+    title: { type: 'string' }, wordId: idProp, preset: actionProp(['male', 'female']),
+  }, ['action']],
+  ['office_gongwen_layout', '按 GB/T 9704-2012 识别公文段落角色并给出字号、字体与版式建议。', {
+    id: idProp,
+  }, ['id']],
+  ['office_gongwen_apply', '把 GB/T 9704-2012 公文格式直接应用到 Word 文档并返回排版结果。', {
+    id: idProp,
+  }, ['id']],
+  ['office_sensitive_preview', '预览文本中的敏感信息并生成打码后的文本（不写回文档）。', {
+    text: { type: 'string', description: '要检查的文本。' },
+  }, ['text']],
+  ['office_summarize', '用宿主模型总结长文：自动识别格式，支持指定字数、语言与重点；plan=true 只返回分块与提示词。', {
+    text: { type: 'string', description: '要摘要的原文。' },
+    format: actionProp(['bullets', 'tldr', 'takeaways', 'action-items', 'executive', 'meeting', 'email', 'thread', 'chapter', 'eli5', 'progressive']),
+    length: { type: 'number', description: '目标字数。' },
+    language: { type: 'string', description: '输出语言，默认中文。' },
+    focus: { type: 'string', description: '重点关注的内容。' },
+    plan: { type: 'boolean', description: '只规划，不调用模型。' },
+  }, ['text']],
   ['office_merge', '把另一份文档追加到当前文档：Word 合并块、Excel 合并工作表、PPT 合并页面。', {
     kind: actionProp(['word', 'excel', 'ppt']),
     id: idProp,
     otherId: { type: 'number', description: '被追加的项目 id。' },
   }, ['kind', 'id', 'otherId']],
+  ['office_writer', '写作工具：小说故事圣经/卷规划/九维审查、公众号长文审查与提示词、法律起诉状、论文图表（SVG）。', {
+    action: actionProp(['novel-bible', 'novel-volume', 'novel-review', 'article-review', 'article-prompt', 'legal-templates', 'legal-draft', 'academic-figure']),
+    title: { type: 'string' }, volume: { type: 'number' }, from: { type: 'number' }, to: { type: 'number' },
+    markdown: { type: 'string' }, outline: { type: 'string' }, preset: actionProp(['male', 'female']),
+    body: { type: 'string' }, topic: { type: 'string' }, angle: { type: 'string' },
+    details: { type: 'object', additionalProperties: true }, cause: { type: 'string' }, description: { type: 'string' },
+    figure: { type: 'object', additionalProperties: true, description: 'academic-figure 输入：type/categories/series/journal/column/theme/cjk/matrix/survival/roc。' },
+  }, ['action']],
   ['office_word_footnote', '给 AI Word 文档添加脚注并随 DOCX 往返。', {
     id: idProp, text: { type: 'string', description: '脚注正文。' },
     index: { type: 'number', description: '插入位置（0 起）；省略追加到末尾。' },

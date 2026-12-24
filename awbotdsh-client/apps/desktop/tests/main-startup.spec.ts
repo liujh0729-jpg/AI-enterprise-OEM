@@ -1836,7 +1836,7 @@ describe('desktop main startup', () => {
     harness.app.quit()
     await vi.advanceTimersByTimeAsync(0)
     expect(harness.dialog.showMessageBox).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      message: en.quitTitle, detail: en.quitActiveAndScheduledTasks, buttons: [en.quit, en.cancel], defaultId: 0, cancelId: 1,
+      message: en.quitTitle, detail: en.quitActiveAndScheduledTasks, buttons: [en.quit, en.cancel], defaultId: 1, cancelId: 1,
     }))
     expect(window.hide).not.toHaveBeenCalled()
     expect(host.stop).not.toHaveBeenCalled()
@@ -1865,7 +1865,7 @@ describe('desktop main startup', () => {
     harness.dialog.showMessageBox.mockResolvedValue({ response: 1, checkboxChecked: false })
     harness.app.quit()
     await vi.advanceTimersByTimeAsync(0)
-    expect(harness.dialog.showMessageBox).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ detail: en.quitActiveTasks }))
+    expect(harness.dialog.showMessageBox).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ detail: en.quitUnknownTasks }))
     expect(host.stop).not.toHaveBeenCalled()
     const restart = applicationMenuItems().find(item => item.label === en.restartAppHostMenu)!
     harness.dialog.showMessageBox.mockClear()
@@ -2107,6 +2107,29 @@ describe('desktop main startup', () => {
     expect(harness.dialog.showMessageBox).toHaveBeenLastCalledWith(expect.objectContaining({
       message: 'You’re up to date!', detail: 'Current version: 1.0.0',
     }))
+  })
+
+  it('shows a release-note summary or an unavailable hint in the manual update prompt', async () => {
+    await readyForUpdate()
+    harness.dialog.showMessageBox.mockResolvedValue({ response: 1 })
+    const click = (): void => {
+      const action = applicationMenuItems().find(item => item.label === en.checkUpdatesMenu)!
+      Reflect.apply(action.click!, undefined, [])
+    }
+    harness.updateCheck.mockResolvedValueOnce({ phase: 'available', version: '1.0.1-nightly.1',
+      releaseNotes: '  Fixed startup.  ' })
+    click()
+    await vi.waitFor(() => { expect(harness.dialog.showMessageBox).toHaveBeenCalledWith(expect.objectContaining({
+      message: 'New version available: 1.0.1-nightly.1',
+      detail: `${en.updateDetail}\n\n${en.releaseNotesHeading}\nFixed startup.`,
+    })) })
+    harness.dialog.showMessageBox.mockClear()
+    harness.updateCheck.mockResolvedValueOnce({ phase: 'available', version: '1.0.2-nightly.1' })
+    click()
+    await vi.waitFor(() => { expect(harness.dialog.showMessageBox).toHaveBeenCalledWith(expect.objectContaining({
+      message: 'New version available: 1.0.2-nightly.1',
+      detail: `${en.updateDetail}\n\n${en.releaseNotesUnavailable}`,
+    })) })
   })
 
   it.each([

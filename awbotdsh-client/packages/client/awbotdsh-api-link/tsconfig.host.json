@@ -26,6 +26,7 @@
     { "path": "../../remote/protocol" },
     { "path": "../../remote/crypto" },
     { "path": "../../host/awbotdsh-host-kit" },
+    { "path": "../../subprocess/subprocess" },
     { "path": "../../jobs/jobs" },
     { "path": "../../subagent/subagent" },
     { "path": "../../workflow/workflow" },

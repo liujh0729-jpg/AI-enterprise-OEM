@@ -2829,6 +2829,34 @@ describe('PluginManagerPage', () => {
     expect(actions.confirm).toHaveBeenCalledTimes(1)
   })
 
+  it('names the declared feature rows, metadata description, and running state in the uninstall confirmation', () => {
+    const bundle = pkg({
+      enabled: true,
+      meta: { title: 'Sidebar tools', description: { en: 'Improves the sidebar.' } },
+      rows: [
+        row({ rowId: 'sidebar', meta: { title: { en: 'Sidebar layout' }, description: { en: 'Rearranges rows.' } } }),
+        row({ rowId: 'palette', moduleName: 'dsh-palette', enabled: false, meta: { title: { en: 'Command palette' } } }),
+      ],
+    })
+    renderTab({ packages: [bundle], confirm: { action: 'uninstall', packageName: 'dsh-better-sidebar' } })
+    const dialog = screen.getByRole('dialog', { name: en.confirmUninstallTitle.replace('{name}', 'Sidebar tools') })
+    expect(within(dialog).getByText(en.confirmUninstallDescription)).toBeTruthy()
+    expect(within(dialog).getByText('Improves the sidebar.')).toBeTruthy()
+    expect(within(dialog).getByText(en.confirmUninstallFeatures)).toBeTruthy()
+    expect(within(dialog).getByText('Sidebar layout')).toBeTruthy()
+    expect(within(dialog).getByText('Rearranges rows.')).toBeTruthy()
+    expect(within(dialog).getByText('Command palette')).toBeTruthy()
+    expect(within(dialog).getByText(en.confirmUninstallRunning)).toBeTruthy()
+  })
+
+  it('keeps the uninstall confirmation generic when the package metadata is unavailable', () => {
+    renderTab({ packages: [], confirm: { action: 'uninstall', packageName: 'gone' } })
+    const dialog = screen.getByRole('dialog', { name: en.confirmUninstallTitle.replace('{name}', 'gone') })
+    expect(within(dialog).getByText(en.confirmUninstallDescription)).toBeTruthy()
+    expect(within(dialog).queryByText(en.confirmUninstallFeatures)).toBeNull()
+    expect(within(dialog).queryByText(en.confirmUninstallRunning)).toBeNull()
+  })
+
   it('words every notice as a toast that dismisses itself', () => {
     vi.useFakeTimers()
     try {

@@ -5,7 +5,36 @@ import {
   documentFromText,
   fromSrtCues,
   screenCaptions,
+  timeWords,
 } from '../src/pipeline/caption-document.ts'
+
+describe('词级时间', () => {
+  it('词时间连续铺满整句，首尾对齐', () => {
+    const words = timeWords('今天 聊聊 视频创作', 2, 6)
+    expect(words[0]?.start).toBe(2)
+    expect(words[words.length - 1]?.end).toBe(6)
+    for (let index = 1; index < words.length; index += 1) {
+      expect(words[index]?.start).toBeCloseTo(words[index - 1]?.end ?? 0, 10)
+    }
+  })
+
+  it('长词分到更多时间（按码点长度加权）', () => {
+    const words = timeWords('a extraordinary', 0, 10)
+    const short = words.find(word => word.text === 'a')
+    const long = words.find(word => word.text === 'extraordinary')
+    expect((long?.end ?? 0) - (long?.start ?? 0)).toBeGreaterThan((short?.end ?? 0) - (short?.start ?? 0))
+  })
+
+  it('中文按字成词，表情整体保留', () => {
+    expect(timeWords('你好', 0, 2).map(word => word.text)).toEqual(['你', '好'])
+    expect(timeWords('太好了 😀', 0, 3).map(word => word.text)).toContain('😀')
+  })
+
+  it('空文本返回空数组，零时长也不产生负区间', () => {
+    expect(timeWords('   ', 0, 3)).toEqual([])
+    for (const word of timeWords('一二三', 5, 5)) expect(word.end).toBeGreaterThanOrEqual(word.start)
+  })
+})
 
 describe('字幕文档模型', () => {
   it('从文本切词、成单元、成 cue', () => {

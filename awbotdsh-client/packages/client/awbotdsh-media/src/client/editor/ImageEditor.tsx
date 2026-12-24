@@ -18,13 +18,18 @@ import {
   type HostModelCatalog, type ImageModelCatalog, type ImageModelDefaults, type UploadedFile,
 } from './ai.js'
 import {
-  AI_CUTOUT_MODES, AI_EDIT_SIZES, AI_ERASE_SCOPES, AI_EXPAND_ASPECT_VALUES, AI_GENERATE_SIZES, AI_IMAGE_TOOLS,
-  AI_RESTORE_SCALES, AI_RESTORE_STRENGTHS, AI_TOOL_DEFAULT_SETTINGS, AI_WATERMARK_TARGETS, aiImageTool,
-  aiToolNeedsPrompt, buildAiToolInput,
-  type AiCutoutMode, type AiEraseScope, type AiExpandAspect, type AiImageToolId, type AiRestoreStrength,
-  type AiToolSettings, type AiWatermarkTarget,
+  AI_AGE_SHIFTS, AI_BACKGROUND_BLENDS, AI_CUTOUT_MODES, AI_EDIT_SIZES, AI_ERASE_SCOPES, AI_EXPAND_ASPECT_VALUES,
+  AI_EXPRESSIONS, AI_GENERATE_SIZES, AI_ID_PHOTO_COLORS, AI_ID_PHOTO_SPECS, AI_IMAGE_TOOLS, AI_PRODUCT_SCENES,
+  AI_RESTORE_SCALES, AI_RESTORE_STRENGTHS, AI_SKETCH_FINISHES, AI_SPLIT_MODES, AI_STYLE_NAMES, AI_STYLE_STRENGTHS,
+  AI_TOOL_DEFAULT_SETTINGS, AI_TRANSLATE_TARGETS, AI_WATERMARK_TARGETS, aiImageTool, aiToolNeedsPrompt, buildAiToolInput,
+  groupedAiTools,
+  type AiAgeShift, type AiCutoutMode, type AiEraseScope, type AiExpandAspect, type AiExpression, type AiIdPhotoColor,
+  type AiIdPhotoSpec, type AiImageToolId, type AiProductScene, type AiRestoreStrength, type AiSketchFinish,
+  type AiSplitMode, type AiStyleName, type AiStyleStrength, type AiToolSettings, type AiTranslateTarget,
+  type AiWatermarkTarget,
 } from './ai-tools.js'
 import { cloudAssetAvailability, publishAiResult, type CloudAssetAvailability } from './ai-cloud.js'
+import { assistToolPrompt } from '../api/tools.js'
 import {
   aiOperationReadiness, aiRegionBox, aiRegionRect, aiRequestSize, aiSelectionMask, aiToolRule,
   draftAiOperation, fitInto, planAiApply, replaceLayer, selectionRect,
@@ -225,6 +230,69 @@ export function cloudSaveDecision(
   if (!checked) return { publish: false, reason: 'unchecked' }
   if (availability?.available !== true) return { publish: false, reason: availability?.detail || 'unavailable' }
   return { publish: true, reason: '' }
+}
+
+/** localStorage key holding the last AI panel settings and model pick. */
+const AI_PREFS_KEY = 'awbotdsh.image-editor.ai-prefs'
+
+/** Persisted AI panel state; every field optional so an old value still loads. */
+interface AiPrefs {
+  readonly settings?: Partial<AiToolSettings>
+  readonly model?: string
+  /** Whether the AI panel was expanded; the panel remembers its open state. */
+  readonly open?: boolean
+  /** Last AI tool used, so the panel reopens on the same action. */
+  readonly tool?: string
+}
+
+/**
+ * Read the saved AI panel preferences.
+ * Storage may be unavailable (private mode) or hold junk from an older
+ * build, so every failure reads as "nothing saved" and unknown fields are
+ * dropped by merging onto the current defaults.
+ */
+function loadAiPrefs(): { settings: AiToolSettings; model: string; open: boolean; tool: AiImageToolId } {
+  const fallback = { settings: AI_TOOL_DEFAULT_SETTINGS, model: '', open: true, tool: 'image-edit' as AiImageToolId }
+  if (typeof localStorage === 'undefined') return fallback
+  try {
+    const raw = localStorage.getItem(AI_PREFS_KEY)
+    if (raw === null) return fallback
+    const parsed: unknown = JSON.parse(raw)
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return fallback
+    const prefs = parsed as AiPrefs
+    // 存储里的内容不可信：settings 可能是旧版本留下的任何 JSON。
+    const saved: unknown = prefs.settings
+    const savedSettings = saved !== null && typeof saved === 'object' && !Array.isArray(saved)
+      ? saved as Record<string, unknown>
+      : {}
+    const settings: AiToolSettings = { ...AI_TOOL_DEFAULT_SETTINGS }
+    for (const key of Object.keys(AI_TOOL_DEFAULT_SETTINGS) as Array<keyof AiToolSettings>) {
+      const value = savedSettings[key]
+      if (typeof value === typeof AI_TOOL_DEFAULT_SETTINGS[key]) (settings as unknown as Record<string, unknown>)[key] = value
+    }
+    return {
+      settings,
+      model: typeof prefs.model === 'string' ? prefs.model : '',
+      open: typeof prefs.open === 'boolean' ? prefs.open : true,
+      // 只认目录里仍存在的工具：旧版本保存的 id 可能已被移除。
+      tool: AI_IMAGE_TOOLS.some(item => item.id === prefs.tool) ? prefs.tool as AiImageToolId : 'image-edit',
+    }
+  } catch {
+    return fallback
+  }
+}
+
+/**
+ * Save the AI panel preferences; failures (quota, private mode) are ignored
+ * because losing the memory of a picker value must never break editing.
+ */
+function saveAiPrefs(settings: AiToolSettings, model: string, open: boolean, tool: string): void {
+  if (typeof localStorage === 'undefined') return
+  try {
+    localStorage.setItem(AI_PREFS_KEY, JSON.stringify({ settings, model, open, tool }))
+  } catch {
+    // 存储不可用时只是不记忆，不影响本次操作。
+  }
 }
 
 export function canvasOffset(  anchor: CanvasAnchor,
@@ -802,6 +870,8 @@ export function ImageEditor({ locale, onBack, aiAgent }: Props) {
   const [panel, setPanel] = useState<PanelKind | null>(null)
   const [menu, setMenu] = useState<string | null>(null)
   const [commandOpen, setCommandOpen] = useState(false)
+  // 命令面板的高亮项：方向键移动，Enter 执行。
+  const [commandIndex, setCommandIndex] = useState(0)
   const [commandQuery, setCommandQuery] = useState('')
   const [chromeHidden, setChromeHidden] = useState(false)
   const [showRulers, setShowRulers] = useState(false)
@@ -827,11 +897,20 @@ export function ImageEditor({ locale, onBack, aiAgent }: Props) {
   const [paintRevision, setPaintRevision] = useState(0)
   const [aiModels, setAiModels] = useState<ImageModelCatalog | null>(null)
   const [aiModelDefaults, setAiModelDefaults] = useState<ImageModelDefaults>(NO_MODEL_DEFAULTS)
-  const [aiModel, setAiModel] = useState('')
+  // 上次用过的设置与模型：打开编辑器时直接沿用，不必每次重选。
+  const [aiPrefs] = useState(loadAiPrefs)
+  const [aiModel, setAiModel] = useState(aiPrefs.model)
   const [aiPrompt, setAiPrompt] = useState('')
-  const [aiTool, setAiTool] = useState<AiImageToolId>('image-edit')
-  const [aiToolsOpen, setAiToolsOpen] = useState(true)
-  const [aiSettings, setAiSettings] = useState<AiToolSettings>(AI_TOOL_DEFAULT_SETTINGS)
+  const [promptAssistBusy, setPromptAssistBusy] = useState('')
+  const [promptPlatform, setPromptPlatform] = useState('通用')
+  const [promptNegative, setPromptNegative] = useState('')
+  const [aiTool, setAiTool] = useState<AiImageToolId>(aiPrefs.tool)
+  const [aiToolsOpen, setAiToolsOpen] = useState(aiPrefs.open)
+  // 工具网格的搜索词：只过滤显示，不改变当前选中的工具。
+  const [aiToolQuery, setAiToolQuery] = useState('')
+  const [aiSettings, setAiSettings] = useState<AiToolSettings>(aiPrefs.settings)
+  // 设置或模型一变就写入存储；失败只意味着下次不记忆，不影响本次。
+  useEffect(() => { saveAiPrefs(aiSettings, aiModel, aiToolsOpen, aiTool) }, [aiSettings, aiModel, aiToolsOpen, aiTool])
   const [aiBusy, setAiBusy] = useState(false)
   const [aiStatus, setAiStatus] = useState('')
   const [aiCancelled, setAiCancelled] = useState(false)
@@ -861,6 +940,16 @@ export function ImageEditor({ locale, onBack, aiAgent }: Props) {
   // 图层拆分一次返回多层：第一层进 aiCandidate 做预览，其余层在这里按序保存。
   const [aiExtraCandidates, setAiExtraCandidates] = useState<readonly AiCandidate[]>([])
   const [aiCompare, setAiCompare] = useState(false)
+  // 滑动对比：滑块决定结果图露出的百分比；拖动期间显示对比，松手保留位置。
+  const [aiCompareSlide, setAiCompareSlide] = useState(50)
+  const [aiCompareHeld, setAiCompareHeld] = useState(false)
+  // 对比锁定：点一下滑块保持显示，再点一下恢复。
+  const [aiComparePinned, setAiComparePinned] = useState(false)
+  // 换一张候选（新结果、应用或丢弃）时，对比位置与锁定都归零，不残留上一张的状态。
+  useEffect(() => {
+    setAiComparePinned(false)
+    setAiCompareSlide(50)
+  }, [aiCandidate])
   // 云端资产保存：可用性探测（失败不阻塞编辑器）、用户勾选与面板内的保存状态行。
   const [cloudAsset, setCloudAsset] = useState<CloudAssetAvailability | null>(null)
   const [cloudAssetProbing, setCloudAssetProbing] = useState(false)
@@ -3756,6 +3845,13 @@ export function ImageEditor({ locale, onBack, aiAgent }: Props) {
         setShowRulers(value => !value)
         return
       }
+      // AI 面板的常用入口：⌘/Ctrl + I 打开面板，⌘/Ctrl + Shift + I 直接文生图。
+      if (mod && event.key.toLowerCase() === 'i') {
+        event.preventDefault()
+        setAiToolsOpen(true)
+        if (event.shiftKey) setAiTool('image-generate')
+        return
+      }
       if (mod && (event.key === '+' || event.key === '=')) {
         event.preventDefault()
         zoomAt(editorStore.getView().zoom * 1.25, (stageRef.current?.clientWidth ?? 0) / 2, (stageRef.current?.clientHeight ?? 0) / 2)
@@ -4100,6 +4196,24 @@ export function ImageEditor({ locale, onBack, aiAgent }: Props) {
           : L('设置默认', 'Settings default')
   // 操作草稿：工具先/选区先都收敛到这里；选区跨工具保持，不因切换工具清空。
   const selectedBox = useMemo(() => selectionRect(selection), [selection])
+  /** 提示词助手：优化草稿、生成反向词或按平台语法适配；结果写回输入框。 */
+  const runPromptAssist = useCallback(async (action: 'optimize' | 'negative' | 'adapt') => {
+    const text = aiPrompt.trim()
+    if (!text) { showToast(L('请先填写提示词', 'Enter a prompt first')); return }
+    if (promptAssistBusy) return
+    setPromptAssistBusy(action)
+    try {
+      const result = await assistToolPrompt({ action, text, platform: promptPlatform })
+      if (result.prompt) setAiPrompt(result.prompt)
+      setPromptNegative(result.negative)
+      showToast(action === 'negative' ? L('已生成反向词', 'Negative prompt ready') : L('提示词已更新', 'Prompt updated'))
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : String(error))
+    } finally {
+      setPromptAssistBusy('')
+    }
+  }, [aiPrompt, promptAssistBusy, promptPlatform, showToast])
+
   const aiDraft = useMemo(() => draftAiOperation({
     tool: aiTool,
     prompt: aiPrompt,
@@ -4478,6 +4592,11 @@ export function ImageEditor({ locale, onBack, aiAgent }: Props) {
       return [`${L('抠图内容', 'Cut out')}：${option ? T(option.labelKey) : aiSettings.cutoutMode}`]
     }
     if (aiTool === 'image-expand') return [`${L('目标画幅', 'Target ratio')}：${aiSettings.expandAspect}`]
+    if (aiTool === 'image-layer-split') {
+      const option = AI_SPLIT_MODES.find(item => item.value === aiSettings.splitMode)
+      const elements = aiSettings.splitElements.trim()
+      return [`${L('拆分方式', 'Split')}：${option ? T(option.labelKey) : aiSettings.splitMode}${elements ? ` · ${elements}` : ''}`]
+    }
     return [`${L('输出尺寸', 'Output size')}：${aiRequestSize(aiDraft)}`]
   })()
 
@@ -4643,6 +4762,79 @@ export function ImageEditor({ locale, onBack, aiAgent }: Props) {
     L, aiCandidate, blendResultIntoLayer, cloudAsset, openDocumentInTab, pushHistory,
     saveAiResultToCloud, saveToCloudAsset, setDocument, showToast,
   ])
+
+  /**
+   * Chain the candidate into a new workflow: the result opens as its own
+   * document, so the next AI tool (cutout, style, background…) starts from it
+   * instead of the user re-importing and re-picking everything.
+   */
+  const continueWithAiCandidate = useCallback(() => {
+    const candidate = aiCandidate
+    if (!candidate) return
+    const layer: ImageLayer = {
+      id: uid(),
+      kind: 'image',
+      name: candidate.label,
+      image: candidate.image,
+      src: candidate.src,
+      width: candidate.width,
+      height: candidate.height,
+      visible: true,
+      opacity: 100,
+      blendMode: 'source-over',
+      x: 0,
+      y: 0,
+      adjustments: { ...DEFAULT_ADJUSTMENTS },
+      ...(candidate.mask ? { mask: candidate.mask } : {}),
+      ai: candidate.metadata,
+    }
+    setAiCandidate(null)
+    setAiExtraCandidates([])
+    setAiCompare(false)
+    openDocumentInTab({
+      name: candidate.label,
+      width: candidate.width,
+      height: candidate.height,
+      layers: [layer],
+      groups: [],
+      activeLayerId: layer.id,
+    })
+    setAiToolsOpen(true)
+    showToast(L('已打开为新文档，可继续选择 AI 工具处理', 'Opened as a new document; pick the next AI tool'))
+  }, [L, aiCandidate, openDocumentInTab, showToast])
+
+  /**
+   * Apply the candidate as a new layer on every open document at once.
+   * Documents with a different canvas size are skipped by containment: the
+   * candidate is fitted into each document's own bounds by `planAiApply`,
+   * so a mismatched size never lands at (0,0). One history step per tab.
+   */
+  const applyAiCandidateToAllTabs = useCallback(() => {
+    const candidate = aiCandidate
+    if (!candidate) return
+    let applied = 0
+    for (const tab of tabs) {
+      const plan = planAiApply(tab.doc, candidate, 'new-layer')
+      if (!plan.doc || plan.kind === 'discard') continue
+      const next = plan.doc
+      setTabs(previous => previous.map(item => (item.id === tab.id ? { ...item, doc: next } : item)))
+      applied += 1
+    }
+    if (applied === 0) return
+    const active = tabs.find(tab => tab.id === activeTabIdRef.current)
+    if (active) {
+      const plan = planAiApply(active.doc, candidate, 'new-layer')
+      if (plan.doc) {
+        setDocument(plan.doc)
+        pushHistory(plan.doc)
+        setPaintRevision(value => value + 1)
+      }
+    }
+    setAiCandidate(null)
+    setAiExtraCandidates([])
+    setAiCompare(false)
+    showToast(L(`已加入 ${applied} 个文档`, `Added to ${applied} documents`))
+  }, [L, aiCandidate, pushHistory, setDocument, showToast, tabs])
 
   /** Accept every split layer at once: layered in order, one undo step. */
   const applyAllAiCandidates = useCallback(() => {
@@ -4858,10 +5050,11 @@ export function ImageEditor({ locale, onBack, aiAgent }: Props) {
     },
     {
       id: 'ai', label: T('AI image creation'), items: [
-        ...(['image-generate', 'image-edit', 'image-watermark', 'image-restore', 'image-smart-erase'] as const).map(id => ({
-          label: T(aiImageTool(id).titleKey),
+        // 与右侧「AI图像工具」同源：面板新增能力时菜单自动跟上，不再维护第二份清单。
+        ...AI_IMAGE_TOOLS.map(tool => ({
+          label: T(tool.titleKey),
           shortcut: '',
-          run: () => { activateAiTool(id) },
+          run: () => { activateAiTool(tool.id) },
         })),
       ],
     },
@@ -4940,6 +5133,17 @@ export function ImageEditor({ locale, onBack, aiAgent }: Props) {
   const filteredCommands = commandOpen
     ? commands.filter(command => `${command.group} ${command.label}`.toLowerCase().includes(commandQuery.trim().toLowerCase()))
     : []
+  // 高亮项：方向键移动，指针悬停同步；列表变化（筛选结果变短）时收敛到有效范围。
+  const activeCommand = filteredCommands.length === 0 ? 0 : Math.min(commandIndex, filteredCommands.length - 1)
+  // 查询词一变就回到第一条，避免高亮停在旧结果的位置。
+  useEffect(() => { setCommandIndex(0) }, [commandQuery])
+  // AI 搜索：当前工具被筛掉时切到第一条匹配，面板不会继续显示看不见的工具。
+  useEffect(() => {
+    const visible = groupedAiTools(aiToolQuery).flatMap(group => group.tools)
+    if (visible.length === 0) return
+    const first = visible[0]
+    if (first !== undefined && !visible.some(item => item.id === aiTool)) setAiTool(first.id)
+  }, [aiTool, aiToolQuery])
 
   const selectionMaskControls = (
     <>
@@ -6497,22 +6701,59 @@ export function ImageEditor({ locale, onBack, aiAgent }: Props) {
                     {L('未选择图像模型：请前往 设置 → 模型 选择默认图像模型。', 'No image model selected. Open Settings → Models and pick a default image model.')}
                   </div>
                 )}
-                <div className={styles.aiToolTabs} role="tablist" aria-label={T('AI image tools')}>
-                  {AI_IMAGE_TOOLS.map(tool => (
-                    <button
-                      key={tool.id}
-                      type="button"
-                      role="tab"
-                      data-ai-tool={tool.id}
-                      aria-selected={tool.id === aiTool}
-                      title={T(tool.descKey)}
-                      className={tool.id === aiTool ? styles.primaryButton : styles.ghostButton}
-                      onClick={() =>{  setAiTool(tool.id) }}
-                    >
-                      {T(tool.titleKey)}
+                <input
+                  className={styles.aiSearch}
+                  type="search"
+                  value={aiToolQuery}
+                  placeholder={L('搜索 AI 工具…', 'Search AI tools…')}
+                  aria-label={L('搜索 AI 工具', 'Search AI tools')}
+                  onChange={(event) =>{  setAiToolQuery(event.target.value) }}
+                  onKeyDown={(event) => {
+                    // Enter 直接选中第一条匹配；Esc 只清空搜索，不关闭面板。
+                    if (event.key === 'Escape' && aiToolQuery !== '') {
+                      event.stopPropagation()
+                      setAiToolQuery('')
+                      return
+                    }
+                    if (event.key === 'Enter') {
+                      const first = groupedAiTools(aiToolQuery)[0]?.tools[0]
+                      if (first) {
+                        event.preventDefault()
+                        setAiTool(first.id)
+                      }
+                    }
+                  }}
+                />
+                {groupedAiTools(aiToolQuery).length === 0 && (
+                  <div className={styles.aiSearchEmpty} role="status">
+                    <span>{`${L('没有匹配的工具', 'No matching tools')}：「${aiToolQuery.trim()}」`}</span>
+                    <button type="button" className={styles.smallButton} onClick={() =>{  setAiToolQuery('') }}>
+                      {L('清空', 'Clear')}
                     </button>
-                  ))}
-                </div>
+                  </div>
+                )}
+                {groupedAiTools(aiToolQuery).map(group => (
+                  <div key={group.id} data-ai-group={group.id}>
+                    <p className={styles.aiGroupTitle}>{T(group.titleKey)}</p>
+                    <div className={styles.aiToolTabs} role="tablist" aria-label={T(group.titleKey)}>
+                      {group.tools.map((tool, position) => (
+                        <button
+                          key={tool.id}
+                          type="button"
+                          role="tab"
+                          data-ai-tool={tool.id}
+                          aria-selected={tool.id === aiTool}
+                          data-ai-position={`${position + 1}/${group.tools.length}`}
+                          title={`${T(tool.descKey)} · ${position + 1}/${group.tools.length}`}
+                          className={tool.id === aiTool ? styles.primaryButton : styles.ghostButton}
+                          onClick={() =>{  setAiTool(tool.id) }}
+                        >
+                          {T(tool.titleKey)}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
                 <p className={styles.aiMeta}>{T(aiToolDef.descKey)}</p>
                 {aiTool === 'image-watermark' && (
                   <label className={styles.aiToolField}>
@@ -6555,6 +6796,33 @@ export function ImageEditor({ locale, onBack, aiAgent }: Props) {
                     </label>
                   </>
                 )}
+                {aiTool === 'image-layer-split' && (
+                  <>
+                    <label className={styles.aiToolField}>
+                      <span>{L('拆分方式', 'Split')}</span>
+                      <select
+                        className={styles.aiModel}
+                        value={aiSettings.splitMode}
+                        onChange={(event) =>{  setAiSettings({ ...aiSettings, splitMode: event.target.value as AiSplitMode }) }}
+                      >
+                        {AI_SPLIT_MODES.map(option => (
+                          <option key={option.value} value={option.value}>{T(option.labelKey)}</option>
+                        ))}
+                      </select>
+                    </label>
+                    {aiSettings.splitMode === 'objects' && (
+                      <label className={styles.aiToolField}>
+                        <span>{L('对象列表', 'Objects')}</span>
+                        <input
+                          className={styles.aiPrompt}
+                          value={aiSettings.splitElements}
+                          placeholder={L('逗号分隔，例如：人物, 天空, 建筑', 'Comma separated, e.g. person, sky, building')}
+                          onChange={(event) =>{  setAiSettings({ ...aiSettings, splitElements: event.target.value }) }}
+                        />
+                      </label>
+                    )}
+                  </>
+                )}
                 {aiTool === 'image-cutout' && (
                   <label className={styles.aiToolField}>
                     <span>{L('抠图内容', 'Cut out')}</span>
@@ -6580,6 +6848,144 @@ export function ImageEditor({ locale, onBack, aiAgent }: Props) {
                       {AI_EXPAND_ASPECT_VALUES.map(value => (
                         <option key={value} value={value}>{value === 'original' ? T('Original') : value}</option>
                       ))}
+                    </select>
+                  </label>
+                )}
+                {aiTool === 'image-style' && (
+                  <>
+                    <label className={styles.aiToolField}>
+                      <span>{L('风格', 'Style')}</span>
+                      <select
+                        className={styles.aiModel}
+                        value={aiSettings.styleName}
+                        onChange={(event) =>{  setAiSettings({ ...aiSettings, styleName: event.target.value as AiStyleName }) }}
+                      >
+                        {AI_STYLE_NAMES.map(option => (
+                          <option key={option.value} value={option.value}>{T(option.labelKey)}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className={styles.aiToolField}>
+                      <span>{L('强度', 'Strength')}</span>
+                      <select
+                        className={styles.aiModel}
+                        value={aiSettings.styleStrength}
+                        onChange={(event) =>{  setAiSettings({ ...aiSettings, styleStrength: event.target.value as AiStyleStrength }) }}
+                      >
+                        {AI_STYLE_STRENGTHS.map(option => (
+                          <option key={option.value} value={option.value}>{T(option.labelKey)}</option>
+                        ))}
+                      </select>
+                    </label>
+                  </>
+                )}
+                {aiTool === 'image-bg-replace' && (
+                  <label className={styles.aiToolField}>
+                    <span>{L('人物光线', 'Subject light')}</span>
+                    <select
+                      className={styles.aiModel}
+                      value={aiSettings.backgroundBlend}
+                      onChange={(event) =>{  setAiSettings({ ...aiSettings, backgroundBlend: event.target.value === 'keep' ? 'keep' : 'match' }) }}
+                    >
+                      {AI_BACKGROUND_BLENDS.map(option => (
+                        <option key={option.value} value={option.value}>{T(option.labelKey)}</option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {aiTool === 'image-product-shot' && (
+                  <label className={styles.aiToolField}>
+                    <span>{L('布景', 'Scene')}</span>
+                    <select
+                      className={styles.aiModel}
+                      value={aiSettings.productScene}
+                      onChange={(event) =>{  setAiSettings({ ...aiSettings, productScene: event.target.value as AiProductScene }) }}
+                    >
+                      {AI_PRODUCT_SCENES.map(option => (
+                        <option key={option.value} value={option.value}>{T(option.labelKey)}</option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {aiTool === 'image-id-photo' && (
+                  <>
+                    <label className={styles.aiToolField}>
+                      <span>{L('规格', 'Size')}</span>
+                      <select
+                        className={styles.aiModel}
+                        value={aiSettings.idPhotoSpec}
+                        onChange={(event) =>{  setAiSettings({ ...aiSettings, idPhotoSpec: event.target.value as AiIdPhotoSpec }) }}
+                      >
+                        {AI_ID_PHOTO_SPECS.map(option => (
+                          <option key={option.value} value={option.value}>{T(option.labelKey)}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className={styles.aiToolField}>
+                      <span>{L('底色', 'Background')}</span>
+                      <select
+                        className={styles.aiModel}
+                        value={aiSettings.idPhotoColor}
+                        onChange={(event) =>{  setAiSettings({ ...aiSettings, idPhotoColor: event.target.value as AiIdPhotoColor }) }}
+                      >
+                        {AI_ID_PHOTO_COLORS.map(option => (
+                          <option key={option.value} value={option.value}>{T(option.labelKey)}</option>
+                        ))}
+                      </select>
+                    </label>
+                  </>
+                )}
+                {aiTool === 'image-sketch-to-image' && (
+                  <label className={styles.aiToolField}>
+                    <span>{L('成品类型', 'Finish')}</span>
+                    <select
+                      className={styles.aiModel}
+                      value={aiSettings.sketchFinish}
+                      onChange={(event) =>{  setAiSettings({ ...aiSettings, sketchFinish: event.target.value as AiSketchFinish }) }}
+                    >
+                      {AI_SKETCH_FINISHES.map(option => (
+                        <option key={option.value} value={option.value}>{T(option.labelKey)}</option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {aiTool === 'image-expression' && (
+                  <>
+                    <label className={styles.aiToolField}>
+                      <span>{L('表情', 'Expression')}</span>
+                      <select
+                        className={styles.aiModel}
+                        value={aiSettings.expression}
+                        onChange={(event) =>{  setAiSettings({ ...aiSettings, expression: event.target.value as AiExpression }) }}
+                      >
+                        {AI_EXPRESSIONS.map(option => (
+                          <option key={option.value} value={option.value}>{T(option.labelKey)}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className={styles.aiToolField}>
+                      <span>{L('年龄感', 'Age')}</span>
+                      <select
+                        className={styles.aiModel}
+                        value={aiSettings.ageShift}
+                        onChange={(event) =>{  setAiSettings({ ...aiSettings, ageShift: event.target.value as AiAgeShift }) }}
+                      >
+                        {AI_AGE_SHIFTS.map(option => (
+                          <option key={option.value} value={option.value}>{T(option.labelKey)}</option>
+                        ))}
+                      </select>
+                    </label>
+                  </>
+                )}
+                {aiTool === 'image-text-translate' && (
+                  <label className={styles.aiToolField}>
+                    <span>{L('目标语言', 'Target language')}</span>
+                    <select
+                      className={styles.aiModel}
+                      value={aiSettings.translateTarget}
+                      onChange={(event) =>{  setAiSettings({ ...aiSettings, translateTarget: event.target.value as AiTranslateTarget }) }}
+                    >
+                      {AI_TRANSLATE_TARGETS.map(value => <option key={value} value={value}>{value}</option>)}
                     </select>
                   </label>
                 )}
@@ -6619,6 +7025,30 @@ export function ImageEditor({ locale, onBack, aiAgent }: Props) {
                     ? L('描述要改什么、要保留什么', 'Describe what to change and keep')
                     : L('补充指令（可选）', 'Extra instruction (optional)')}
                 />
+                <div className={styles.aiToolRow} aria-label={L('提示词助手', 'Prompt assist')}>
+                  <button type="button" className={styles.smallButton} disabled={!!promptAssistBusy}
+                    onClick={() => void runPromptAssist('optimize')}>
+                    {promptAssistBusy === 'optimize' ? L('优化中…', 'Optimizing…') : L('优化', 'Optimize')}
+                  </button>
+                  <button type="button" className={styles.smallButton} disabled={!!promptAssistBusy}
+                    onClick={() => void runPromptAssist('negative')}>
+                    {promptAssistBusy === 'negative' ? L('生成中…', 'Generating…') : L('反向词', 'Negative')}
+                  </button>
+                  <button type="button" className={styles.smallButton} disabled={!!promptAssistBusy}
+                    onClick={() => void runPromptAssist('adapt')}>
+                    {promptAssistBusy === 'adapt' ? L('适配中…', 'Adapting…') : L('平台适配', 'Adapt')}
+                  </button>
+                  <select className={styles.aiModel} value={promptPlatform} aria-label={L('目标平台', 'Target platform')}
+                    onChange={(event) =>{  setPromptPlatform(event.target.value) }}>
+                    {['通用', 'Midjourney', 'Stable Diffusion', 'Flux', 'DALL-E', '千问', '豆包', '即梦', '可灵', 'Sora'].map(value => <option key={value} value={value}>{value}</option>)}
+                  </select>
+                </div>
+                {promptNegative ? (
+                  <div className={styles.aiToolField}>
+                    <span>{L('反向词', 'Negative prompt')}</span>
+                    <textarea className={styles.aiPrompt} value={promptNegative} readOnly />
+                  </div>
+                ) : null}
                 <div className={styles.aiTargetGrid} aria-label={L('目标', 'Target')}>
                   <label className={styles.aiToolField}>
                     <span>{L('源', 'Source')}</span>
@@ -6669,7 +7099,7 @@ export function ImageEditor({ locale, onBack, aiAgent }: Props) {
                 {aiRegionHint && <div className={styles.aiNotice} role="status">{aiRegionHint}</div>}
                 {doc && aiRule.needsSource && (
                   <div className={styles.aiToolField} data-ai-references="true">
-                    <span>{L('参考图层', 'Reference layers')}</span>
+                    <span>{`${L('参考图层', 'Reference layers')} · ${aiReferenceIds.length}/3`}</span>
                     <div className={styles.aiToolTabs}>
                       {orderedLayers.filter(layer => layer.kind !== 'adjustment').map((layer) => {
                         const checked = aiReferenceIds.includes(layer.id)
@@ -6800,6 +7230,13 @@ export function ImageEditor({ locale, onBack, aiAgent }: Props) {
                     <p><strong>{L('候选结果', 'Candidate')}</strong>{` · ${aiCandidate.label}`}</p>
                     <div className={styles.aiCandidatePreview}>
                       <img src={aiOriginalPreview || aiCandidatePreview?.src} alt={aiCandidate.label} />
+                      {(aiCompareHeld || aiComparePinned) && aiCompareSlide < 100 && aiCandidatePreview && (
+                        <img
+                          src={aiCandidatePreview.src}
+                          alt={aiCandidate.label}
+                          style={{ position: 'absolute', inset: 0, clipPath: `inset(0 ${100 - aiCompareSlide}% 0 0)` }}
+                        />
+                      )}
                       <span>
                         {aiCompare
                           ? `${L('原图', 'Original')} · ${doc ? formatPixels(doc.width, doc.height) : L('无', 'none')}`
@@ -6815,6 +7252,26 @@ export function ImageEditor({ locale, onBack, aiAgent }: Props) {
                     <button type="button" className={styles.ghostButton} onClick={() =>{  setAiCompare(value => !value) }}>
                       {aiCompare ? L('隐藏原图对比', 'Hide original') : L('对比原图', 'Compare with original')}
                     </button>
+                    {doc && (
+                      <label className={styles.aiToolField}>
+                        <span>{`${L('滑动对比', 'Slide compare')} · ${aiCompareSlide}%${aiComparePinned ? ` · ${L('已锁定', 'pinned')}` : ''}`}</span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          value={aiCompareSlide}
+                          aria-label={L('滑动对比', 'Slide compare')}
+                          onChange={(event) =>{  setAiCompareSlide(Number(event.target.value)) }}
+                          onPointerDown={() =>{  setAiCompareHeld(true) }}
+                          onPointerUp={() =>{  setAiCompareHeld(false) }}
+                          onPointerCancel={() =>{  setAiCompareHeld(false) }}
+                          // 点按锁定：松手后对比仍显示，方便慢慢比较；再点一次解锁。
+                          onClick={() =>{  setAiComparePinned(value => !value) }}
+                          onFocus={() =>{  setAiCompareHeld(true) }}
+                          onBlur={() =>{  setAiCompareHeld(false) }}
+                        />
+                      </label>
+                    )}
                     {aiCompare && (
                       <p className={styles.aiCompareHint}>
                         {`${L('原图', 'Original')}：${doc ? formatPixels(doc.width, doc.height) : L('无', 'none')}`}
@@ -6835,6 +7292,9 @@ export function ImageEditor({ locale, onBack, aiAgent }: Props) {
                       {aiExtraCandidates.length > 0 && (
                         <button type="button" className={styles.primaryButton} onClick={applyAllAiCandidates}>{L(`应用全部 ${aiExtraCandidates.length + 1} 层`, `Apply all ${aiExtraCandidates.length + 1} layers`)}</button>
                       )}
+                      {tabs.length > 1 && (
+                        <button type="button" className={styles.ghostButton} onClick={applyAiCandidateToAllTabs}>{L(`应用到全部 ${tabs.length} 个文档`, `Apply to all ${tabs.length} documents`)}</button>
+                      )}
                       <button
                         type="button"
                         className={styles.ghostButton}
@@ -6845,6 +7305,7 @@ export function ImageEditor({ locale, onBack, aiAgent }: Props) {
                       </button>
                       <button type="button" className={styles.ghostButton} onClick={() =>{  applyAiCandidate('new-document') }}>{L('新建文档', 'New document')}</button>
                       <button type="button" className={styles.ghostButton} onClick={() =>{  applyAiCandidate('discard') }}>{L('丢弃', 'Discard')}</button>
+                      <button type="button" className={styles.ghostButton} onClick={continueWithAiCandidate}>{L('继续处理此结果', 'Continue with this result')}</button>
                     </div>
                   </div>
                 )}
@@ -7184,24 +7645,43 @@ export function ImageEditor({ locale, onBack, aiAgent }: Props) {
               autoFocus
               value={commandQuery}
               placeholder={L('搜索命令…', 'Search commands…')}
+              role="combobox"
+              aria-expanded
+              aria-controls="awbotdsh-command-list"
+              aria-activedescendant={filteredCommands[activeCommand] ? `awbotdsh-command-${activeCommand}` : undefined}
               onChange={(event) =>{  setCommandQuery(event.target.value) }}
               onKeyDown={(event) => {
+                const count = filteredCommands.length
                 if (event.key === 'Escape') setCommandOpen(false)
+                if (event.key === 'ArrowDown' && count > 0) {
+                  event.preventDefault()
+                  setCommandIndex(index => (index + 1) % count)
+                }
+                if (event.key === 'ArrowUp' && count > 0) {
+                  event.preventDefault()
+                  setCommandIndex(index => (index - 1 + count) % count)
+                }
                 if (event.key === 'Enter') {
-                  const first = filteredCommands[0]
-                  if (first) {
-                    first.run()
+                  const picked = filteredCommands[activeCommand] ?? filteredCommands[0]
+                  if (picked) {
+                    picked.run()
                     setCommandOpen(false)
                   }
                 }
               }}
             />
-            <div className={styles.commandList}>
-              {filteredCommands.map(command => (
+            <div className={styles.commandList} id="awbotdsh-command-list" role="listbox">
+              {filteredCommands.map((command, index) => (
                 <button
                   key={`${command.group}:${command.label}`}
+                  id={`awbotdsh-command-${index}`}
                   type="button"
-                  className={styles.commandItem}
+                  role="option"
+                  aria-selected={index === activeCommand}
+                  // 方向键移动高亮时把该项滚进可视区，长列表里也能一直看到当前项。
+                  ref={index === activeCommand ? (element) =>{  element?.scrollIntoView({ block: 'nearest' }) } : undefined}
+                  className={index === activeCommand ? `${styles.commandItem} ${styles.commandItemActive}` : styles.commandItem}
+                  onPointerMove={() =>{  if (index !== activeCommand) setCommandIndex(index) }}
                   onClick={() => {
                     command.run()
                     setCommandOpen(false)

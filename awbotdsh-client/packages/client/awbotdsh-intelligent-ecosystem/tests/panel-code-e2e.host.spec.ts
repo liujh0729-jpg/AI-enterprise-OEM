@@ -58,7 +58,7 @@ const openTool = (name: string): void => {
  * 在 /intelligent-work/daily 落地，按 locales → daily-views → app 的顺序加载面板脚本。
  * fetch 全部由 handler 决定；未命中的请求回空对象，保证没有任何真实网络出口。
  */
-async function bootDailyPanel (handler: FetchHandler): Promise<PanelCall[]> {
+async function bootDailyPanel (handler: FetchHandler, location = '/intelligent-work/daily'): Promise<PanelCall[]> {
   const dir = panelDir()
   const locales = await readFile(join(dir, 'locales.ts'), 'utf8')
   const daily = await readFile(join(dir, 'daily-views.ts'), 'utf8')
@@ -80,7 +80,7 @@ async function bootDailyPanel (handler: FetchHandler): Promise<PanelCall[]> {
   vi.spyOn(window, 'postMessage').mockImplementation(() => undefined)
   // 面板的 30s 轮询不属于本用例的观察对象，固定为空定时器，避免后台取数影响断言。
   vi.spyOn(window, 'setInterval').mockReturnValue(0 as never)
-  window.history.pushState({}, '', '/intelligent-work/daily')
+  window.history.pushState({}, '', location)
   runScript(locales)
   runScript(daily)
   runScript(app)
@@ -88,13 +88,18 @@ async function bootDailyPanel (handler: FetchHandler): Promise<PanelCall[]> {
   return calls
 }
 
-/** 模拟宿主通过 iframe 下发语言；面板只接受同源且 source 为 parent 的消息。 */
-const setLocale = (locale: 'zh' | 'en'): void => {
+/** 模拟宿主通过 iframe 下发消息；面板只接受同源且 source 为 parent 的消息。 */
+const sendHostMessage = (data: unknown): void => {
   window.dispatchEvent(new MessageEvent('message', {
-    data: { type: 'awbotdsh-intelligent-work:locale', locale },
+    data,
     origin: window.location.origin,
     source: window as unknown as MessageEventSource,
   }))
+}
+
+/** 模拟宿主通过 iframe 下发语言。 */
+const setLocale = (locale: 'zh' | 'en'): void => {
+  sendHostMessage({ type: 'awbotdsh-intelligent-work:locale', locale })
 }
 
 /** 一条可运行的 web 工程：build 属于已知脚本，npm run lint 属于需要二次确认的自定义命令。 */
@@ -133,6 +138,15 @@ async function openCodePanel (handler: FetchHandler): Promise<PanelCall[]> {
   select.click()
   await flush()
   return calls
+}
+
+/** 点击工程主标签（工作区 / 运行 / AI 助手 / 逆向工程 等）。 */
+const openCodeTab = async (label: string): Promise<void> => {
+  const tab = [...document.querySelectorAll<HTMLButtonElement>('.code-main-tab')]
+    .find(node => node.textContent === label)
+  if (!tab) throw new Error(`coding tab missing: ${label}`)
+  tab.click()
+  await flush()
 }
 
 beforeEach(() => {
@@ -185,13 +199,19 @@ describe('coding card browser regression', () => {
     expect(openCall?.body).toMatchObject({ path: 'D:/code/shop' })
     expect(document.getElementById('toast-root')?.textContent).toContain('工程已绑定')
 
-    // 工程面板：工程信息、运行记录与产物区，空运行 / 空产物都要有可读空态。
+    // 绑定后进入工程页签，默认落在「工作区」。
     expect(document.body.textContent).toContain('全部工程')
     expect(document.body.textContent).toContain('demo')
     expect(document.body.textContent).toContain('D:/code/shop')
+    expect(document.body.textContent).toContain('当前 Agent 会话工作区（只读）')
+
+    // 运行页签：脚本与命令、运行记录两块，空运行有可读空态。
+    await openCodeTab('运行')
     expect(document.body.textContent).toContain('运行记录')
     expect(document.body.textContent).toContain('还没有运行记录')
-    expect(document.body.textContent).toContain('产物与打包')
+
+    // 产物页签：空产物有可读空态。
+    await openCodeTab('产物与打包')
     expect(document.body.textContent).toContain('还没有构建产物')
   })
 
@@ -204,27 +224,31 @@ describe('coding card browser regression', () => {
       if (url.includes('/daily/code/run/start')) return { id: 7 }
       return shellAnswer(url)
     })
-    const confirm = vi.fn(() => false)
-    vi.stubGlobal('confirm', confirm)
+    await openCodeTab('运行')
 
     const command = document.getElementById('code-command') as HTMLInputElement | null
     if (!command) throw new Error('custom command input missing')
     command.value = 'npm run lint'
     command.dispatchEvent(new Event('change'))
 
-    // 取消二次确认：只弹 confirm，不发运行请求。
+    // 取消二次确认：弹出自定义确认框，点「取消」后不发运行请求。
     requireButton('运行命令').click()
     await flush()
-    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(document.getElementById('modal-root')?.textContent).toContain('自定义命令')
+    const cancel = [...document.querySelectorAll<HTMLButtonElement>('#modal-root button')].find(node => node.textContent === '取消')
+    if (!cancel) throw new Error('confirm cancel button missing')
+    cancel.click()
+    await flush()
     expect(command.value).toBe('npm run lint')
-    expect(document.body.textContent).toContain('自定义命令')
     expect(calls.some(call => call.url.includes('/daily/code/run/start'))).toBe(false)
 
     // 确认后：body 必须带 confirm: true 与 timeoutMinutes（默认 120）。
-    confirm.mockReturnValue(true)
     requireButton('运行命令').click()
     await flush()
-    expect(confirm).toHaveBeenCalledTimes(2)
+    const ok = [...document.querySelectorAll<HTMLButtonElement>('#modal-root button')].find(node => node.textContent === '运行')
+    if (!ok) throw new Error('confirm run button missing')
+    ok.click()
+    await flush()
     const runCall = calls.find(call => call.url.includes('/daily/code/run/start'))
     expect(runCall?.method).toBe('POST')
     expect(runCall?.body).toMatchObject({ projectId: 1, kind: 'custom', command: 'npm run lint', confirm: true, timeoutMinutes: 120 })
@@ -239,8 +263,7 @@ describe('coding card browser regression', () => {
       if (url.includes('/daily/code/run/start')) return { id: 7 }
       return shellAnswer(url)
     })
-    const confirm = vi.fn(() => true)
-    vi.stubGlobal('confirm', confirm)
+    await openCodeTab('运行')
 
     // 默认 120，边界 1..480。
     expect(document.body.textContent).toContain('单次最长运行')
@@ -262,7 +285,7 @@ describe('coding card browser regression', () => {
     requireButton('运行命令').click()
     await flush()
     expect(calls.some(call => call.url.includes('/daily/code/run/start'))).toBe(false)
-    expect(confirm).not.toHaveBeenCalled()
+    expect(document.getElementById('modal-root')?.children.length ?? 0).toBe(0)
     expect(document.getElementById('toast-root')?.textContent).toContain('1-480')
 
     // 上边界 480 可以用，且请求体带的是这个值。
@@ -270,7 +293,10 @@ describe('coding card browser regression', () => {
     timeout.dispatchEvent(new Event('change'))
     requireButton('运行命令').click()
     await flush()
-    expect(confirm).toHaveBeenCalledTimes(1)
+    const ok = [...document.querySelectorAll<HTMLButtonElement>('#modal-root button')].find(node => node.textContent === '运行')
+    if (!ok) throw new Error('confirm run button missing')
+    ok.click()
+    await flush()
     const runCall = calls.find(call => call.url.includes('/daily/code/run/start'))
     expect(runCall?.body).toMatchObject({ projectId: 1, kind: 'custom', command: 'npm run lint', confirm: true, timeoutMinutes: 480 })
   })
@@ -287,6 +313,7 @@ describe('coding card browser regression', () => {
       if (url.includes('/daily/ui-ux/guidance')) return { query: 'demo', guidance }
       return shellAnswer(url)
     })
+    await openCodeTab('AI 助手')
 
     const detail = document.getElementById('code-task-detail') as HTMLInputElement | null
     if (!detail) throw new Error('code task detail input missing')
@@ -399,6 +426,7 @@ describe('coding card browser regression', () => {
       if (url.includes('/daily/code/git')) return { repo: false, error: '' }
       return shellAnswer(url)
     })
+    await openCodeTab('运行')
 
     // 运行记录行的状态 pill：timeout → 「超时」，completed → 「完成」，都不是裸 key。
     const runRows = [...document.querySelectorAll<HTMLElement>('.code-list-row')]
@@ -434,6 +462,7 @@ describe('coding card browser regression', () => {
       if (url.includes('/daily/code/superpowers/skills')) return [skill]
       return shellAnswer(url)
     })
+    await openCodeTab('AI 助手')
 
     expect(calls.some(call => call.url.includes('/daily/code/superpowers/plans'))).toBe(true)
     expect(document.body.textContent).toContain('Superpowers 研发流程')
@@ -462,18 +491,16 @@ describe('coding card browser regression', () => {
     expect(document.documentElement.lang).toBe('zh-CN')
     expect(document.body.textContent).toContain('编程工作台')
     expect(document.body.textContent).toContain('打开已有工程')
-    expect(document.body.textContent).toContain('当前 Agent 会话工作区（只读）')
-    expect(document.body.textContent).toContain('未连接到会话')
     expect(document.body.textContent).toContain('还没有绑定工程')
+    expect(document.body.textContent).toContain('编程工具链（环境监测）')
 
     setLocale('en')
     await flush()
     expect(document.documentElement.lang).toBe('en')
     expect(document.body.textContent).toContain('Coding workbench')
     expect(document.body.textContent).toContain('Open an existing project')
-    expect(document.body.textContent).toContain('Current Agent workspace (read-only)')
-    expect(document.body.textContent).toContain('Not connected to a session')
     expect(document.body.textContent).toContain('No project is bound yet')
+    expect(document.body.textContent).toContain('Coding toolchain (environment monitor)')
     expect(document.body.textContent).not.toContain('编程工作台')
 
     // 回到工作台，卡片标题跟着语言走。
@@ -487,5 +514,156 @@ describe('coding card browser regression', () => {
     expect(document.documentElement.lang).toBe('zh-CN')
     expect(toolTitles()).toContain('编程')
     expect(toolTitles()).not.toContain('Coding')
+  })
+
+  it('posts the bound project path when the AI coding button is clicked', async () => {
+    const posted: unknown[] = []
+    const hostParent = { postMessage: (message: unknown) => { posted.push(message) } }
+    const originalParent = window.parent
+    Object.defineProperty(window, 'parent', { value: hostParent, configurable: true })
+    try {
+      await openCodePanel((url) => {
+        if (url.includes('/daily/code/state')) return codeState({ projects: [project] })
+        if (url.includes('/daily/code/artifacts')) return []
+        if (url.includes('/daily/code/scripts')) return [{ name: 'build', command: 'npm run build' }]
+        if (url.includes('/daily/code/git')) return { repo: false, error: '' }
+        return shellAnswer(url)
+      })
+      const cta = document.querySelector<HTMLButtonElement>('.code-ai-cta')
+      if (!cta) throw new Error('AI coding button missing')
+      cta.click()
+      await flush()
+      expect(posted).toContainEqual({ type: 'awbotdsh-intelligent-work:open-ai-coding', path: 'D:/code/shop' })
+    } finally {
+      Object.defineProperty(window, 'parent', { value: originalParent, configurable: true })
+    }
+  })
+
+  it('posts an empty path when the AI coding button is clicked without a bound project', async () => {
+    const posted: unknown[] = []
+    const hostParent = { postMessage: (message: unknown) => { posted.push(message) } }
+    const originalParent = window.parent
+    Object.defineProperty(window, 'parent', { value: hostParent, configurable: true })
+    try {
+      await bootDailyPanel((url) => {
+        if (url.includes('/daily/code/state')) return codeState()
+        if (url.includes('/daily/code/templates')) return []
+        return shellAnswer(url)
+      })
+      openTool('编程')
+      await flush()
+      const cta = document.querySelector<HTMLButtonElement>('.code-ai-cta')
+      if (!cta) throw new Error('AI coding button missing')
+      cta.click()
+      await flush()
+      expect(posted).toContainEqual({ type: 'awbotdsh-intelligent-work:open-ai-coding', path: '' })
+    } finally {
+      Object.defineProperty(window, 'parent', { value: originalParent, configurable: true })
+    }
+  })
+
+  it('does not post the AI coding message when the panel is not hosted', async () => {
+    const post = vi.spyOn(window, 'postMessage').mockImplementation(() => undefined)
+    await bootDailyPanel((url) => {
+      if (url.includes('/daily/code/state')) return codeState()
+      if (url.includes('/daily/code/templates')) return []
+      return shellAnswer(url)
+    })
+    openTool('编程')
+    await flush()
+    const cta = document.querySelector<HTMLButtonElement>('.code-ai-cta')
+    if (!cta) throw new Error('AI coding button missing')
+    cta.click()
+    await flush()
+    expect(post.mock.calls.some(([message]) => Boolean(message && (message as { type?: string }).type === 'awbotdsh-intelligent-work:open-ai-coding'))).toBe(false)
+  })
+
+  it('adopts the matching project in the middle column when agent-context arrives', async () => {
+    const calls = await bootDailyPanel((url) => {
+      if (url.includes('/daily/code/state')) return codeState({ projects: [project] })
+      if (url.includes('/daily/code/templates')) return []
+      if (url.includes('/daily/code/artifacts')) return []
+      if (url.includes('/daily/code/scripts')) return [{ name: 'build', command: 'npm run build' }]
+      if (url.includes('/daily/code/git')) return { repo: false, error: '' }
+      if (url.includes('/daily/workspace/list')) return { path: project.path, entries: [{ name: 'README.md', type: 'file', size: 12 }] }
+      return shellAnswer(url)
+    }, '/intelligent-work/daily?view=project')
+    // 初始没有选中工程：中栏显示工程中心（hub），不是工程详情。
+    expect(document.querySelector('.code-hub-layout')).toBeTruthy()
+    expect(document.querySelector('.code-topbar')).toBeNull()
+
+    // 宿主推送 Agent 工作区 = 已绑定工程目录：中栏自动进入该工程。
+    sendHostMessage({
+      type: 'awbotdsh-intelligent-work:agent-context',
+      workspacePath: project.path,
+      workspaceId: 'ws-1',
+      sessionId: 'session-1',
+      sessionTitle: 'demo',
+    })
+    await flush()
+    expect(document.querySelector('.code-hub-layout')).toBeNull()
+    expect(document.querySelector('.code-topbar')?.textContent).toContain(project.name)
+    expect(document.body.textContent).toContain(project.path)
+    // 且会按工程目录加载工作区文件树。
+    const listCall = calls.find(call => call.url.includes('/daily/workspace/list'))
+    expect(listCall?.body).toMatchObject({ path: project.path })
+  })
+
+  it('posts ensure-workspace when selecting a project from the hub', async () => {
+    const posted: unknown[] = []
+    const hostParent = { postMessage: (message: unknown) => { posted.push(message) } }
+    const originalParent = window.parent
+    Object.defineProperty(window, 'parent', { value: hostParent, configurable: true })
+    try {
+      await bootDailyPanel((url) => {
+        if (url.includes('/daily/code/state')) return codeState({ projects: [project] })
+        if (url.includes('/daily/code/templates')) return []
+        if (url.includes('/daily/code/artifacts')) return []
+        if (url.includes('/daily/code/scripts')) return [{ name: 'build', command: 'npm run build' }]
+        if (url.includes('/daily/code/git')) return { repo: false, error: '' }
+        if (url.includes('/daily/workspace/list')) return { path: project.path, entries: [] }
+        return shellAnswer(url)
+      }, '/intelligent-work/daily?view=project')
+      const select = [...document.querySelectorAll<HTMLButtonElement>('.code-project-row button')]
+        .find(button => button.textContent === '查看')
+      if (!select) throw new Error('project select button missing')
+      select.click()
+      await flush()
+      expect(posted).toContainEqual({
+        type: 'awbotdsh-intelligent-work:ensure-workspace',
+        path: project.path,
+        openSession: true,
+      })
+    } finally {
+      Object.defineProperty(window, 'parent', { value: originalParent, configurable: true })
+    }
+  })
+
+  it('loads the matched project file tree in the right column workspace view', async () => {
+    const calls = await bootDailyPanel((url) => {
+      if (url.includes('/daily/code/state')) return codeState({ projects: [project] })
+      if (url.includes('/daily/code/artifacts')) return []
+      if (url.includes('/daily/code/scripts')) return [{ name: 'build', command: 'npm run build' }]
+      if (url.includes('/daily/code/git')) return { repo: false, error: '' }
+      if (url.includes('/daily/workspace/list')) return { path: project.path, entries: [{ name: 'src', type: 'directory' }] }
+      return shellAnswer(url)
+    }, '/intelligent-work/daily?view=workspace')
+    // 一开始没有工程：工作区显示空态，不渲染文件行。
+    expect(document.querySelector('.code-workspace')).toBeTruthy()
+    expect(document.querySelector('.code-ws-empty')).toBeTruthy()
+    expect(document.querySelectorAll('.code-session-row').length).toBe(0)
+
+    sendHostMessage({
+      type: 'awbotdsh-intelligent-work:agent-context',
+      workspacePath: project.path,
+      workspaceId: 'ws-1',
+      sessionId: 'session-1',
+      sessionTitle: 'demo',
+    })
+    await flush()
+    expect(document.querySelector('.code-ws-empty')).toBeNull()
+    expect(document.querySelector('.code-workspace .code-path')?.textContent).toBe(project.path)
+    expect([...document.querySelectorAll('.code-session-row')].map(node => node.textContent?.trim())).toEqual(['▸ src'])
+    expect(calls.some(call => call.url.includes('/daily/workspace/list') && call.body?.path === project.path)).toBe(true)
   })
 })

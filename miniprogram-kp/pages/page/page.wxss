@@ -13,6 +13,6 @@
 .empty {
   padding: 80rpx 40rpx;
   text-align: center;
-  color: var(--muted);
+  color: var(--text-muted, #6b7280);
   font-size: 26rpx;
 }

@@ -42,7 +42,7 @@ function orderStatusText(status) {
 function orderStatusColor(status) {
   if (status === "PENDING_PAYMENT") return "#d97706";
   if (status === "COMPLETED") return "#059669";
-  if (status === "CANCELLED") return "#8a8f99";
+  if (status === "CANCELLED") return "#6b7280";
   return "#1f6feb";
 }
 

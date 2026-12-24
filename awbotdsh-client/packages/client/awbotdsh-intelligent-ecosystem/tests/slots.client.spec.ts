@@ -139,4 +139,45 @@ describe('insight client entry', () => {
     expect(previewRegistry.registered.has('awbotdsh-intelligent-ecosystem/documents')).toBe(true)
     expect(tabRegistry.ids.has('awbotdsh-intelligent-work-ai-coding')).toBe(true)
   })
+
+  it('switches from the marketing settings to the data collection page when the panel asks', () => {
+    const registrations: Array<Registered & { inject?: () => { connectFrame: (frame: HTMLIFrameElement) => () => void } }> = []
+    const selectPanel = vi.fn()
+    const ctx = fakeCtx(registrations) as { layout: { selectPanel: typeof selectPanel } }
+    ctx.layout.selectPanel = selectPanel
+    apply(ctx as never)
+    const mainSpec = registrations.find(item => item.name === 'main' && item.key === 'awbotdsh-intelligent-work')
+    const marketingSpec = registrations.find(item => item.name === 'main' && item.key === 'awbotdsh-intelligent-work-marketing')
+    if (!mainSpec?.inject || !marketingSpec?.inject) throw new Error('main slot inject missing')
+    const mainFrame = document.createElement('iframe')
+    const marketingFrame = document.createElement('iframe')
+    document.body.appendChild(mainFrame)
+    document.body.appendChild(marketingFrame)
+    const disposeMain = mainSpec.inject().connectFrame(mainFrame)
+    const disposeMarketing = marketingSpec.inject().connectFrame(marketingFrame)
+
+    // 营销面板「新媒体矩阵运营 → 系统设置 → 采集设置」发消息给宿主：切到智慧分析主面板。
+    window.dispatchEvent(new MessageEvent('message', {
+      data: { type: 'awbotdsh-intelligent-work:open-collection' },
+      origin: window.location.origin,
+      source: marketingFrame.contentWindow,
+    }))
+    expect(selectPanel).toHaveBeenCalledWith('awbotdsh-intelligent-work')
+
+    // 主面板重新挂载并发 ready 后，宿主投递待打开的视图（数据采集）。
+    const posted: unknown[] = []
+    const originalPostMessage = mainFrame.contentWindow!.postMessage.bind(mainFrame.contentWindow)
+    mainFrame.contentWindow!.postMessage = ((message: unknown) => { posted.push(message) }) as never
+    window.dispatchEvent(new MessageEvent('message', {
+      data: { type: 'awbotdsh-intelligent-work:ready' },
+      origin: window.location.origin,
+      source: mainFrame.contentWindow,
+    }))
+    expect(posted).toContainEqual({ type: 'awbotdsh-intelligent-work:open-view', view: 'collect', tab: 'settings' })
+    mainFrame.contentWindow!.postMessage = originalPostMessage
+    disposeMain()
+    disposeMarketing()
+    mainFrame.remove()
+    marketingFrame.remove()
+  })
 })

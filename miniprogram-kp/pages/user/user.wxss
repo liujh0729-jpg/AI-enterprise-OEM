@@ -8,7 +8,7 @@
   height: 110rpx;
   border-radius: 50%;
   flex-shrink: 0;
-  background: #eef0f3;
+  background: var(--bg-placeholder, #eef0f3);
 }
 
 .avatar-ph {
@@ -90,7 +90,7 @@
   line-height: 56rpx;
   margin: 0;
   border-radius: 999rpx;
-  background: rgba(51, 112, 255, 0.1);
+  background: var(--brand-soft, rgba(51, 112, 255, 0.1));
   color: var(--primary);
   font-size: 24rpx;
   border: none;
@@ -115,7 +115,7 @@
   right: 0;
   top: 0;
   bottom: 0;
-  background: rgba(0, 0, 0, 0.45);
+  background: var(--mask, rgba(0, 0, 0, 0.45));
   display: flex;
   align-items: center;
   justify-content: center;
@@ -125,7 +125,7 @@
 .popup {
   width: 86%;
   max-height: 76vh;
-  background: #fff;
+  background: var(--bg-card, #ffffff);
   border-radius: 16rpx;
   padding: 32rpx;
   box-sizing: border-box;

@@ -1,6 +1,6 @@
 {
   "navigationBarTitleText": "技师工作台",
   "enablePullDownRefresh": true,
-  "backgroundTextStyle": "dark",
+  "backgroundTextStyle": "@bgTxtStyle",
   "usingComponents": {}
 }

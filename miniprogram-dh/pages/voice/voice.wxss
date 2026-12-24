@@ -2,8 +2,8 @@
   margin: 20rpx 24rpx;
   padding: 20rpx 24rpx;
   border-radius: 16rpx;
-  background: #eef2ff;
-  color: #3b5bdb;
+  background: var(--brand-soft, #eef2ff);
+  color: var(--brand-muted, #3b5bdb);
   font-size: 24rpx;
   line-height: 1.6;
 }
@@ -16,32 +16,32 @@
 .example-item {
   padding: 16rpx 20rpx;
   border-radius: 12rpx;
-  background: #f7f8fa;
+  background: var(--bg-soft, #f7f8fa);
   margin-bottom: 12rpx;
 }
 
 .example-content {
   font-size: 26rpx;
   line-height: 1.7;
-  color: #333333;
+  color: var(--text-primary, #333333);
 }
 
 .example-copy {
   margin-top: 8rpx;
   font-size: 22rpx;
-  color: var(--primary);
+  color: var(--brand, var(--primary));
 }
 
 .voice-time {
   margin-top: 8rpx;
   font-size: 22rpx;
-  color: #8a8f99;
+  color: var(--text-muted, #8a8f99);
 }
 
 .voice-fail {
   margin-top: 12rpx;
   font-size: 24rpx;
-  color: #e5484d;
+  color: var(--danger-text, #e5484d);
 }
 
 .voice-actions {
@@ -64,9 +64,10 @@
   text-align: center;
   border-radius: 46rpx;
   background: var(--primary);
+  background-image: linear-gradient(var(--btn-shade, transparent), var(--btn-shade, transparent));
   color: #ffffff;
   font-size: 30rpx;
-  box-shadow: 0 12rpx 28rpx rgba(51, 112, 255, 0.35);
+  box-shadow: var(--shadow-fab, 0 12rpx 28rpx rgba(51, 112, 255, 0.35));
 }
 
 .fab.disabled {

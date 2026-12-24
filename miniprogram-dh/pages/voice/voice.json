@@ -1,5 +1,5 @@
 {
   "navigationBarTitleText": "声音克隆",
   "enablePullDownRefresh": true,
-  "backgroundColor": "#f5f6f8"
+  "backgroundColor": "@bgColor"
 }

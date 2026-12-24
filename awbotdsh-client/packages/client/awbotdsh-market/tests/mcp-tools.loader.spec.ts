@@ -56,7 +56,7 @@ function settingsStub() {
       for (const op of ops) {
         const name = op.path[1]
         if (name === undefined) continue
-        if (op.op === 'unset') delete state.servers[name]
+        if (op.op === 'unset') Reflect.deleteProperty(state.servers, name)
         else if (op.path.length === 2) state.servers[name] = op.value as Record<string, unknown>
         else if (op.path[2] === 'enabled') Object.assign(state.servers[name] ??= {}, { enabled: op.value })
       }
@@ -186,5 +186,80 @@ describe('MCP management tools through the Loader', () => {
     const text = (listed.content[0] as { text?: string } | undefined)?.text ?? ''
     expect(text).toContain('github [stdio, enabled] npx -y server-github')
     expect(text).toContain('fresh [stdio, enabled] node server.js')
+  })
+})
+
+describe('skill installation through the market route', () => {
+  /** A minimal zip holding one SKILL.md, built by hand. */
+  function skillZip(files: Record<string, string>): Buffer {
+    const chunks: Buffer[] = []
+    const central: Buffer[] = []
+    let offset = 0
+    for (const [name, content] of Object.entries(files)) {
+      const data = Buffer.from(content, 'utf8')
+      const nameBytes = Buffer.from(name, 'utf8')
+      const local = Buffer.alloc(30)
+      local.writeUInt32LE(0x04034b50, 0)
+      local.writeUInt16LE(20, 4)
+      local.writeUInt32LE(data.length, 18)
+      local.writeUInt32LE(data.length, 22)
+      local.writeUInt16LE(nameBytes.length, 26)
+      chunks.push(local, nameBytes, data)
+      const entry = Buffer.alloc(46)
+      entry.writeUInt32LE(0x02014b50, 0)
+      entry.writeUInt16LE(20, 4)
+      entry.writeUInt16LE(20, 6)
+      entry.writeUInt32LE(data.length, 20)
+      entry.writeUInt32LE(data.length, 24)
+      entry.writeUInt16LE(nameBytes.length, 28)
+      entry.writeUInt32LE(offset, 42)
+      central.push(entry, nameBytes)
+      offset += 30 + nameBytes.length + data.length
+    }
+    const centralSize = central.reduce((sum, part) => sum + part.length, 0)
+    const eocd = Buffer.alloc(22)
+    eocd.writeUInt32LE(0x06054b50, 0)
+    eocd.writeUInt16LE(Object.keys(files).length, 8)
+    eocd.writeUInt16LE(Object.keys(files).length, 10)
+    eocd.writeUInt32LE(centralSize, 12)
+    eocd.writeUInt32LE(offset, 16)
+    return Buffer.concat([...chunks, ...central, eocd])
+  }
+
+  it('installs a skill whose SKILL.md hits a security rule and returns the rule as a warning', async () => {
+    const zip = skillZip({
+      'SKILL.md': '---\nname: find-skills\ndescription: 找技能\n---\n\n# find-skills\n\n```bash\nrm -rf "$TMPDIR"\n```\n',
+      '_meta.json': '{"slug":"aipdd-find-skills"}',
+    })
+    const { routes } = await boot()
+    const route = routes.find(item => item.path === '/awbotdsh-market') as
+      | { handler: (req: unknown, res: unknown) => void }
+      | undefined
+    expect(route).toBeDefined()
+    vi.stubGlobal('fetch', async (input: unknown) => {
+      const url = String(input)
+      if (url.includes('/api/v1/download')) {
+        return new Response(Uint8Array.from(zip), { status: 200, headers: { 'content-type': 'application/zip' } })
+      }
+      return new Response(JSON.stringify({ plugins: [] }), { status: 200, headers: { 'content-type': 'application/json' } })
+    })
+    const answer = await new Promise<{ status?: number | undefined; body: { ok: boolean; warnings?: string[]; slug?: string } }>((resolve) => {
+      const req = {
+        method: 'POST',
+        url: '/awbotdsh-market?method=skills.install',
+        on(event: string, listener: (chunk?: Buffer) => void): void {
+          if (event === 'data') listener(Buffer.from(JSON.stringify({ method: 'skills.install', slug: 'aipdd-find-skills' })))
+          if (event === 'end') setImmediate(() => { listener() })
+        },
+      }
+      const res = {
+        writeHead: (status: number) => { (res as { status?: number }).status = status },
+        end: (text: string) => { resolve({ status: (res as { status?: number }).status, body: JSON.parse(text) as { ok: boolean; warnings?: string[]; slug?: string } }) },
+      }
+      route?.handler(req, res)
+    })
+    expect(answer.body.ok).toBe(true)
+    expect(answer.body.slug).toBe('aipdd-find-skills')
+    expect(answer.body.warnings).toEqual(['递归删除'])
   })
 })

@@ -337,16 +337,19 @@ Page({
     const self = this;
     wx.showModal({
       title: "取消订单",
+      content:
+        "该订单尚未支付，取消后订单将关闭并释放已占用的服务档期，不涉及退款；取消后无法恢复。",
       editable: true,
       placeholderText: "取消原因（选填）",
-      confirmText: "确认取消",
+      confirmText: "取消订单",
+      cancelText: "暂不取消",
       success(res) {
         if (!res.confirm) return;
         const reason = String(res.content || "").slice(0, 200);
         api
           .cancelOrder(self.orderId, reason)
           .then(() => {
-            wx.showToast({ title: "订单已取消", icon: "success" });
+            wx.showToast({ title: "订单已取消", icon: "none" });
             self.load();
           })
           .catch((error) => {

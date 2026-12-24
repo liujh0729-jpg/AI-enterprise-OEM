@@ -38,7 +38,8 @@ class _HostCommandPageState extends ConsumerState<HostCommandPage> {
       _input.clear();
     } on Object catch (error) {
       if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('$error')));
+        final message = error is StateError ? error.message.toString() : context.l10n.commonFailedTryAgain;
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(message)));
       }
     } finally {
       if (mounted) setState(() => _sending = false);

@@ -25,7 +25,7 @@
       <view class="divider"></view>
       <view class="row">
         <text class="muted" data-id="{{item.id}}" catchtap="edit">编辑</text>
-        <text class="muted" style="color:#b42318" data-id="{{item.id}}" catchtap="remove">删除</text>
+        <text class="muted" style="color:#e5484d" data-id="{{item.id}}" catchtap="remove">删除</text>
       </view>
     </view>
   </block>

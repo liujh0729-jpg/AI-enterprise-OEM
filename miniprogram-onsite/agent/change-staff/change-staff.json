@@ -1,6 +1,6 @@
 {
   "navigationBarTitleText": "更换服务人员",
   "enablePullDownRefresh": true,
-  "backgroundTextStyle": "dark",
+  "backgroundTextStyle": "@bgTxtStyle",
   "usingComponents": {}
 }

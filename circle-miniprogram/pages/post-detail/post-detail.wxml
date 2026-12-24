@@ -49,7 +49,7 @@
   </view>
 
   <view class="card">
-    <view class="muted" wx:if="{{replyTo}}">回复 {{replyTo.name}} <text bindtap="cancelReply" style="color:#1677ff">取消</text></view>
+    <view class="muted" wx:if="{{replyTo}}">回复 {{replyTo.name}} <text bindtap="cancelReply" style="color:var(--brand, #1677ff)">取消</text></view>
     <textarea class="textarea" value="{{content}}" bindinput="input" maxlength="1000" placeholder="说点什么…" />
     <view class="btn" style="margin-top:16rpx" bindtap="send">发送</view>
   </view>

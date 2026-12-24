@@ -1,4 +1,4 @@
 {
   "navigationBarTitleText": "海报生成",
-  "backgroundColor": "#f5f6f8"
+  "backgroundColor": "@bgColor"
 }

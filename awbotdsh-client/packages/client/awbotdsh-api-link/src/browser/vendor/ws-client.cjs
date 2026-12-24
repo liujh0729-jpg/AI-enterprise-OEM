@@ -351,6 +351,34 @@ async function listPages(port, signal) {
   );
 }
 
+/**
+ * 关闭指定 URL 特征的扩展页（例如 Automa 在 --load-extension 启动时自动弹出的欢迎页）。
+ * /json/list 会列出所有 target；这里只按匹配规则关扩展页，不影响普通页面与 agent 的 list_tabs。
+ */
+async function closeExtensionPages(port, matcher, signal) {
+  let list;
+  try { list = await getJson(port, '/json/list', 2000, signal); } catch { return 0; }
+  const pattern = matcher instanceof RegExp ? matcher : /(newtab\.html|welcome|automa)/i;
+  const targets = (Array.isArray(list) ? list : []).filter((target) => target
+    && target.type === 'page'
+    && /^chrome-extension:\/\//i.test(String(target.url || ''))
+    && pattern.test(String(target.url || '')));
+  if (!targets.length) return 0;
+  let endpoint = '';
+  try { endpoint = await browserWs(port, signal); } catch { return 0; }
+  if (!endpoint) return 0;
+  let closed = 0;
+  for (const target of targets) {
+    const id = String(target.id || '');
+    if (!id) continue;
+    try {
+      await cdpCall(endpoint, 'Target.closeTarget', { targetId: id }, 3000, signal);
+      closed += 1;
+    } catch { /* 窗口可能已关闭 */ }
+  }
+  return closed;
+}
+
 async function browserWs(port, signal) {
   const version = await getJson(port, '/json/version', 2000, signal);
   return version && version.webSocketDebuggerUrl ? version.webSocketDebuggerUrl : '';
@@ -528,6 +556,7 @@ module.exports = {
   browserWs,
   closeBrowser,
   waitReady,
+  closeExtensionPages,
   browserSession,
   pageNavigate,
   pageEvaluate,

@@ -40,6 +40,12 @@ describe('theme and areas', () => {
     expect(html).toContain('x')
   })
 
+  it('keeps an external className (it does not look it up in its own CSS module)', () => {
+    const html = render(createElement(ThemeRoot, { className: 'external-host-class' }, 'x'))
+    expect(html).toContain('external-host-class')
+    expect(html).toContain('data-bui-theme="dark"')
+  })
+
   it('renders one slot per area and one separator per split edge', () => {
     const html = render(createElement(AreaTree, { node: tree, renderArea: (id: string) => createElement('i', null, id) }))
     // Three leaves plus the nested split wrapper.

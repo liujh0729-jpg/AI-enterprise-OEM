@@ -4,6 +4,7 @@ import {
   checkLatestRelease,
   parseLatestRelease,
   releaseApiUrl,
+  releaseNotesSummary,
   releaseRepository,
   releaseUpdates,
 } from '../src/update-release.ts'
@@ -57,6 +58,21 @@ describe('latest release parsing', () => {
       'aipdd-enterprise-v1.7.0.zip', 'AWBot-1.1.0-arm64.apk', 'SHA256SUMS',
     ])
     expect(release?.assets[0]?.downloadUrl).toBe(`https://github.com/${repository}/releases/download/v1.8.0/AWBotDSH-0.2.3-win-x64.exe`)
+  })
+
+  it('keeps the published release-note body and ignores an empty or non-string body', () => {
+    expect(parseLatestRelease({ ...document, body: '  Fixed startup.\r\nImproved updates.  ' })?.releaseNotes)
+      .toBe('Fixed startup.\nImproved updates.')
+    expect(parseLatestRelease({ ...document, body: '' })?.releaseNotes).toBeUndefined()
+    expect(parseLatestRelease({ ...document, body: null })?.releaseNotes).toBeUndefined()
+    expect(parseLatestRelease({ ...document, body: ['not', 'text'] })?.releaseNotes).toBeUndefined()
+  })
+
+  it('summarizes long release notes without breaking the dialog budget', () => {
+    expect(releaseNotesSummary(undefined)).toBeUndefined()
+    expect(releaseNotesSummary('  ')).toBeUndefined()
+    expect(releaseNotesSummary('Short notes')).toBe('Short notes')
+    expect(releaseNotesSummary('x'.repeat(1_000), 100)).toBe(`${'x'.repeat(100)}…`)
   })
 
   it('treats a missing or non-numeric size as unknown', () => {

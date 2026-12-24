@@ -18,7 +18,7 @@
 .field-label {
   display: block;
   margin-bottom: 10rpx;
-  color: #5c6068;
+  color: var(--text-secondary, #5c6068);
   font-size: 26rpx;
 }
 
@@ -26,7 +26,7 @@
   width: 100%;
   padding: 16rpx;
   box-sizing: border-box;
-  background: #f7f8fa;
+  background: var(--bg-input, #f7f8fa);
   border-radius: 12rpx;
   font-size: 28rpx;
 }
@@ -36,13 +36,13 @@
   height: 140rpx;
   padding: 16rpx;
   box-sizing: border-box;
-  background: #f7f8fa;
+  background: var(--bg-input, #f7f8fa);
   border-radius: 12rpx;
   font-size: 28rpx;
 }
 
 .link {
-  color: #3370ff;
+  color: var(--brand, #3370ff);
   font-size: 26rpx;
 }
 
@@ -54,16 +54,16 @@
 .tag {
   margin-right: 20rpx;
   padding: 10rpx 32rpx;
-  border: 2rpx solid #dcdfe6;
+  border: 2rpx solid var(--border, #dcdfe6);
   border-radius: 24rpx;
   font-size: 26rpx;
-  color: #5c6068;
+  color: var(--text-secondary, #5c6068);
 }
 
 .tag.on {
-  border-color: #3370ff;
-  background: #eef3ff;
-  color: #3370ff;
+  border-color: var(--brand, #3370ff);
+  background: var(--brand-soft, #eef3ff);
+  color: var(--brand, #3370ff);
 }
 
 .footer {

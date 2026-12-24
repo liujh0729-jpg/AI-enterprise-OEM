@@ -75,6 +75,19 @@ export const probeHealth: HealthProbe = async (url, timeoutMs = 1500) => {
   }
 }
 
+/**
+ * 可达性探测：只要服务返回了 HTTP 响应（包含 400/405 等非 2xx）就认为在线；
+ * 连接被拒绝、超时或网络错误才算不可达。用于 MCP 这类 GET 不返回 200 的端点。
+ */
+export const probeReachable: HealthProbe = async (url, timeoutMs = 1500) => {
+  try {
+    await fetch(url, { signal: AbortSignal.timeout(timeoutMs), cache: 'no-store' })
+    return true
+  } catch {
+    return false
+  }
+}
+
 export async function existsFile(path: string): Promise<boolean> {
   return stat(path).then(info => info.isFile()).catch(() => false)
 }
@@ -126,6 +139,8 @@ export interface DesktopAppSpec {
   envPaths: string[]
   /** 常见安装根目录。 */
   roots: string[]
+  /** 在安装根目录下递归查找的最大深度，默认 2。 */
+  rootDepth?: number
 }
 
 async function locateDesktopApp(spec: DesktopAppSpec): Promise<string> {
@@ -138,8 +153,9 @@ async function locateDesktopApp(spec: DesktopAppSpec): Promise<string> {
       if (found) return found
     }
   }
+  const rootDepth = spec.rootDepth ?? 2
   for (const root of spec.roots) {
-    const found = firstFileBelow(root, [spec.exe], 2)
+    const found = firstFileBelow(root, [spec.exe], rootDepth)
     if (found) return found
   }
   return ''

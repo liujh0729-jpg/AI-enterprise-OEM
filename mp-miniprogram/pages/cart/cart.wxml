@@ -18,7 +18,7 @@
       <view class="grow">
         <view class="cart-title">{{item.title}}</view>
         <view class="muted">{{item.skuName}} · {{item.shopName}}</view>
-        <view wx:if="{{item.invalidReason}}" class="muted" style="color:#b42318">{{item.invalidReason}}</view>
+        <view wx:if="{{item.invalidReason}}" class="muted" style="color:#e5484d">{{item.invalidReason}}</view>
         <view class="row" style="margin-top:12rpx">
           <text class="money">¥{{item.priceText}}</text>
           <view class="stepper">

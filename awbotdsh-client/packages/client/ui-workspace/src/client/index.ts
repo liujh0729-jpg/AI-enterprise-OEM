@@ -232,7 +232,7 @@ export function apply(ctx: Context, config: SyncedConfig<WorkspaceNavigationConf
       { source: 'workspaceOperation' },
       reference => reference.binding.session.rename(title),
     )
-    if (!result.ok) throw new Error(result.error.message)
+    if (!result.ok) throw result.error
   }
   const pinInjected = (): PinSessionInjected => ({
     hooks: { pinned: pinnedSet, archived: archivedSet },

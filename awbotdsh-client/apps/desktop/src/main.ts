@@ -24,6 +24,7 @@ import {
   shell,
   type IpcMainInvokeEvent,
   type MenuItemConstructorOptions,
+  type MessageBoxReturnValue,
 } from 'electron'
 import { resolveDesktopPaths } from './paths.ts'
 import { DesktopProjectManager } from './project-manager.ts'
@@ -43,7 +44,7 @@ import type { DesktopMessages } from './locale.ts'
 import { claimDesktopSingleInstance } from './single-instance.ts'
 import { DesktopUpdateCoordinator, hasPackagedUpdateSource } from './update-coordinator.ts'
 import { DesktopReleaseNotice } from './update-release-notice.ts'
-import { releaseRepository } from './update-release.ts'
+import { releaseNotesSummary, releaseRepository } from './update-release.ts'
 import { prepareDesktopUpdateWindow } from './update-window.ts'
 import { DesktopCommandManager } from './command-management.ts'
 import { serveWebDocument, forwardWebRequest, removeLegacyHostCookies } from './web-document.ts'
@@ -79,6 +80,11 @@ import { DesktopBackgroundNotice } from './background-notice.ts'
 let focusPrimaryWindow = (): void => {}
 let stopForRecovery = async (): Promise<void> => { await stopOperationReports() }
 let shuttingDown = false
+/**
+ * Shell-dialog presenter installed by main() once its update dialog exists; fatal recovery
+ * before that point falls back to the native message box.
+ */
+let recoveryShow: ((options: UpdateDialogOptions) => Promise<MessageBoxReturnValue>) | undefined
 /**
  * Set by quit entries that must not ask: crash recovery exit and restart, and the
  * development restart command. The installer handoff has its own before-quit branch.
@@ -130,7 +136,7 @@ function quitWithoutConfirmation(): void {
 }
 const recovery = new DesktopFatalRecovery({
   messages: () => currentDesktopLocale().messages,
-  show: options => dialog.showMessageBox(options),
+  show: options => recoveryShow === undefined ? dialog.showMessageBox(options) : recoveryShow(options),
   stop: () => { shuttingDown = true; return stopForRecovery() },
   disablePlugins: async () => {
     const manager = new DesktopProjectManager(resolveDesktopPaths(), runtimeResources())
@@ -529,6 +535,14 @@ async function main(): Promise<void> {
       return await updateDialog.show(parent, { ...options, signal: controller.signal })
     }
     finally { ordinaryDialogs.delete(controller) }
+  }
+  // Fatal dialogs use the same expandable shell dialog when an owner window exists; otherwise
+  // the native message box keeps the readable summary visible without an expandable detail section.
+  recoveryShow = options => {
+    const parent = currentDialogWindow()
+    return parent === undefined || parent.isDestroyed()
+      ? dialog.showMessageBox(options)
+      : ordinaryMessageBox(options, parent)
   }
   // Copy comes from the same locale as the update prompts so the dialog
   // chrome and its content never mix languages.
@@ -1195,9 +1209,13 @@ async function main(): Promise<void> {
         }
         if (state.phase !== 'available' && !(state.phase === 'error' && state.failedOperation === 'download')) return
         if (manual) {
+          const notes = releaseNotesSummary(state.releaseNotes)
+          const notesSection = notes === undefined
+            ? locale.messages.releaseNotesUnavailable
+            : `${locale.messages.releaseNotesHeading}\n${notes}`
           const result = await ordinaryMessageBox({ title: locale.messages.updateCheckTitle,
             message: formatDesktopMessage(locale.messages.updateAvailable, { version: state.version ?? '' }),
-            detail: locale.messages.updateDetail,
+            detail: `${locale.messages.updateDetail}\n\n${notesSection}`,
             buttons: [locale.messages.updateDownload], cancelId: 1 })
           if (result.response !== 0) return
         }
@@ -1375,7 +1393,8 @@ async function main(): Promise<void> {
   }
   const backgroundNotice = process.platform === 'win32'
     ? new DesktopBackgroundNotice({ markerPath: join(app.getPath('userData'), 'background-close-confirmed'),
-      locale: () => locale, show: ordinaryMessageBox, focus: () => { updateDialog.focus() } })
+      locale: () => locale, show: ordinaryMessageBox, focus: () => { updateDialog.focus() },
+      quit: () => { app.quit() } })
     : undefined
   const quitConfirmation = new DesktopQuitConfirmation({
     locale: () => locale,

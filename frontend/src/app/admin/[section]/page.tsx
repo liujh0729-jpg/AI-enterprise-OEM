@@ -38,6 +38,7 @@ import { MiniProgramTab } from "../_components/miniprogram-tab";
 import { OverseasNavAdminTab } from "../_components/overseas-nav-admin-tab";
 import { IndustryAdminTab } from "../_components/industry-admin-tab";
 import { PlatformAgentsTab } from "../_components/platform-agents-tab";
+import { AppIssuesTab } from "../_components/app-issues-tab";
 import { KnowledgeServiceAdminTab } from "../_components/knowledge-service-admin-tab";
 import {
   GapsChangelogTab,
@@ -111,6 +112,7 @@ export default function AdminSectionPage() {
       {section === "publish-review" ? <PublishReviewTab /> : null}
       {section === "entitlements" ? <GapsEntitlementsTab /> : null}
       {section === "platform-agents" ? <PlatformAgentsTab /> : null}
+      {section === "app-issues" ? <AppIssuesTab /> : null}
       {section === "usage" ? <GapsUsageTab /> : null}
       {section === "terms" ? <GapsTermsTab /> : null}
       {section === "changelog" ? <GapsChangelogTab /> : null}

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
 import '../../state/phone_state.dart';
+import '../common/app_dialog.dart';
 import '../common/list_page_row.dart';
 import '../theme/app_icons.dart';
 
@@ -92,7 +93,7 @@ class _PhoneSkillAutoPromptState extends ConsumerState<PhoneSkillAutoPrompt> {
 
 /// Confirms the goal first; only a confirmed candidate opens the draft editor.
 Future<void> openPhoneSkillCandidate(BuildContext context, WidgetRef ref, PhoneSkillCandidate candidate) async {
-  final confirmed = await showDialog<bool>(
+  final confirmed = await showAppDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
       title: Text(context.l10n.phoneSkillConfirmGoal),
@@ -104,7 +105,7 @@ Future<void> openPhoneSkillCandidate(BuildContext context, WidgetRef ref, PhoneS
     ),
   );
   if (!context.mounted || confirmed != true) return;
-  await showDialog<void>(
+  await showAppDialog<void>(
     context: context,
     barrierDismissible: false,
     builder: (_) => PhoneSkillEditor(channel: ref.read(phoneChannelProvider), candidate: candidate),
@@ -137,7 +138,7 @@ class _PhoneSkillSectionState extends ConsumerState<PhoneSkillSection> {
   Future<void> _openResult(PhoneSkillSaveResult result) async {
     if (_presenting) return;
     setState(() => _presenting = true);
-    await showDialog<void>(context: context, barrierDismissible: false,
+    await showAppDialog<void>(context: context, barrierDismissible: false,
       builder: (_) => PhoneSkillEditor.result(channel: ref.read(phoneChannelProvider), result: result));
     if (!mounted) return;
     setState(() => _presenting = false);
@@ -367,7 +368,7 @@ class _PhoneSkillEditorState extends State<PhoneSkillEditor> {
       final reply = await widget.channel.discardSkillDraft(draft);
       if (!mounted) return;
       if (reply.code == 'cannot_cancel' || reply.code == 'unavailable') {
-        final leave = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+        final leave = await showAppDialog<bool>(context: context, builder: (context) => AlertDialog(
           title: Text(context.l10n.phoneSkillWriting),
           content: Text(context.l10n.phoneSkillCannotCancel),
           actions: [

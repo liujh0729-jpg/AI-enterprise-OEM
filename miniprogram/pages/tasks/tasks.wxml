@@ -21,7 +21,12 @@
     <view class="muted ellipsis" wx:if="{{item.description}}">{{item.description}}</view>
   </view>
 
-  <view class="empty" wx:if="{{!loading && !list.length}}">暂无任务</view>
+  <view class="card" wx:if="{{!loading && error}}">
+    <view class="muted">{{error}}</view>
+    <view class="btn" style="margin-top: 20rpx;" bindtap="retry">重新加载</view>
+  </view>
+
+  <view class="empty" wx:if="{{!loading && !error && !list.length}}">暂无任务</view>
   <view class="muted loading" wx:if="{{loading}}">加载中…</view>
   <view class="muted loading" wx:if="{{finished && list.length}}">没有更多了</view>
 </view>

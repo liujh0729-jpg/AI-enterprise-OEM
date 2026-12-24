@@ -3,7 +3,7 @@ import {
   parseCueBlocks, parseSbv, parseScc, parseStl, parseStamp, parseTtml,
   stamp, toSbv, toSrt, toVtt,
 } from '../src/studio/captions/formats.ts'
-import { assignSpeakers, cosine, labelCue, speakerProfiles } from '../src/studio/captions/diarization.ts'
+import { applySpeakers, assignSpeakers, cosine, labelCue, speakerProfiles } from '../src/studio/captions/diarization.ts'
 
 describe('caption formats', () => {
   const srt = '1\n00:00:01,000 --> 00:00:03,500\n第一句\n\n2\n00:00:04,000 --> 00:00:06,000\n第二句\n第二行\n'
@@ -100,5 +100,33 @@ describe('speaker diarization', () => {
     expect(speakerProfiles(99)).toHaveLength(12)
     expect(labelCue(2, ' 台词 ')).toBe('[说话人 2] 台词')
     expect(labelCue(2, '')).toBe('')
+  })
+})
+
+describe('说话人落到字幕行', () => {
+  const cues = [
+    { id: '1', startSec: 0, endSec: 2, text: '你好' },
+    { id: '2', startSec: 2, endSec: 4, text: '在的' },
+    { id: '3', startSec: 4, endSec: 6, text: '继续' },
+  ]
+
+  it('prefix 模式按时间中点匹配说话人并加前缀', () => {
+    const { cues: labeled, speakers } = applySpeakers(cues, [
+      { startSec: 0, endSec: 3, speaker: 1 },
+      { startSec: 3, endSec: 6, speaker: 2 },
+    ], 'prefix')
+    expect(labeled.map(cue => cue.text)).toEqual(['[说话人 1] 你好', '[说话人 2] 在的', '[说话人 2] 继续'])
+    expect(speakers.map(profile => profile.name)).toEqual(['说话人 1', '说话人 2'])
+  })
+
+  it('none 模式只返回编号，不改文本', () => {
+    const { cues: labeled } = applySpeakers(cues, [{ startSec: 0, endSec: 6, speaker: 3 }], 'none')
+    expect(labeled.every(cue => cue.speaker === 3)).toBe(true)
+    expect(labeled[0]?.text).toBe('你好')
+  })
+
+  it('区间不覆盖时落到最后一个区间', () => {
+    const { cues: labeled } = applySpeakers(cues, [{ startSec: 0, endSec: 1, speaker: 2 }], 'none')
+    expect(labeled.at(-1)?.speaker).toBe(2)
   })
 })

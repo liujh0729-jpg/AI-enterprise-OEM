@@ -41,6 +41,8 @@ export class EnvironmentMonitor {
         const service = this.ctx.get('awbotdshLocalCompute') as { comfyuiMode?: () => string } | undefined
         return typeof service?.comfyuiMode === 'function' ? service.comfyuiMode() : undefined
       },
+      modelAvailable: () => this.modelAvailable(),
+      mediaApiStatus: () => this.mediaApiStatus(),
     }).then((report) => {
       this.cached = { at: Date.now(), report }
       return report
@@ -48,6 +50,59 @@ export class EnvironmentMonitor {
       this.pending = null
     })
     return this.pending
+  }
+
+  /** 宿主模型通道是否有可用模型：只检查有无，不读取密钥。 */
+  async modelAvailable(): Promise<boolean> {
+    try {
+      const defaultModel = this.ctx.get('agentDefaultModel') as
+        { currentSelection?: () => { provider?: string; model?: string } | null } | undefined
+      const selection = defaultModel?.currentSelection?.()
+      if (selection && selection.provider && selection.model) return true
+    } catch {
+      // 宿主未提供默认模型服务时继续检查其它来源。
+    }
+    try {
+      const platform = this.ctx.get('awbotdshPlatformModel') as { defaults?: () => Record<string, string> } | undefined
+      const defaults = platform?.defaults?.() ?? {}
+      if (defaults.text && defaults.text.trim()) return true
+    } catch {
+      // 平台模型默认值不可读时继续检查模型目录。
+    }
+    for (const provider of this.ctx.llm.listProviders()) {
+      try {
+        const models = await this.ctx.llm.listModels(provider.id)
+        if (models.length > 0) return true
+      } catch {
+        // 单个供应商目录不可用时跳过。
+      }
+    }
+    return false
+  }
+
+  /** AIPDD 媒体接口是否可用（小红书/抖音/微信公众号）；未安装接口能力插件时返回 null。 */
+  async mediaApiStatus(): Promise<{ available?: boolean; reason?: string }> {
+    type MediaStatusView = {
+      enabled?: boolean
+      resolved?: string | null
+      channels?: Array<{ available?: boolean; reason?: string }>
+    }
+    const api = this.ctx.get('awbotdshMediaApi') as {
+      status?: (refresh?: boolean) => Promise<MediaStatusView>
+    } | undefined
+    if (typeof api?.status !== 'function') return { available: false, reason: '接口能力插件（awbotdsh-api-link）未启用' }
+    try {
+      const view = await api.status(false)
+      const available = view.enabled === true && view.resolved !== null && view.resolved !== undefined
+      if (available) return { available: true }
+      const reason = (view.channels ?? []).find(channel => channel.available !== true)?.reason || ''
+      return {
+        available: false,
+        ...(reason ? { reason } : {}),
+      }
+    } catch (error) {
+      return { available: false, reason: error instanceof Error ? error.message : String(error) }
+    }
   }
 
   async ipv6(force: boolean = false): Promise<Ipv6Check> {

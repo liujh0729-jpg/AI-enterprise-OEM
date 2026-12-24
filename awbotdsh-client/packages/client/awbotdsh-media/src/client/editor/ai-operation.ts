@@ -180,6 +180,20 @@ export const AI_TOOL_RULES: Readonly<Record<AiImageToolKind, AiToolRule>> = {
     maskFromSelection: false,
     boxFromSelection: false,
   },
+  'image-expression': {
+    needsSource: true,
+    regions: ['whole'],
+    defaultRegion: 'whole',
+    maskFromSelection: false,
+    boxFromSelection: false,
+  },
+  'image-text-translate': {
+    needsSource: true,
+    regions: ['whole'],
+    defaultRegion: 'whole',
+    maskFromSelection: false,
+    boxFromSelection: false,
+  },
 }
 
 /** Rules for one tool; unknown ids fall back to image-to-image. */

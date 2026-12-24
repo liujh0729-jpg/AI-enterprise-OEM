@@ -1,15 +1,79 @@
 page {
+  --bg-page: #f5f6f8;
+  --bg-card: #ffffff;
+  --bg-input: #fbfbfc;
+  --bg-subtle: #f2f3f5;
+  --bg-soft: #f7f8fa;
+  --bg-placeholder: #f4f5f7;
+  --bg-disabled: #d8d8d8;
+  --text-primary: #1f2329;
+  --text-secondary: #4d5159;
+  --text-muted: #8a8f99;
+  --text-placeholder: #adb2bb;
+  --border: #eaecef;
+  --border-light: #f2f3f5;
+  --border-strong: #d0d3d9;
   --brand: #fa3534;
-  --price: #fa3534;
-  --bg: #f5f6f8;
-  --card: #ffffff;
-  --text: #1f2329;
-  --muted: #8a8f99;
-  --line: #eaecef;
-  background: var(--bg);
-  color: var(--text);
+  --brand-solid: #fa3534;
+  --brand-soft: #fff1f0;
+  --brand-border: #ffd6d6;
+  --brand-muted: #b78a86;
+  --warning-bg: #fff7e6;
+  --warning-soft: rgba(255, 143, 0, 0.12);
+  --warning-text: #d98200;
+  --warning-solid: #ff9900;
+  --success: #22c06e;
+  --success-solid: #22c06e;
+  --danger: #f53f3f;
+  --danger-solid: #f53f3f;
+  --danger-bg: #fff1f0;
+  --danger-text: #a8071a;
+  --danger-border: #ffc9c9;
+  --shadow-card: 0 2rpx 12rpx rgba(31, 35, 41, 0.04);
+  --mask: rgba(0, 0, 0, 0.45);
+  --mask-strong: rgba(17, 24, 39, 0.6);
+  background: var(--bg-page, #f5f6f8);
+  color: var(--text-primary, #1f2329);
   font-size: 28rpx;
   font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  page {
+    --bg-page: #121419;
+    --bg-card: #1c1f26;
+    --bg-input: #232730;
+    --bg-subtle: #252a33;
+    --bg-soft: #20242c;
+    --bg-placeholder: #2c313b;
+    --bg-disabled: #3a3f4a;
+    --text-primary: #e7e9ec;
+    --text-secondary: #a8afbc;
+    --text-muted: #8f96a3;
+    --text-placeholder: #6b7283;
+    --border: #2a2e37;
+    --border-light: #262a33;
+    --border-strong: #3a404b;
+    --brand: #ff6b6b;
+    --brand-solid: #d93634;
+    --brand-soft: #3a1f1e;
+    --brand-border: #70322f;
+    --brand-muted: #c9a29e;
+    --warning-bg: #3a2d12;
+    --warning-soft: rgba(255, 180, 80, 0.16);
+    --warning-text: #f0b95b;
+    --warning-solid: #d97706;
+    --success: #4ade80;
+    --success-solid: #1f9d5b;
+    --danger: #ff6b6f;
+    --danger-solid: #e5484d;
+    --danger-bg: #3a1f1e;
+    --danger-text: #ff8a80;
+    --danger-border: #70322f;
+    --shadow-card: 0 2rpx 12rpx rgba(0, 0, 0, 0.3);
+    --mask: rgba(0, 0, 0, 0.6);
+    --mask-strong: rgba(0, 0, 0, 0.75);
+  }
 }
 
 .page {
@@ -19,11 +83,11 @@ page {
 }
 
 .card {
-  background: var(--card);
+  background: var(--bg-card, #ffffff);
   border-radius: 20rpx;
   padding: 28rpx;
   margin-bottom: 24rpx;
-  box-shadow: 0 2rpx 12rpx rgba(31, 35, 41, 0.04);
+  box-shadow: var(--shadow-card, 0 2rpx 12rpx rgba(31, 35, 41, 0.04));
 }
 
 .row {
@@ -46,7 +110,7 @@ page {
 }
 
 .muted {
-  color: var(--muted);
+  color: var(--text-muted, #8a8f99);
   font-size: 24rpx;
 }
 
@@ -56,7 +120,7 @@ page {
 }
 
 .price {
-  color: var(--price);
+  color: var(--brand, #fa3534);
   font-weight: 600;
 }
 
@@ -81,7 +145,7 @@ page {
   width: 120rpx;
   height: 120rpx;
   border-radius: 12rpx;
-  background: #f2f3f5;
+  background: var(--bg-subtle, #f2f3f5);
   flex-shrink: 0;
 }
 
@@ -91,18 +155,18 @@ page {
   border-radius: 999rpx;
   font-size: 22rpx;
   line-height: 36rpx;
-  background: rgba(250, 53, 52, 0.1);
-  color: var(--price);
+  background: var(--brand-soft, rgba(250, 53, 52, 0.1));
+  color: var(--brand, #fa3534);
 }
 
 .tag-plain {
-  background: #f2f3f5;
-  color: var(--muted);
+  background: var(--bg-subtle, #f2f3f5);
+  color: var(--text-muted, #8a8f99);
 }
 
 .tag-warn {
-  background: rgba(255, 143, 0, 0.12);
-  color: #d98200;
+  background: var(--warning-soft, rgba(255, 143, 0, 0.12));
+  color: var(--warning-text, #d98200);
 }
 
 .btn {
@@ -113,17 +177,17 @@ page {
   padding: 0 32rpx;
   border-radius: 12rpx;
   font-size: 28rpx;
-  background: var(--brand);
+  background: var(--brand-solid, #fa3534);
   color: #fff;
 }
 
 .btn-plain {
-  background: #f2f3f5;
-  color: var(--text);
+  background: var(--bg-subtle, #f2f3f5);
+  color: var(--text-primary, #1f2329);
 }
 
 .btn-danger {
-  background: #f53f3f;
+  background: var(--danger-solid, #f53f3f);
   color: #fff;
 }
 
@@ -141,22 +205,22 @@ page {
 .empty {
   padding: 120rpx 24rpx;
   text-align: center;
-  color: var(--muted);
+  color: var(--text-muted, #8a8f99);
   font-size: 26rpx;
 }
 
 .divider {
   height: 1rpx;
-  background: var(--line);
+  background: var(--border, #eaecef);
   margin: 20rpx 0;
 }
 
 .input {
   height: 80rpx;
   padding: 0 20rpx;
-  border: 1rpx solid var(--line);
+  border: 1rpx solid var(--border, #eaecef);
   border-radius: 12rpx;
-  background: #fbfbfc;
+  background: var(--bg-input, #fbfbfc);
   font-size: 28rpx;
   box-sizing: border-box;
   width: 100%;
@@ -166,9 +230,9 @@ page {
   width: 100%;
   min-height: 160rpx;
   padding: 20rpx;
-  border: 1rpx solid var(--line);
+  border: 1rpx solid var(--border, #eaecef);
   border-radius: 12rpx;
-  background: #fbfbfc;
+  background: var(--bg-input, #fbfbfc);
   font-size: 28rpx;
   box-sizing: border-box;
 }
@@ -179,7 +243,7 @@ page {
 
 .field-label {
   font-size: 24rpx;
-  color: var(--muted);
+  color: var(--text-muted, #8a8f99);
   margin-bottom: 10rpx;
 }
 
@@ -188,7 +252,7 @@ page {
   align-items: center;
   justify-content: space-between;
   padding: 26rpx 0;
-  border-bottom: 1rpx solid var(--line);
+  border-bottom: 1rpx solid var(--border, #eaecef);
   font-size: 28rpx;
 }
 
@@ -199,7 +263,7 @@ page {
 .arrow::after {
   content: "›";
   margin-left: 8rpx;
-  color: var(--muted);
+  color: var(--text-muted, #8a8f99);
 }
 
 .footer-bar {
@@ -211,8 +275,8 @@ page {
   align-items: center;
   gap: 16rpx;
   padding: 16rpx 24rpx;
-  background: #fff;
-  border-top: 1rpx solid var(--line);
+  background: var(--bg-card, #ffffff);
+  border-top: 1rpx solid var(--border, #eaecef);
   box-sizing: border-box;
   z-index: 20;
 }
@@ -227,7 +291,7 @@ page {
   right: 0;
   bottom: 0;
   left: 0;
-  background: rgba(0, 0, 0, 0.45);
+  background: var(--mask, rgba(0, 0, 0, 0.45));
   z-index: 30;
 }
 
@@ -238,7 +302,7 @@ page {
   bottom: 0;
   max-height: 80vh;
   overflow-y: auto;
-  background: #fff;
+  background: var(--bg-card, #ffffff);
   border-radius: 24rpx 24rpx 0 0;
   padding: 28rpx;
   box-sizing: border-box;

@@ -3,6 +3,16 @@ const auth = require("./utils/auth");
 const diy = require("./utils/diy-render");
 const session = require("./utils/session");
 
+/** 暗色模式下保留 app.json + theme.json 的暗色变量，不再用品牌色覆盖导航栏/标签栏。 */
+function isDarkTheme() {
+  try {
+    const info = wx.getAppBaseInfo ? wx.getAppBaseInfo() : wx.getSystemInfoSync();
+    return !!(info && info.theme === "dark");
+  } catch (e) {
+    return false;
+  }
+}
+
 App({
   globalData: {
     bootstrap: null,
@@ -16,6 +26,7 @@ App({
   },
 
   onLaunch() {
+    this.bindThemeChange();
     this.globalData.configError = this.checkConfig();
     this.globalData.ready = this.loadBootstrap();
     // 顾客令牌静默换一次：失败不打扰浏览，用到身份的动作会再重试。
@@ -59,20 +70,37 @@ App({
     // 标题优先级：装修后的店名 > config.js 里填的 appName > app.json 里的「商城」。
     const title = ctx.shop.name || session.getAppName() || "商城";
     wx.setNavigationBarTitle({ title: title });
+    this.applyChrome(ctx.themeColor, false);
+    return data;
+  },
+
+  /** 浅色下用品牌色覆盖导航栏/标签栏；暗色保留 theme.json 的暗色变量。 */
+  applyChrome(color, forceLight) {
+    if (color) this._chromeColor = color;
+    if (!this._chromeColor) return;
+    if (!forceLight && isDarkTheme()) return;
     wx.setNavigationBarColor({
       frontColor: "#ffffff",
-      backgroundColor: ctx.themeColor,
+      backgroundColor: this._chromeColor,
       fail() {
         /* 部分基础库不支持改色，忽略即可 */
       },
     });
     wx.setTabBarStyle({
-      selectedColor: ctx.themeColor,
+      selectedColor: this._chromeColor,
       fail() {
         /* 非 tabBar 页面调用会失败，忽略 */
       },
     });
-    return data;
+  },
+
+  /** 系统主题切换时只恢复浅色品牌色；切到暗色交给 theme.json。 */
+  bindThemeChange() {
+    if (this._themeChangeBound || !wx.onThemeChange) return;
+    this._themeChangeBound = true;
+    wx.onThemeChange((res) => {
+      if (res && res.theme === "light") this.applyChrome("", true);
+    });
   },
 
   ensureReady() {

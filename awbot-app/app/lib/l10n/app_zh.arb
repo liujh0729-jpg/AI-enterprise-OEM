@@ -1115,6 +1115,14 @@
   "awbotUnbindTitle": "断开与平台的连接？",
   "awbotUnbindBody": "手机不再接收平台指令，平台同步过来的模型也会从本机模型配置里移除。",
   "awbotUnbound": "已断开连接",
+  "awbotUnbindFailed": "断开连接失败：{message}",
+  "@awbotUnbindFailed": {
+    "placeholders": {
+      "message": {
+        "type": "String"
+      }
+    }
+  },
   "awbotCommandsEmpty": "还没有执行过平台指令。",
   "awbotCodeTitle": "连接码",
   "awbotCodeRequest": "生成连接码",
@@ -1177,6 +1185,17 @@
   "awbotDirectSend": "发送",
   "awbotDirectPlaceholder": "要交给电脑执行的指令",
   "awbotDirectUnpair": "断开直连",
+  "awbotDirectUnpairTitle": "断开与这台电脑的直连？",
+  "awbotDirectUnpairBody": "断开后这台电脑的指令台账会被删除、当前连接会断开，之后需要重新扫码配对。",
+  "awbotDirectUnpaired": "已断开与这台电脑的直连",
+  "awbotDirectUnpairFailed": "断开直连失败：{message}",
+  "@awbotDirectUnpairFailed": {
+    "placeholders": {
+      "message": {
+        "type": "String"
+      }
+    }
+  },
   "awbotDirectEmpty": "暂无消息。电脑发来的消息会显示在这里。",
   "awbotDirectPaired": "直连已建立，可与电脑互发消息",
   "awbotMachineCode": "本机机器码 {code}",
@@ -1228,17 +1247,17 @@
   "awbotComputerOpen": "电脑工作区",
   "awbotComputerOpenHint": "只读浏览电脑上的工作区、会话与文本记录，不会在电脑上执行任何操作。",
   "awbotComputerWorkspaces": "电脑上的工作区",
-  "awbotComputerSessions": "最近会话",
+  "awbotComputerSessions": "最近对话",
   "awbotComputerTranscript": "文本记录",
   "awbotComputerReadOnlyHint": "只读镜像：内容是电脑那边的，电脑是唯一事实来源。",
   "awbotComputerRefresh": "刷新",
   "awbotComputerNoWorkspaces": "电脑上还没有工作区。",
-  "awbotComputerNoSessions": "这个工作区里还没有会话。",
-  "awbotComputerNoTranscript": "这条会话还没有文本记录。",
+  "awbotComputerNoSessions": "这个工作区里还没有对话。",
+  "awbotComputerNoTranscript": "这条对话还没有文本记录。",
   "awbotComputerReadFailed": "读取失败",
   "awbotComputerRoleUser": "你",
   "awbotComputerRoleAssistant": "助手",
-  "awbotHostConversationTitle": "与 {host} 的会话",
+  "awbotHostConversationTitle": "与 {host} 的对话",
   "@awbotHostConversationTitle": {
     "placeholders": {
       "host": {

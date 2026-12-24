@@ -45,7 +45,7 @@ export async function saveUpload(
   projectId: string,
   rawName: string,
   maxBytes: number,
-): Promise<{ relative: string; url: string; name: string; bytes: number }> {
+): Promise<{ relative: string; url: string; name: string; bytes: number; absolutePath: string }> {
   const name = safeName(rawName)
   const dir = uploadDir(workspaceDir, projectId)
   await mkdir(dir, { recursive: true })
@@ -66,7 +66,7 @@ export async function saveUpload(
     await new Promise<void>(resolve => out.end(resolve))
   }
   const relativePath = relative(projectDir(workspaceDir, projectId), target).split('\\').join('/')
-  return { relative: relativePath, url: assetUrl(projectId, relativePath), name, bytes }
+  return { relative: relativePath, url: assetUrl(projectId, relativePath), name, bytes, absolutePath: target }
 }
 
 /** Copy one local file into the project's toolbox upload directory for Agent calls. */

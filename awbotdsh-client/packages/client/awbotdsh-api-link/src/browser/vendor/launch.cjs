@@ -72,7 +72,13 @@ function profileDir(id) { return path.join(config.get().dataDir, 'fp-profiles', 
 async function open(id, signal) {
   if (signal && signal.aborted) throw signal.reason instanceof Error ? signal.reason : new Error('浏览器打开已取消');
   const key = String(id || '');
-  if (windows.has(key)) return windows.get(key);
+  if (windows.has(key)) {
+    const existing = windows.get(key);
+    if (existing && existing.cdpPort) {
+      try { await wsClient.closeExtensionPages(existing.cdpPort, /(newtab\.html|welcome|automa)/i, signal); } catch { /* ignore */ }
+    }
+    return existing;
+  }
   if (opening.has(key)) return opening.get(key);
   const task = (async () => {
     if (windows.size >= maxOpen()) throw new Error('同时打开的窗口已达上限（' + maxOpen() + '）');
@@ -108,6 +114,13 @@ async function open(id, signal) {
       try { await terminateChild(child); } catch { /* ignore */ }
       if (relayHandle) await relayHandle.close().catch(() => undefined);
       throw new Error('指纹内核没有在 30 秒内就绪：' + error.message);
+    }
+    // --load-extension 每次启动都会让随包扩展触发 onInstalled：Automa 会弹 newtab.html#/welcome 欢迎窗口。
+    // 这里在启动就绪后主动关掉这类自动弹出的扩展欢迎页，避免盖住用户/Agent 打开的页面。
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      if (signal && signal.aborted) break;
+      try { await wsClient.closeExtensionPages(cdpPort, /(newtab\.html|welcome|automa)/i, signal); } catch { /* 内核可能正在退出 */ }
+      await delay(200);
     }
     profiles.markOpened(key);
     return state;

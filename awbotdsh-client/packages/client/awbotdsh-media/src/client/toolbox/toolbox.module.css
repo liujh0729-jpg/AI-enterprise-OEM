@@ -829,3 +829,6 @@
     max-width: 160px;
   }
 }
+/* 上传区：拖入时高亮边框，提示“可以放下”。 */
+.upload.dragOver { outline: 2px dashed var(--dsw-alias-button-primary-fill); outline-offset: 2px; border-radius: var(--dsw-radius-sm); }
+.dropHint { font-size: 12px; color: var(--dsw-alias-label-tertiary); }

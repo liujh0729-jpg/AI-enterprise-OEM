@@ -84,6 +84,33 @@ export async function uploadStageExport(input: StageExportUpload): Promise<Stage
   return postJson<StageExportResult>(API_PATHS.stage.export, input)
 }
 
+/** 图片生成 3D 的结果：成功时带更新后的导演台文档与新增 actor。 */
+export interface StageGenerate3dResult {
+  readonly ok: boolean
+  readonly model: { readonly provider: string; readonly model: string }
+  readonly artifact?: { readonly file: string; readonly url: string; readonly format: string; readonly bytes: number }
+  readonly text?: string
+  readonly error?: string
+  readonly stage?: StageDocument
+  readonly actor?: { readonly id: string; readonly name: string }
+}
+
+/** 上传图片生成 3D 模型并加入导演台活动镜头。 */
+export async function generateStage3d(input: {
+  readonly projectId: string
+  readonly stageId: string
+  readonly imageBase64: string
+  readonly mime?: string
+  readonly prompt?: string
+  readonly model?: string
+}): Promise<StageGenerate3dResult> {
+  const data = await postJson<unknown>(API_PATHS.stage.generate3d, input)
+  if (data === null || typeof data !== 'object' || typeof (data as { ok?: unknown }).ok !== 'boolean') {
+    throw new Error('生成 3D 失败：返回结果缺少 ok 字段，请确认宿主已更新后重试')
+  }
+  return data as StageGenerate3dResult
+}
+
 /** Blender 是否可用（与环境检测同一套解析）。 */
 export async function fetchBlenderStatus(): Promise<{ available: boolean; version?: string }> {
   const data = await getJson<{ available?: unknown; version?: unknown }>(API_PATHS.stage.blender)

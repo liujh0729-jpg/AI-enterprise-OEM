@@ -6,6 +6,6 @@
 .body {
   font-size: 28rpx;
   line-height: 1.7;
-  color: #333;
+  color: var(--text-primary, #333);
   word-break: break-word;
 }

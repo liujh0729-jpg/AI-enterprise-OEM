@@ -55,7 +55,7 @@ Page({
         api
           .staffOfflineArticle(id)
           .then(() => {
-            wx.showToast({ title: "已下线" });
+            wx.showToast({ title: "已下线", icon: "none" });
             this.load();
           })
           .catch((error) => staff.handleError(error, "下线失败"));

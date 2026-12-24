@@ -6,17 +6,21 @@
   // Keep generated dialogue punctuation unchanged across UI locales.
   var SPEAKER_SEPARATOR = String.fromCharCode(0xFF1A)
 
-  /** 当前视图是否在 AI Agent 右栏里（右栏实例不重复显示页内按钮）。 */
+  /**
+   * 当前视图是否在 AI Agent 右栏里。
+   * 右栏是 Agent 观察和操作页面的地方，按钮在那里仍然要有（它负责关闭/切换），
+   * 只是不再重复打开。
+   */
   function aiSurfaceSide() {
     try { return new URLSearchParams(location.search).get('aiSurface') === 'side' } catch (error) { return false }
   }
 
   /** 当前视图对应的 AI Agent 页面：只有功能页有，首页/设置没有。 */
   function aiSurfaceTarget() {
-    if (aiSurfaceSide()) return null
     if (state.view === 'projects' || (state.currentId && state.view !== 'settings')) return { kind: 'media-canvas', titleKey: 'home.canvasTitle' }
     if (state.view === 'vectcut-ai') return { kind: 'media-vectcut', titleKey: 'home.autoTitle' }
     if (state.view === 'pro3d') return { kind: 'media-pro3d', titleKey: 'home.pro3dTitle' }
+    if (state.view === 'garment') return { kind: 'media-garment', titleKey: 'home.garmentTitle' }
     if (state.view === 'settings') return { kind: 'media-settings', titleKey: 'settings.title' }
     return null
   }
@@ -28,7 +32,7 @@
       '<p>' + DP.t(inSettings ? 'settings.title' : 'app.subtitle') + '</p></div></div>' +
       '<div class="nav">' +
       // 右上角按钮统一顺序：AI Agent、返回工具、设置。
-      (ai ? '<button class="btn small" data-act="ai-agent" data-kind="' + ai.kind + '" data-title="' + DP.esc(DP.t(ai.titleKey)) + '">✦ AI Agent</button>' : '') +
+      (ai ? '<button class="btn small' + (aiSurfaceSide() ? ' primary' : '') + '" data-act="ai-agent" data-kind="' + ai.kind + '" data-title="' + DP.esc(DP.t(ai.titleKey)) + '"' + (aiSurfaceSide() ? ' aria-pressed="true" title="' + DP.esc(DP.t('nav.aiAgentOpened')) + '"' : '') + '>✦ AI Agent</button>' : '') +
       (state.view !== 'home' ? '<button class="btn small" data-act="nav" data-view="home">← ' + DP.t('nav.backHome') + '</button>' : '') +
       '<button class="btn small ' + (inSettings ? 'primary' : '') + '"' + (inSettings ? ' aria-current="page"' : '') + ' data-act="nav" data-view="settings">' + DP.t('nav.settings') + '</button></div></div>'
   }
@@ -79,6 +83,7 @@
       '<div class="actions"><button class="btn primary" data-act="' + card.action + '"' +
       (card.view ? ' data-tab="' + DP.esc(card.view) + '"' : '') +
       (disabled ? ' disabled' : '') + (opening ? ' aria-busy="true"' : '') + titleAttr + '>' + DP.esc(openLabel) + '</button>' +
+      (card.marketAction ? '<button class="btn" data-act="' + card.marketAction + '">' + DP.t('home.comfyMarket') + '</button>' : '') +
       (card.settingsAction ? '<button class="btn" data-act="' + card.settingsAction + '">' + DP.t('nav.settings') + '</button>' : '') +
       '</div>' +
       '</article>'
@@ -112,11 +117,15 @@
       { tag: 'home.pro3dTag', title: 'home.pro3dTitle', desc: 'home.pro3dDesc', action: 'open-pro3d' },
       // ComfyUI 依赖本机服务与可选安装，放在最后一张卡，避免挡住开箱即用的入口。
       // ComfyUI 依赖本机服务：直接打开页面并在未运行时先启动；安装与运行设置放在右侧「设置」。
-      { tag: 'home.comfyuiTag', title: 'home.comfyuiTitle', desc: 'home.comfyuiDesc', action: 'open-comfyui', settingsAction: 'open-compute-settings' }
+      { tag: 'home.comfyuiTag', title: 'home.comfyuiTitle', desc: 'home.comfyuiDesc', action: 'open-comfyui', marketAction: 'open-comfy-market', settingsAction: 'open-compute-settings' }
+    ]
+    var professionalCards = [
+      { tag: 'home.garmentTag', title: 'home.garmentTitle', desc: 'home.garmentDesc', action: 'open-garment' }
     ]
     return '<section class="hero"><h2>' + DP.t('home.title') + '</h2><p>' + DP.t('app.intro') + '</p></section>' +
       '<div class="card-groups">' +
       homeSection('media', 'home.sectionMediaTitle', 'home.sectionMediaDesc', mediaCards) +
+      homeSection('professional', 'home.sectionProfessionalTitle', 'home.sectionProfessionalDesc', professionalCards) +
       '</div>'
   }
 
@@ -379,8 +388,11 @@
   function renderVectcutAi() {
     var auto = state.automation
     var library = auto.library || { drafts: [], presets: [], templates: [], customTemplates: [] }
+    // 剪映风格首页（草稿管理）接管整个「AI 剪映自动化」视图；脚本缺失时退回旧版三页签布局。
+    if (DP.JianyingUI && typeof DP.JianyingUI.render === 'function') return DP.JianyingUI.render(library, auto)
     var tab = auto.tab || 'library'
     var tabs = [
+      ['editor', 'vc.tab.editor', 0],
       ['library', 'vc.tab.library', vcLibraryCards(library).length],
       ['presets', 'vc.tab.presets', (library.presets || []).length],
       ['drafts', 'vc.tab.drafts', (library.drafts || []).length]
@@ -392,11 +404,18 @@
           DP.t(item[1]) + (item[2] === 0 ? '' : ' (' + item[2] + ')') + '</button>'
       }).join('') + '</div></div></section>'
     var body
-    if (tab === 'presets') body = vcRenderPresets(library, auto)
+    if (tab === 'editor') body = '<div class="sc-view-root" id="sc-view-root"></div>'
+    else if (tab === 'presets') body = vcRenderPresets(library, auto)
     else if (tab === 'drafts') body = vcRenderDrafts(library, auto)
     else if (auto.mode === 'create' || auto.mode === 'featured' || auto.mode === 'custom') body = vcRenderWorkbench(auto)
     else body = vcRenderLibrary(library, auto)
     return '<div class="episode-wrap">' + head + body + '</div>'
+  }
+
+  /** 剪映首页里「模板 / 预设」子页正文：复用旧模板库/预设库的渲染。 */
+  DP.renderVectcutLegacy = function (kind, library, auto) {
+    if (kind === 'presets') return vcRenderPresets(library, auto)
+    return vcRenderLibrary(library, auto)
   }
 
   /** 模板库：顶部主按钮创建模板，下方同一网格里混排精选与「我的」模板。 */
@@ -655,6 +674,9 @@
           '<div class="vcai-draft-body"><strong title="' + DP.esc(draft.name) + '">' + DP.esc(draft.name) + '</strong>' +
           '<div class="vcai-meta">' + vcSeconds(draft.durationUs) + 's · ' + DP.esc(draft.width) + '×' + DP.esc(draft.height) + ' · ' +
           DP.esc(draft.trackCount) + ' 轨 · ' + DP.esc(draft.materialCount) + ' 素材</div>' +
+          (draft.issues && draft.issues.length > 0
+            ? '<div class="vcai-meta vcai-issues" title="' + DP.esc(draft.issues.join('；')) + '">⚠ ' + DP.esc(DP.t('vc.draftIssues', { count: draft.issues.length })) + '：' + DP.esc(draft.issues[0]) + '</div>'
+            : '') +
           '<div class="vcai-meta">' + DP.esc(DP.fmtDate(draft.updatedAt)) + '</div>' +
           '<div class="actions">' +
           '<button class="btn small primary" data-act="vc-draft-install" data-id="' + DP.esc(draft.id) + '">' + DP.t('vc.openInEditor') + '</button>' +
@@ -894,6 +916,7 @@
     { id: 'repair', labelKey: 'models.category.repair', field: 'repair' },
     { id: 'embedding', labelKey: 'models.category.embedding', field: 'embeddingModel' },
     { id: 'enhance', labelKey: 'models.category.enhance', field: 'enhanceModel' },
+    { id: 'threeD', labelKey: 'models.category.threeD', field: 'model3dModel' },
     { id: 'other', labelKey: 'models.category.other', field: '' }
   ]
 
@@ -921,6 +944,8 @@
   function classifyModelId(id) {
     if (/embed|rerank/i.test(id)) return 'embedding'
     if (/upscale|super[-_ ]?res|enhance|martencode|topaz|seedvr|esrgan/i.test(id)) return 'enhance'
+    // 3D 生成模型（Hy3D / Hunyuan3D / Tripo / Meshy 等）在图片、视频之前归类，与宿主同序同规则。
+    if (/hy3d|hunyuan3d|tripo|meshy|trellis|rodin|sf3d|stable[-_ ]?fast[-_ ]?3d|image[-_ ]?to[-_ ]?3d/i.test(id)) return 'threeD'
     if (/whisper|transcrib|\basr\b/i.test(id)) return 'asr'
     if (/image|dall|flux|seedream|imagen|t2i/i.test(id)) return 'image'
     if (/video|veo|sora|kling|seedance|t2v|i2v/i.test(id)) return 'video'
@@ -968,6 +993,7 @@
     }
     if (category.id === 'embedding') return mediaRows('embedding')
     if (category.id === 'enhance') return enhanceRows()
+    if (category.id === 'threeD') return mediaRows('threeD')
     // 「其它」只展示目录里没有分类的模型，不持久化、不设默认。
     if (category.id === 'other') return mediaRows('other')
     return []
@@ -1071,7 +1097,7 @@
       return '<button type="button" class="' + (item.id === category.id ? 'active' : '') + '" data-act="settings-model-tab" data-tab="' + item.id + '">' +
         DP.t(item.labelKey) + (hasDefault ? ' ✓' : '') + '</button>'
     }).join('')
-    var needsMedia = ['image', 'video', 'audio', 'music', 'embedding', 'other', 'enhance'].indexOf(category.id) >= 0
+    var needsMedia = ['image', 'video', 'audio', 'music', 'embedding', 'other', 'enhance', 'threeD'].indexOf(category.id) >= 0
     var hint = needsMedia ? mediaModelHint() : ''
     var emptyKey = category.id === 'enhance' ? 'models.enhanceEmpty' : 'models.empty'
     var body = rows.length === 0
@@ -1171,7 +1197,8 @@
       '<div class="section-title"><strong>' + DP.t('auto.title') + '</strong></div>' +
       '<div class="hint" style="margin-bottom:8px">' + DP.t('settings.vectcutDirHint') + '</div>' +
       '<div class="field"><label>' + DP.t('settings.vectcutDir') + '</label>' +
-      '<input id="set-vectcut-dir" value="' + DP.esc(settings.vectcutDir || '') + '" placeholder="' + DP.esc(DP.t('settings.vectcutDirPlaceholder')) + '" /></div>' +
+      '<div class="dp-dir-pick-row"><input id="set-vectcut-dir" value="' + DP.esc(settings.vectcutDir || '') + '" placeholder="' + DP.esc(DP.t('settings.vectcutDirPlaceholder')) + '" />' +
+      '<button type="button" class="btn" data-act="pick-vectcut-dir">' + DP.t('jy.pickFolder') + '</button></div></div>' +
       '<div class="section-title"><strong>' + DP.t('settings.section.directory') + '</strong></div>' +
       '<div class="hint" style="margin-bottom:8px">' + DP.t('settings.directoryHint') + '</div>' +
       '<div class="field"><label>' + DP.t('settings.workspace') + '</label><input id="set-workspace" value="' + DP.esc(settings.workspaceDir || data.workspaceDir || '') + '" /></div>' +
@@ -1230,7 +1257,7 @@
       '</div>'
 
     // 导演台入口与能力说明，实际编辑在父窗口的全屏导演台。
-    var capabilities = ['pro3d.capShot', 'pro3d.capCharacter', 'pro3d.capCamera', 'pro3d.capTimeline', 'pro3d.capExport']
+    var capabilities = ['pro3d.capShot', 'pro3d.capCharacter', 'pro3d.capCamera', 'pro3d.capTimeline', 'pro3d.capViewport', 'pro3d.capPlace', 'pro3d.capExport']
       .map(function (key) { return '<li>' + DP.t(key) + '</li>' })
       .join('')
     var currentName = selected ? (selected.title || selected.id) : panel.projectId
@@ -1245,12 +1272,131 @@
             (!hasContent ? '<div class="hint" style="margin-top:10px">' + DP.t('pro3d.stageEmptyProject') + '</div>' : '') +
             '<ul class="pro3d-capabilities">' + capabilities + '</ul>' +
             '<div class="actions">' +
-            '<button class="btn primary" data-act="open-stage">' + DP.t('pro3d.stageOpen') + '</button>' +
-            '<button class="btn" data-act="pro3d-open-canvas">' + DP.t('pro3d.stageViewProject') + '</button></div>' +
+            '<button class="btn primary" data-act="open-stage">' + DP.t('pro3d.stageOpen') + '</button></div>' +
             '<div class="hint" style="margin-top:10px">' + DP.t('pro3d.stageStandalone') + '</div>') +
       '</div>'
 
     return '<div class="episode-wrap">' + projectPanel + stagePanel + '</div>'
+  }
+
+  /** 运行环境的一行：名称 + 状态标签（就绪 / 不可用）+ 可选细节。 */
+  function garmentEnvRow(labelKey, ready, detail) {
+    var kind = ready ? 'ready' : 'missing'
+    return '<div class="garment-env-row" data-env-state="' + kind + '">' +
+      '<div class="garment-env-label">' + DP.t(labelKey) + '</div>' +
+      '<span class="garment-env-status ' + kind + '">' + DP.t(ready ? 'garment.envReady' : 'garment.envMissing') + '</span>' +
+      '<div class="garment-env-detail">' + (detail ? DP.esc(detail) : '') + '</div>' +
+      '</div>'
+  }
+
+  /** 3D 服装设计「内置引擎」面板：三项状态（版型引擎 / 3D 试衣视口 / 布料模拟）+ 重新检测。 */
+  function garmentEnvPanel() {
+    var garment = state.garment
+    var env = garment.env
+    var head = '<div class="toolbar"><div><h2>' + DP.t('garment.envHeading') + '</h2>' +
+      '<div class="hint">' + DP.t('garment.envIntro') + '</div></div>' +
+      '<div class="actions">' +
+      '<button class="btn small" data-act="garment-env-refresh"' + (garment.envLoading ? ' disabled aria-busy="true"' : '') + '>' + DP.t('garment.envRefresh') + '</button>' +
+      '</div></div>'
+    if (garment.envLoading && !env) {
+      return '<div class="panel" id="garment-panel-env">' + head +
+        '<div class="hint" data-garment-env-checking>' + DP.t('garment.envChecking') + '</div></div>'
+    }
+    if (garment.envError) {
+      return '<div class="panel" id="garment-panel-env">' + head +
+        '<div class="message error" data-garment-env-error>' + DP.esc(DP.t('garment.envError', { error: garment.envError })) + '</div></div>'
+    }
+    if (!env) {
+      return '<div class="panel" id="garment-panel-env">' + head +
+        '<div class="hint" data-garment-env-checking>' + DP.t('garment.envChecking') + '</div></div>'
+    }
+    var ready = env.ready === true
+    var detail = env.detail ? String(env.detail) : ''
+    return '<div class="panel" id="garment-panel-env">' + head +
+      '<div class="garment-env-list">' +
+      garmentEnvRow('garment.envEngine', env.engineReady === true, detail) +
+      garmentEnvRow('garment.envViewport', env.viewportReady === true, detail) +
+      garmentEnvRow('garment.envSimulation', env.simulationReady === true, detail) +
+      '</div>' +
+      (ready
+        ? '<div class="hint" data-garment-env-ready>' + DP.t('garment.envAllReady') + '</div>'
+        : '<div class="hint garment-env-hint" data-garment-hint="engine">' + DP.t('garment.envHintEngine') + '</div>') +
+      (garment.envLoading ? '<div class="hint" data-garment-env-checking>' + DP.t('garment.envChecking') + '</div>' : '') +
+      '</div>'
+  }
+
+  /** 「本项目已有款式」：列表 + 新建款式按钮，空时给出空态而不是空白。 */
+  function garmentRecentPanel(hasProject) {
+    var garment = state.garment
+    var styles = garment.styles || []
+    var body = ''
+    if (!hasProject) body = '<div class="empty">' + DP.t('garment.stageNoProject') + '</div>'
+    else if (garment.stylesError) body = '<div class="message error" data-garment-list-error>' + DP.esc(DP.t('garment.listError', { error: garment.stylesError })) + '</div>'
+    else if (garment.stylesLoading && styles.length === 0) body = '<div class="hint" data-garment-styles-loading>' + DP.t('garment.stylesLoading') + '</div>'
+    else if (styles.length === 0) body = '<div class="empty">' + DP.t('garment.recentEmpty') + '</div>'
+    else body = '<ul class="garment-style-list">' + styles.map(function (style) {
+      var title = style && (style.title || style.id) ? String(style.title || style.id) : ''
+      var updated = style && style.updatedAt ? DP.fmtDate(style.updatedAt) : ''
+      return '<li class="garment-style-item" data-garment-id="' + DP.esc(style && style.id ? style.id : '') + '">' +
+        '<strong>' + DP.esc(title) + '</strong>' +
+        (updated ? '<span class="muted">' + DP.esc(updated) + '</span>' : '') +
+        '</li>'
+    }).join('') + '</ul>'
+    return '<div class="panel" id="garment-panel-recent"><div class="toolbar"><div><h2>' + DP.t('garment.recentHeading') + '</h2></div>' +
+      '<div class="actions">' +
+      (hasProject
+        ? '<button class="btn small primary" data-act="garment-create"' + (garment.busy ? ' disabled aria-busy="true"' : '') + '>' + DP.t('garment.new') + '</button>'
+        : '') +
+      '</div></div>' + body + '</div>'
+  }
+
+  /**
+   * 3D 服装设计入口：项目选择、能力说明、运行环境与实际打开入口。
+   * 设计、3D 试衣、模拟与导出在内置引擎中完成（无需外部软件），本页负责入口与状态透明。
+   */
+  function renderGarment() {
+    var garment = state.garment
+    var projects = (state.data && state.data.projects) || []
+    var options = projects.map(function (project) {
+      return '<option value="' + DP.esc(project.id) + '"' + (project.id === garment.projectId ? ' selected' : '') + '>' +
+        DP.esc(project.title || project.id) + ' · ' + DP.esc(project.id) + '</option>'
+    }).join('')
+    var selected = null
+    projects.forEach(function (project) { if (project.id === garment.projectId) selected = project })
+    var hasProject = Boolean(garment.projectId)
+    var hasContent = selected
+      ? Boolean((selected.episodes || []).length || Number(selected.beats || 0) || Number(selected.sourceChars || 0))
+      : false
+
+    var projectPanel = '<div class="panel"><div class="toolbar"><div><h2>' + DP.t('garment.projectHeading') + '</h2>' +
+      '<div class="hint">' + DP.t('garment.projectHint') + '</div></div></div>' +
+      (projects.length === 0
+        ? '<div class="empty">' + DP.t('garment.noProjects') + '</div>' +
+          '<div class="actions" style="margin-top:10px"><button class="btn" data-act="nav" data-view="projects">' + DP.t('garment.gotoProjects') + '</button></div>'
+        : '<div class="form"><div class="field"><label>' + DP.t('garment.projectLabel') + '</label>' +
+          '<select id="garment-project" data-garment-project>' + options + '</select></div></div>') +
+      '</div>'
+
+    var capabilities = ['garment.capPattern', 'garment.capSewing', 'garment.capFabric', 'garment.capGrade',
+      'garment.capSimulation', 'garment.capExport', 'garment.capGenerate3d', 'garment.capMarker']
+      .map(function (key) { return '<li>' + DP.t(key) + '</li>' })
+      .join('')
+    var currentName = selected ? (selected.title || selected.id) : garment.projectId
+    var mainPanel = '<div class="panel" id="garment-panel-main"><div class="toolbar"><div><h2>' + DP.t('garment.heading') + '</h2>' +
+      '<div class="hint">' + DP.t('garment.hint') + '</div></div></div>' +
+      (projects.length === 0
+        ? '<div class="empty">' + DP.t('garment.noProjects') + '</div>' +
+          '<div class="actions" style="margin-top:10px"><button class="btn" data-act="nav" data-view="projects">' + DP.t('garment.gotoProjects') + '</button></div>'
+        : !hasProject
+          ? '<div class="empty">' + DP.t('garment.stageNoProject') + '</div>'
+          : '<div class="kv"><div class="k">' + DP.t('garment.currentProject') + '</div><div>' + DP.esc(currentName) + '</div></div>' +
+            (!hasContent ? '<div class="hint" style="margin-top:10px">' + DP.t('garment.stageEmptyProject') + '</div>' : '') +
+            '<ul class="pro3d-capabilities garment-capabilities">' + capabilities + '</ul>' +
+            '<div class="actions">' +
+            '<button class="btn primary" data-act="open-stage-garment"' + (garment.busy ? ' disabled aria-busy="true"' : '') + '>' + DP.t('garment.open') + '</button></div>') +
+      '</div>'
+
+    return '<div class="episode-wrap garment-wrap">' + projectPanel + mainPanel + garmentEnvPanel() + garmentRecentPanel(hasProject) + '</div>'
   }
 
   function renderImport() {
@@ -1330,12 +1476,17 @@
     }
     var html
     if (state.view === 'settings') html = page(renderSettings())
-    else if (state.view === 'vectcut-ai') html = page(renderVectcutAi())
+    // 「AI 剪映自动化」是整屏剪映风格界面（草稿管理 / 剪辑 / 模板），自带顶栏，不套通用页壳。
+    else if (state.view === 'vectcut-ai') html = renderVectcutAi()
     else if (state.view === 'pro3d') html = page(renderPro3d())
+    else if (state.view === 'garment') html = page(renderGarment())
     else if (state.currentId) html = renderProject()
     else if (state.view === 'projects') html = page(renderProjects())
     else html = page(renderHome())
     DP.app.innerHTML = html + (state.importOpen ? renderImport() : '')
+    // 工作区视图（如视频剪辑）自己管理根节点内的事件；每次重绘后重新挂载。
+    var viewRoot = document.getElementById('sc-view-root')
+    if (viewRoot && typeof DP.renderView === 'function') DP.renderView(viewRoot, 'editor')
     if (state.currentId && state.projectTab === 'canvas' && state.view !== 'settings') {
       setTimeout(function () {
         DP.renderCanvasAfter()

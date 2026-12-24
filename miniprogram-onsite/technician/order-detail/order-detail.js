@@ -264,7 +264,7 @@ Page({
           }),
         );
         if (done) {
-          wx.showToast({ title: "已拒单", icon: "success" });
+          wx.showToast({ title: "已拒单", icon: "none" });
           await this.load();
         }
       },

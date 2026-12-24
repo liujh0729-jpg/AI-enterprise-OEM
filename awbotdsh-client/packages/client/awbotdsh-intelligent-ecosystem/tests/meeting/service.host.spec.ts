@@ -407,5 +407,12 @@ describe('会议服务：P2P 寻址', () => {
     expect(service.poll(self.token, 0).participants).toHaveLength(1)
     at += 3 * 60 * 1000
     expect((service.state() as { meeting: unknown }).meeting).toBeNull()
+    // 到期与会话失效要能区分：成员拿到明确的到期原因，而不是笼统的「会话失效」。
+    try {
+      service.poll(self.token, 0)
+      expect.unreachable('到期会议不应再接受轮询')
+    } catch (error) {
+      expect((error as MeetingError).code).toBe('meeting.expired')
+    }
   })
 })

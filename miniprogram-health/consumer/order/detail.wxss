@@ -1,7 +1,7 @@
 .hero {
   padding: 40rpx 32rpx 48rpx;
-  background: linear-gradient(135deg, #1a73e8, #4b8ff2);
-  color: #fff;
+  background: linear-gradient(135deg, var(--brand, #1a73e8), #4b8ff2);
+  color: var(--text-on-brand, #fff);
 }
 
 .hero-status {
@@ -25,7 +25,7 @@
   margin-top: 18rpx;
   padding: 14rpx 18rpx;
   border-radius: 12rpx;
-  background: rgba(255, 255, 255, 0.16);
+  background: var(--bg-on-brand, rgba(255, 255, 255, 0.16));
   font-size: 24rpx;
   line-height: 1.5;
 }
@@ -44,7 +44,7 @@
   display: flex;
   align-items: center;
   padding: 16rpx 0;
-  border-bottom: 1rpx solid #f0f1f5;
+  border-bottom: 1rpx solid var(--border-subtle, #f0f1f5);
 }
 
 .line:last-child {
@@ -64,12 +64,12 @@
 
 .line-price {
   margin-left: 16rpx;
-  color: #1f2329;
+  color: var(--text-primary, #1f2329);
   font-size: 28rpx;
 }
 
 .pay-amount {
-  color: #f5413d;
+  color: var(--danger-text, #e5484d);
   font-size: 30rpx;
   font-weight: 600;
 }
@@ -80,7 +80,7 @@
 }
 
 .review-stars {
-  color: #f5a623;
+  color: var(--star, #f5a623);
   font-size: 32rpx;
   letter-spacing: 4rpx;
 }
@@ -106,7 +106,7 @@
   bottom: 0;
   left: 10rpx;
   width: 2rpx;
-  background: #f0f1f5;
+  background: var(--bg-subtle, #f0f1f5);
 }
 
 .tl-item:last-child .tl-axis::after {
@@ -118,11 +118,11 @@
   height: 22rpx;
   margin-top: 8rpx;
   border-radius: 50%;
-  background: #1a73e8;
+  background: var(--brand, #1a73e8);
 }
 
 .tl-item:first-child .tl-dot {
-  box-shadow: 0 0 0 6rpx #eef3ff;
+  box-shadow: 0 0 0 6rpx var(--brand-soft, #eef3ff);
 }
 
 .tl-body {

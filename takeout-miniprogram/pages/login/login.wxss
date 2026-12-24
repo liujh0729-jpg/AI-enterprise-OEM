@@ -26,15 +26,15 @@
 .brand-sub {
   margin-top: 10rpx;
   font-size: 25rpx;
-  color: #948b84;
+  color: var(--text-muted, #948b84);
 }
 
 .error {
   margin-top: 50rpx;
   padding: 20rpx;
   border-radius: 14rpx;
-  background: #fdf0ef;
-  color: #c73b36;
+  background: var(--brand-soft, #fdf0ef);
+  color: var(--brand-text, #c73b36);
   font-size: 25rpx;
   text-align: left;
 }

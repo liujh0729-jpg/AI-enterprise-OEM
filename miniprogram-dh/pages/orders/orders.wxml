@@ -1,5 +1,8 @@
 <view class="page" style="{{themeStyle}}">
-  <view wx:if="{{error}}" class="status-banner">{{error}}</view>
+  <view wx:if="{{error}}" class="status-banner" bindtap="retry">
+    <view>{{error}}</view>
+    <view style="margin-top: 12rpx; color: var(--primary); font-weight: 600;">点击重新加载</view>
+  </view>
 
   <view wx:for="{{list}}" wx:key="id" class="card order">
     <view class="row between">
@@ -13,6 +16,6 @@
     </view>
   </view>
 
-  <view wx:if="{{!loading && !list.length}}" class="empty">还没有订单</view>
+  <view wx:if="{{!loading && !list.length && !error}}" class="empty">还没有订单</view>
   <view wx:if="{{loading}}" class="empty">加载中…</view>
 </view>

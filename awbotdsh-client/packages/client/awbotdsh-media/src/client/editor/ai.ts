@@ -59,6 +59,8 @@ export type AiImageToolKind =
   | 'image-product-shot'
   | 'image-id-photo'
   | 'image-sketch-to-image'
+  | 'image-expression'
+  | 'image-text-translate'
 
 /** 编辑器观察到的任务快照：只关心状态、进度、结果与错误。 */
 export interface AiTask {

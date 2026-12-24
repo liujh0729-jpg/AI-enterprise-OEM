@@ -157,7 +157,7 @@ Page({
         try {
           await api.staffRestRemove(id);
           wx.hideLoading();
-          wx.showToast({ title: "已删除", icon: "success" });
+          wx.showToast({ title: "已删除", icon: "none" });
           await this.load();
         } catch (error) {
           wx.hideLoading();

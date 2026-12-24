@@ -25,6 +25,8 @@ export function registerHarnessRoutes (api: ApiContext): void {
         return { apps: await harness.apps() }
       case 'obs-collections':
         return await harness.obsCollections()
+      case 'comfyui-status':
+        return await harness.comfyuiStatus()
       case 'obs-scenes': {
         const scene = pick('scene')
         return await harness.obsScenes(

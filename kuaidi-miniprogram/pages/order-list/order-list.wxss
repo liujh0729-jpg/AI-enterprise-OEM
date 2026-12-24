@@ -1,6 +1,6 @@
 .tabs {
   display: flex;
-  background: #ffffff;
+  background: var(--bg-card, #ffffff);
   border-radius: 16rpx;
   padding: 8rpx;
   margin-bottom: 20rpx;
@@ -11,13 +11,13 @@
   text-align: center;
   padding: 14rpx 0;
   font-size: 26rpx;
-  color: #646a73;
+  color: var(--text-secondary, #646a73);
   border-radius: 12rpx;
 }
 
 .tab.active {
-  background: #eef4ff;
-  color: #1f6feb;
+  background: var(--brand-soft, #eef4ff);
+  color: var(--brand, #1f6feb);
   font-weight: 600;
 }
 
@@ -29,7 +29,7 @@
 .order-route {
   margin-top: 8rpx;
   font-size: 26rpx;
-  color: #4e5461;
+  color: var(--text-secondary, #646a73);
 }
 
 .center {

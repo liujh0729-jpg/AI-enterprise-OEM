@@ -21,13 +21,18 @@
  * contains are removed, and the release is created on first publish without taking the
  * repository's `latest` slot.
  *
- * Usage: `pnpm --filter @deepseek-ai/dsh-desktop exec tsx scripts/publish-plugin-packages.ts win-x64 [--release <tag>] [--check]`
+ * Usage: `pnpm --filter @deepseek-ai/dsh-desktop exec tsx scripts/publish-plugin-packages.ts win-x64 [--release <tag>] [--check] [--verify]`
+ *
+ * `--verify` writes the same local index documents and fails unless the remote channel
+ * already serves identical plugin and dependency entries; packaging uses it before
+ * building an installer so a shipped exe never points clients at a stale index.
  */
 
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
-import { basename, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
 import { desktopTargetBuildPaths } from './desktop-build-paths.mjs'
 import { selectPrivateWorkspaceClosure } from './private-workspace-closure.ts'
@@ -58,9 +63,9 @@ interface ReleaseIndexEntry {
   release: string
 }
 
-const INDEX_FILE = 'plugins-index.json'
+export const INDEX_FILE = 'plugins-index.json'
 
-const DEPENDENCIES_INDEX_FILE = 'dependencies-index.json'
+export const DEPENDENCIES_INDEX_FILE = 'dependencies-index.json'
 
 /**
  * Require an updateable plugin's package version to equal the plugin version it
@@ -88,7 +93,7 @@ export function assertPublishableVersion(
  * default point their `dsh.update` index source at this tag's `plugins-index.json`, so
  * the channel never competes with the installer release line for the `latest` slot.
  */
-const PLUGIN_RELEASE_TAG = 'plugins'
+export const PLUGIN_RELEASE_TAG = 'plugins'
 
 /**
  * Read the packages that declare their own update sources. A package with no manifest, no
@@ -181,6 +186,123 @@ function sha256File(path: string): string {
   return createHash('sha256').update(readFileSync(path)).digest('hex')
 }
 
+/** Rendered plugin and dependency index documents for one package set. */
+export interface PluginIndexDocuments {
+  readonly plugins: { schemaVersion: 1; generatedAt: string; repository: string; release: string; plugins: ReleaseIndexEntry[] }
+  readonly dependencies: { schemaVersion: 1; generatedAt: string; repository: string; release: string; packages: ReleaseIndexEntry[] }
+}
+
+/**
+ * Render both index documents for one package set without writing them.
+ * @param plugins - publishable plugin records.
+ * @param dependencies - private dependency records.
+ * @param packagesRoot - directory holding the tarballs.
+ * @param release - release tag the assets are published under.
+ * @param repository - `owner/name` the release belongs to.
+ * @param generatedAt - ISO timestamp stored in both documents.
+ * @returns the plugin and dependency index documents.
+ */
+export function buildPluginIndexDocuments(
+  plugins: readonly PackageRecord[], dependencies: readonly PackageRecord[], packagesRoot: string,
+  release: string, repository: string, generatedAt: string = new Date().toISOString(),
+): PluginIndexDocuments {
+  return {
+    plugins: {
+      schemaVersion: 1, generatedAt, repository, release,
+      plugins: buildPluginIndex(plugins, packagesRoot, release, repository),
+    },
+    dependencies: {
+      schemaVersion: 1, generatedAt, repository, release,
+      packages: buildDependencyIndex(dependencies, packagesRoot, release, repository),
+    },
+  }
+}
+
+/**
+ * Compare expected index entries with the entries in a downloaded index document.
+ * @param expected - entries this build would publish.
+ * @param document - parsed remote index document.
+ * @param field - property holding the entry array (`plugins` or `packages`).
+ * @returns one human-readable difference per mismatch; empty when the index matches.
+ */
+export function comparePluginIndexEntries(
+  expected: readonly ReleaseIndexEntry[], document: unknown, field: 'plugins' | 'packages',
+): string[] {
+  const raw = (document as Record<string, unknown> | undefined)?.[field]
+  if (!Array.isArray(raw)) return [`${field}: remote document has no ${field} array`]
+  const actual = new Map<string, Record<string, unknown>>()
+  for (const item of raw) {
+    if (item !== null && typeof item === 'object' && typeof (item as { name?: unknown }).name === 'string') {
+      actual.set((item as { name: string }).name, item as Record<string, unknown>)
+    }
+  }
+  const differences: string[] = []
+  for (const entry of expected) {
+    const found = actual.get(entry.name)
+    if (found === undefined) {
+      differences.push(`${entry.name}: missing (expected ${entry.version})`)
+      continue
+    }
+    actual.delete(entry.name)
+    for (const key of ['version', 'tarball', 'sha256', 'bytes', 'release'] as const) {
+      if (found[key] !== entry[key]) {
+        differences.push(`${entry.name}: ${key} expected ${String(entry[key])}, remote ${String(found[key])}`)
+      }
+    }
+  }
+  for (const name of actual.keys()) differences.push(`${name}: extra entry in remote index`)
+  return differences
+}
+
+/**
+ * Fetch one published plugin index document from GitHub.
+ * @param repository - `owner/name` the release belongs to.
+ * @param release - release tag holding the index asset.
+ * @param file - asset name to read.
+ * @param fetchImpl - fetch implementation; defaults to global fetch.
+ * @returns the parsed JSON index document.
+ */
+export async function fetchRemotePluginIndex(
+  repository: string, release: string, file: string = INDEX_FILE, fetchImpl: typeof fetch = fetch,
+): Promise<unknown> {
+  const url = `https://github.com/${repository}/releases/download/${release}/${file}`
+  const attempts = 5
+  let lastFailure = ''
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    try {
+      const response = await fetchImpl(url, { headers: { accept: 'application/json' } })
+      if (!response.ok) {
+        throw new Error(`plugin publish: cannot read remote ${file} at ${url}: HTTP ${String(response.status)}`)
+      }
+      return await response.json()
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith('plugin publish:')) throw error
+      lastFailure = error instanceof Error ? error.message : String(error)
+      if (attempt + 1 < attempts) await delay(500 * (attempt + 1))
+    }
+  }
+  throw new Error(`plugin publish: cannot read remote ${file} at ${url}: ${lastFailure}`)
+}
+
+/**
+ * Check that the remote rolling channel already serves this package set.
+ * @param documents - local index documents.
+ * @param repository - `owner/name` the release belongs to.
+ * @param release - release tag holding the index asset.
+ * @param fetchImpl - fetch implementation; defaults to global fetch.
+ * @returns differences; empty when the remote channel matches.
+ */
+export async function compareRemotePluginIndex(
+  documents: PluginIndexDocuments, repository: string, release: string, fetchImpl: typeof fetch = fetch,
+): Promise<string[]> {
+  const remotePlugins = await fetchRemotePluginIndex(repository, release, INDEX_FILE, fetchImpl)
+  const remoteDependencies = await fetchRemotePluginIndex(repository, release, DEPENDENCIES_INDEX_FILE, fetchImpl)
+  return [
+    ...comparePluginIndexEntries(documents.plugins.plugins, remotePlugins, 'plugins'),
+    ...comparePluginIndexEntries(documents.dependencies.packages, remoteDependencies, 'packages'),
+  ]
+}
+
 /** The fields this publisher reads from a packed plugin manifest. */
 interface PackedPluginManifest {
   name?: string
@@ -230,16 +352,29 @@ function repositorySlug(): string {
   return match[1]
 }
 
-function main(): void {
-  const { values, positionals } = parseArgs({
-    args: process.argv.slice(2).filter(argument => argument !== '--'),
-    allowPositionals: true,
-    options: { release: { type: 'string' }, set: { type: 'string' }, check: { type: 'boolean', default: false } },
-  })
-  const target = selectedTarget(positionals[0])
-  if (positionals.length > 1) throw new Error('plugin publish: expected at most one target')
-  const release = values.release?.trim() || PLUGIN_RELEASE_TAG
-  const packagesRoot = values.set === undefined ? packagesRootFor(target) : resolve(values.set)
+/**
+ * Write rendered index documents next to the package-set manifest, not inside the
+ * tarball directory: `prepare:dsh` copies that directory verbatim into the runtime and
+ * requires it to contain exactly the tarballs named by the package-set descriptor.
+ */
+export function writePluginIndexDocuments(
+  packagesRoot: string, documents: PluginIndexDocuments,
+): { plugins: string; dependencies: string } {
+  const root = dirname(packagesRoot)
+  const plugins = join(root, INDEX_FILE)
+  const dependencies = join(root, DEPENDENCIES_INDEX_FILE)
+  writeFileSync(plugins, `${JSON.stringify(documents.plugins, null, 2)}\n`)
+  writeFileSync(dependencies, `${JSON.stringify(documents.dependencies, null, 2)}\n`)
+  return { plugins, dependencies }
+}
+
+/** Read one package set and select the records and index documents it would publish. */
+export function readPackageSetIndexes(packagesRoot: string, release: string, repository: string): {
+  records: PackageRecord[]
+  publishable: PackageRecord[]
+  dependencies: PackageRecord[]
+  documents: PluginIndexDocuments
+} {
   const manifestPath = join(packagesRoot, '..', DESKTOP_PACKAGE_SET_FILE)
   if (!existsSync(manifestPath)) {
     throw new Error(`plugin publish: no package set at ${packagesRoot}; run prepare:packages first`)
@@ -248,19 +383,45 @@ function main(): void {
   const publishable = selectPublishable(records, packagesRoot)
   if (publishable.length === 0) throw new Error('plugin publish: no package in the set declares dsh.update sources')
   const dependencies = selectDependencyPackages(records, packagesRoot)
+  const documents = buildPluginIndexDocuments(publishable, dependencies, packagesRoot, release, repository)
+  return { records, publishable, dependencies, documents }
+}
+
+async function main(): Promise<void> {
+  const { values, positionals } = parseArgs({
+    args: process.argv.slice(2).filter(argument => argument !== '--'),
+    allowPositionals: true,
+    options: {
+      release: { type: 'string' }, set: { type: 'string' },
+      check: { type: 'boolean', default: false }, verify: { type: 'boolean', default: false },
+    },
+  })
+  const target = selectedTarget(positionals[0])
+  if (positionals.length > 1) throw new Error('plugin publish: expected at most one target')
+  const release = values.release?.trim() || PLUGIN_RELEASE_TAG
+  const packagesRoot = values.set === undefined ? packagesRootFor(target) : resolve(values.set)
   const repository = repositorySlug()
-  const index = buildPluginIndex(publishable, packagesRoot, release, repository)
-  const indexPath = join(packagesRoot, INDEX_FILE)
-  writeFileSync(indexPath, `${JSON.stringify({ schemaVersion: 1, generatedAt: new Date().toISOString(), repository, release, plugins: index }, null, 2)}\n`)
+  const { publishable, dependencies, documents } = readPackageSetIndexes(packagesRoot, release, repository)
+  const { plugins: indexPath, dependencies: dependencyIndexPath } = writePluginIndexDocuments(packagesRoot, documents)
+  const index = documents.plugins.plugins
   console.log(`plugin publish: ${index.length} plugin(s) indexed for ${release} from ${repository}`)
   for (const entry of index) console.log(`  ${entry.name} ${entry.version} sha256=${entry.sha256.slice(0, 16)}… ${entry.bytes}B`)
-  const dependencyIndex = buildDependencyIndex(dependencies, packagesRoot, release, repository)
-  const dependencyIndexPath = join(packagesRoot, DEPENDENCIES_INDEX_FILE)
-  writeFileSync(dependencyIndexPath, `${JSON.stringify({ schemaVersion: 1, generatedAt: new Date().toISOString(), repository, release, packages: dependencyIndex }, null, 2)}\n`)
+  const dependencyIndex = documents.dependencies.packages
   console.log(`plugin publish: ${dependencyIndex.length} private dependenc(ies) staged with the release`)
   for (const entry of dependencyIndex) console.log(`  ${entry.name} ${entry.version} sha256=${entry.sha256.slice(0, 16)}… ${entry.bytes}B`)
   if (values.check === true) {
     console.log(`plugin publish: --check wrote ${indexPath} and ${dependencyIndexPath}; nothing was uploaded`)
+    return
+  }
+  if (values.verify === true) {
+    const differences = await compareRemotePluginIndex(documents, repository, release)
+    if (differences.length > 0) {
+      throw new Error(
+        `plugin publish: remote ${INDEX_FILE} for ${release} does not match this package set:\n  ${differences.join('\n  ')}\n`
+        + `Run: pnpm --filter @deepseek-ai/dsh-desktop exec tsx scripts/publish-plugin-packages.ts ${positionals[0] ?? 'win-x64'} --release ${release}`,
+      )
+    }
+    console.log(`plugin publish: remote ${INDEX_FILE} matches ${index.length} plugin(s) for ${release}`)
     return
   }
   const files = [
@@ -307,4 +468,4 @@ function releaseAssets(tag: string): string[] {
   return listing.split('\n').map(name => name.trim()).filter(name => name !== '')
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.filename) main()
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.filename) await main()

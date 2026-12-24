@@ -1,7 +1,7 @@
 .body {
   font-size: 28rpx;
   line-height: 1.7;
-  color: #4e5969;
+  color: var(--text-secondary, #4e5969);
   white-space: pre-wrap;
   word-break: break-all;
 }

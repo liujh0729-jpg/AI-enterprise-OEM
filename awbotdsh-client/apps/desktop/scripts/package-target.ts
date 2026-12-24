@@ -131,6 +131,20 @@ function isTargetName(value: string): value is DesktopPackageTargetName {
   return Object.hasOwn(TARGETS, value)
 }
 
+/**
+ * Remove staged build outputs that a new packaging run replaces, so stale plugin versions
+ * and old package-set indexes cannot survive into the new build.
+ * @param paths - Selected target build paths.
+ * @returns The directories that were removed.
+ */
+export function cleanStalePackagingOutputs(
+  paths: { packedDsh: string; packedVendor: string; packedLandlock: string; packageSet: string; dsh: string },
+): string[] {
+  const directories = [paths.packedDsh, paths.packedVendor, paths.packedLandlock, paths.packageSet, paths.dsh]
+  for (const directory of directories) rmSync(directory, { recursive: true, force: true })
+  return directories
+}
+
 function packageVersion(path: string, label: string): string {
   const manifest = JSON.parse(readFileSync(path, 'utf8')) as { version?: unknown }
   if (typeof manifest.version !== 'string' || manifest.version === '') {
@@ -557,6 +571,7 @@ export async function packageTarget(
   }
   const prepareRuntime = () => executePreparation(
     ['run', 'prepare:runtime', ...(signPrimaryRuntime ? ['--defer-primary-runtime-smoke'] : [])], downloadEnv)
+  cleanStalePackagingOutputs(buildPaths)
   if (target.platform === 'win32') {
     const results = await Promise.allSettled([pack(), prepareRuntime()])
     for (const result of results) if (result.status === 'rejected') throw result.reason
@@ -566,6 +581,8 @@ export async function packageTarget(
   }
   if (signPrimaryRuntime) await execute(['run', 'sign:primary-runtime'], electronBuilderEnv)
   await execute(['run', 'prepare:packages'], targetEnv)
+  // A packaged exe must not point clients at a stale rolling plugin index.
+  await execute(['exec', 'tsx', 'scripts/publish-plugin-packages.ts', target.name, '--release', 'plugins', '--verify'], targetEnv)
   await execute(['run', 'prepare:dsh', ...(signPrimaryRuntime ? ['--defer-runtime-smoke'] : [])], downloadEnv)
   if (signPrimaryRuntime) await execute(['run', 'sign:primary-runtime', '--dsh'], electronBuilderEnv)
   if (invocation.prepareOnly) return

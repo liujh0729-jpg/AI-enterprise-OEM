@@ -5,7 +5,7 @@
 }
 
 .kv-k {
-  color: var(--muted);
+  color: var(--text-muted, #6b7280);
   font-size: 26rpx;
 }
 
@@ -24,13 +24,13 @@
 .chip {
   padding: 10rpx 26rpx;
   border-radius: 999rpx;
-  background: #f2f3f5;
-  color: var(--muted);
+  background: var(--bg-subtle, #f2f3f5);
+  color: var(--text-muted, #6b7280);
   font-size: 26rpx;
 }
 
 .chip-on {
-  background: var(--brand);
+  background: var(--brand-solid, #3370ff);
   color: #fff;
 }
 

@@ -263,16 +263,16 @@ class UnreadBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return ConstrainedBox(
-      constraints: const BoxConstraints(minWidth: height, minHeight: height, maxHeight: height),
+      constraints: const BoxConstraints(minWidth: height, minHeight: height),
       child: DecoratedBox(
         decoration: ShapeDecoration(color: scheme.primary, shape: const StadiumBorder()),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 6),
           child: Center(
             widthFactor: 1,
+            heightFactor: 1,
             child: RollingCount(
               count > 99 ? '99+' : '$count',
-              textScaler: TextScaler.noScaling,
               style: AppType.tabular(
                 Theme.of(context).textTheme.labelSmall!
                     .copyWith(color: scheme.onPrimary, fontWeight: FontWeight.w600, height: 1),
@@ -304,7 +304,8 @@ class BotTag extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
         child: Text(
           text,
-          textScaler: TextScaler.noScaling,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
           style: theme.textTheme.labelSmall?.copyWith(color: dsh.textTertiary, height: 1.2),
         ),
       ),

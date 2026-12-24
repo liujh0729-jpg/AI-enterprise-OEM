@@ -4,7 +4,7 @@ import type { AcpModelView } from '../virtual-catalog.js'
 interface SelectOption {
   id: string
   current: string
-  options: Array<{ id: string; name: string; description?: string }>
+  options: Array<{ id: string; name: string }>
 }
 
 const KNOWN_LABELS: Readonly<Record<string, string>> = {
@@ -91,11 +91,7 @@ export class AcpSessionModelState {
         id: 'model',
         current: value.models.currentModelId,
         options: value.models.availableModels.flatMap(model => record(model) && typeof model.modelId === 'string' && typeof model.name === 'string'
-          ? [{
-            id: model.modelId,
-            name: model.name,
-            ...(typeof model.description === 'string' ? { description: model.description } : {}),
-          }] : []),
+          ? [{ id: model.modelId, name: model.name }] : []),
       }
       this.effort = undefined
       this.legacy = true

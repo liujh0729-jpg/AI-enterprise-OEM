@@ -7,8 +7,8 @@
   height: 72rpx;
   display: flex;
   align-items: center;
-  background: #f7f8fa;
-  color: #9aa0aa;
+  background: var(--bg-soft, #f7f8fa);
+  color: var(--text-muted, #9aa0aa);
   font-size: 26rpx;
   padding: 0 24rpx;
   box-sizing: border-box;

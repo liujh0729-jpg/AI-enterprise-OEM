@@ -4,11 +4,11 @@
  * side, wrapped or scrolling, and controls to open the file itself.
  */
 import { selectSessionDirectory } from '@deepseek-ai/dsh-api-session-controller/client/directories'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
   IconChevronDownOutlineRegular, IconCompareSplitOutlineRegular, IconInspectOutlineRegular,
-  IconNowrapFillRegular, IconWrapFillRegular, Menu, PathLabel, Tooltip,
+  IconNowrapFillRegular, IconWrapFillRegular, Menu, PathLabel, Toast, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
@@ -19,7 +19,7 @@ import type { ChangesDiffStore } from './changes-diff.ts'
 import type { ChangesSummaryStore } from './changes-summary.ts'
 import type { PresentedOpenController } from './present-open.ts'
 import type { ChangesReviewParams } from './review-definition.ts'
-import { annotationsOf, resolvedKey, type createReviewStore } from './review-store.ts'
+import { annotationKey, annotationLabel, annotationsOf, resolvedKey, type ReviewAnnotation, type createReviewStore } from './review-store.ts'
 import type { NS } from './locales.ts'
 import { FileDiff, type DiffAnnotationFace } from './FileDiff.tsx'
 import diffCss from './FileDiff.module.css'
@@ -72,23 +72,26 @@ export function ReviewTab({
 }: ReviewTabProps): ReactNode {
   const { tab } = useTabInfo()
   const { navigation, signal } = tab
-  const coordinates = useMemo(() => parseChangesReviewAddress(tab.contentId), [tab.contentId])
-  if (coordinates === undefined) throw new Error(`ui-deliverables: not a review address "${tab.contentId}"`)
+  const reviewKey = tab.contentId
+  const coordinates = useMemo(() => parseChangesReviewAddress(reviewKey), [reviewKey])
+  if (coordinates === undefined) throw new Error(`ui-deliverables: not a review address "${reviewKey}"`)
   const { seq } = coordinates
   const cwd = useSessions(sessions => selectSessionDirectory(sessions, sessionId))
   const summary = useChangesSummary(value => value[changesSummaryUrl(sessionId, seq)])
-  const state = useStore(store => store.byTab[tab.id])
+  const state = useStore(store => store.byReview[reviewKey])
   const host = usePresentedHost(value => value)
   // Every navigation to this tab applies its file index once; the first one seeds the tab's choices.
   useEffect(() => {
     if (state?.navigated === navigation.revision) return
-    actions.navigated(tab.id, navigation.revision, navigatedIndex(navigation.params) ?? state?.index ?? 0)
-  }, [state, navigation.revision, navigation.params, actions, tab.id])
+    actions.navigated(reviewKey, navigation.revision, navigatedIndex(navigation.params) ?? state?.index ?? 0)
+  }, [state, navigation.revision, navigation.params, actions, reviewKey])
+  // Closing the tab keeps its bucket (and unsent notes) for the Session store; only the next
+  // occurrence must apply its own navigation revision again.
   useEffect(() => {
-    const forget = (): void => { actions.forget(tab.id) }
-    signal.addEventListener('abort', forget, { once: true })
-    return () => { signal.removeEventListener('abort', forget) }
-  }, [signal, actions, tab.id])
+    const detached = (): void => { actions.detached(reviewKey) }
+    signal.addEventListener('abort', detached, { once: true })
+    return () => { signal.removeEventListener('abort', detached) }
+  }, [signal, actions, reviewKey])
   useEffect(() => {
     if (summary === undefined) void loadChangesSummary(sessionId, seq)
   }, [summary, sessionId, seq, loadChangesSummary])
@@ -107,43 +110,48 @@ export function ReviewTab({
   }, [file, diffState, sessionId, seq, index, loadChangesDiff])
   const phase = usePresentedOpen(value => file === undefined ? undefined : value[changedFileUrl(sessionId, seq, index)])
   const [menuOpen, setMenuOpen] = useState(false)
+  const [undo, setUndo] = useState<{ seq: number; fileIndex: number; annotation: ReviewAnnotation } | null>(null)
+  const undoSeq = useRef(0)
   const split = state?.split === true
   const wrap = state?.wrap === true
   const native = host !== null && host !== 'error' && host.available && phase !== 'nativeUnavailable'
   const summaryState = summary === undefined || summary === 'loading' ? 'loading' : summary === 'missing' ? 'missing' : 'ready'
   const closeMenu = useCallback((): void => { setMenuOpen(false) }, [])
   const selectFile = useCallback((id: string): void => {
-    actions.selected(tab.id, Number(id))
+    actions.selected(reviewKey, Number(id))
     setMenuOpen(false)
-  }, [actions, tab.id])
+  }, [actions, reviewKey])
   const retryDiff = useCallback((): void => { void loadChangesDiff(sessionId, seq, index) }, [loadChangesDiff, sessionId, seq, index])
-  // 批注面：行级备注存在本标签的 store 里；「发送给 Agent」把整批按行锚定组成一条提示词写进对话草稿。
+  // 批注面：行级备注按 review 地址存在会话级 store 里；「发送给 Agent」把整批按行锚定组成一条提示词写进对话草稿。
   const notes = state?.annotations[index] ?? {}
   const resolved = state?.resolved ?? {}
   const annotation: DiffAnnotationFace | undefined = state === undefined ? undefined : {
     fileIndex: index,
     notes,
     resolved,
-    save: (entry) => { actions.annotated(tab.id, index, entry) },
-    remove: (side, line) => { actions.unannotated(tab.id, index, side, line) },
+    save: (entry) => { actions.annotated(reviewKey, index, entry) },
+    remove: (side, line) => {
+      const removed = notes[annotationKey(side, line)]
+      actions.unannotated(reviewKey, index, side, line)
+      if (removed === undefined) return
+      undoSeq.current += 1
+      setUndo({ seq: undoSeq.current, fileIndex: index, annotation: removed })
+    },
   }
   const unsent = state === undefined ? [] : annotationsOf(state, index).filter(entry => resolved[resolvedKey(index, entry.side, entry.line)] !== true)
   const sendNotes = useCallback((): void => {
     if (unsent.length === 0 || file === undefined) return
-    const lines = unsent.map((entry) => {
-      const label = entry.side === 'new' ? `+${String(entry.line)}` : `-${String(entry.line)}`
-      return `- ${file.display}:${label} ${entry.text}`
-    })
+    const lines = unsent.map(entry => `- ${file.display}:${annotationLabel(entry)} ${entry.text}`)
     // 在光标处追加而不是整体替换草稿，保留用户已写内容；插入失败（草稿已变或被提交锁住）时不标记已发送。
     const block = [
-      `请按下面的行级批注修改 ${file.display}（行号以文件为准）：`,
+      t('review.sendPromptHeader', { name: file.display }),
       ...lines,
       '',
-      '改完后逐条说明处理结果；未处理的批注请说明原因。',
+      t('review.sendPromptFooter'),
     ].join('\n')
     if (!inputActions.insertText(block, inputActions.captureInsertion())) return
-    actions.batchSent(tab.id, index)
-  }, [unsent, file, inputActions, actions, tab.id, index])
+    actions.batchSent(reviewKey, index)
+  }, [unsent, file, inputActions, actions, reviewKey, index, t])
   return (
     <div className={`${diffCss.root} ${css.root}`} data-changes-review data-review-state={summaryState}>
       <div className={diffCss.header}>
@@ -166,13 +174,13 @@ export function ReviewTab({
         <span className={css.tools}>
           <Tooltip label={t(split ? 'review.unified' : 'review.split')} side="bottom" delayMs={500}>
             <button type="button" className={css.tool} aria-pressed={split} aria-label={t('review.splitAria')} data-review-tool="split"
-              onClick={() => { actions.toggledSplit(tab.id) }}>
+              onClick={() => { actions.toggledSplit(reviewKey) }}>
               <IconCompareSplitOutlineRegular className={css.compareIcon} />
             </button>
           </Tooltip>
           <Tooltip label={t(wrap ? 'review.nowrap' : 'review.wrap')} side="bottom" delayMs={500}>
             <button type="button" className={css.tool} aria-pressed={wrap} aria-label={t('review.wrapAria')} data-review-tool="wrap"
-              onClick={() => { actions.toggledWrap(tab.id) }}>
+              onClick={() => { actions.toggledWrap(reviewKey) }}>
               {wrap ? <IconNowrapFillRegular /> : <IconWrapFillRegular />}
             </button>
           </Tooltip>
@@ -196,6 +204,11 @@ export function ReviewTab({
       {summaryState === 'missing' && <p className={diffCss.status}>{t('diff.missing')}</p>}
       {file !== undefined && <FileDiff state={diffState} split={split} wrap={wrap} t={t}
         retry={retryDiff} {...annotation === undefined ? {} : { annotation }} />}
+      {undo !== null && <Toast key={undo.seq} text={t('review.noteRemoved')}
+        actions={[{ label: t('review.noteUndo'), onClick: () => {
+          actions.annotated(reviewKey, undo.fileIndex, undo.annotation)
+          setUndo(null)
+        } }]} onDone={() => { setUndo(null) }} />}
     </div>
   )
 }

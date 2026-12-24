@@ -3,7 +3,7 @@
 }
 
 .picker-inline {
-  color: #1a73e8;
+  color: var(--brand-text, #1a73e8);
   font-size: 28rpx;
 }
 
@@ -11,15 +11,15 @@
   margin-top: 16rpx;
   padding: 16rpx;
   border-radius: 12rpx;
-  background: #e8f8ef;
-  color: #12a150;
+  background: var(--success-soft, #e8f8ef);
+  color: var(--success, #12a150);
   font-size: 26rpx;
   text-align: center;
 }
 
 .med {
   padding: 24rpx 0;
-  border-bottom: 1rpx solid #f0f1f5;
+  border-bottom: 1rpx solid var(--border-subtle, #f0f1f5);
 }
 
 .med:last-child {
@@ -51,7 +51,7 @@
   margin: 0 16rpx 16rpx 0;
   padding: 12rpx 20rpx;
   box-sizing: border-box;
-  border: 1rpx solid #dcdfe6;
+  border: 1rpx solid var(--border, #dcdfe6);
   border-radius: 12rpx;
   text-align: center;
 }
@@ -63,28 +63,28 @@
 
 .time-status {
   margin-top: 4rpx;
-  color: #8a8f99;
+  color: var(--text-tertiary, #8a8f99);
   font-size: 22rpx;
 }
 
 .time-done {
-  border-color: #12a150;
-  background: #e8f8ef;
+  border-color: var(--success, #12a150);
+  background: var(--success-soft, #e8f8ef);
 }
 
 .time-done .time-text,
 .time-done .time-status {
-  color: #12a150;
+  color: var(--success, #12a150);
 }
 
 .time-skip {
-  border-color: #c56a00;
-  background: #fff3e0;
+  border-color: var(--warning, #c56a00);
+  background: var(--warning-soft, #fff3e0);
 }
 
 .time-skip .time-text,
 .time-skip .time-status {
-  color: #c56a00;
+  color: var(--warning, #c56a00);
 }
 
 .button-primary {

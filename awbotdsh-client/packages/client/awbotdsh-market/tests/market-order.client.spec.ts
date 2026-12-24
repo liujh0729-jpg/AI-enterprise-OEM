@@ -4,7 +4,11 @@
 import { describe, expect, it } from 'vitest'
 import { marketKey, mergeMarketRows, nextRetryDelay, sortMarketRows, sourceRank } from '../src/client/market-order.ts'
 
-const row = (name: string, source?: string, owner?: string) => ({ name, ...(source === undefined ? {} : { source }), ...(owner ? { owner } : {}) })
+const row = (name: string, source?: string, owner?: string) => ({
+  name,
+  ...(source === undefined ? {} : { source }),
+  ...(owner ? { owner } : {}),
+})
 
 describe('market row ordering', () => {
   it('ranks github releases first, then catalog entries, then skillhub', () => {

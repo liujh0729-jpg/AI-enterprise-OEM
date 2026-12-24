@@ -2,6 +2,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { ReactElement } from 'react'
 
 export const name: string
+/** 右侧栏 ComfyUI 页签的 kind；宿主用它在右侧栏打开该页签（如工作流市场）。 */
+export const TAB_KIND: string
 export const inject: Record<string, boolean>
 export function apply(ctx: Context): void
 export function installLocale(ctx: Context): void

@@ -81,7 +81,7 @@ Page({
     wx.setClipboardData({
       data: this.data.content,
       success() {
-        wx.showToast({ title: "已复制" });
+        wx.showToast({ title: "已复制", icon: "none" });
       },
     });
   },

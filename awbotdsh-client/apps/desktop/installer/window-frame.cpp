@@ -93,14 +93,18 @@ extern "C" __declspec(dllexport) DWORD __cdecl UninstallRemoveEmptyParents(LPCWS
     return uninstall_data::RemoveEmptyParents(path, stop);
 }
 
+static std::wstring LongPath(LPCWSTR path) {
+    WCHAR buffer[32768];
+    const DWORD length = GetLongPathNameW(path, buffer, ARRAYSIZE(buffer));
+    return length > 0 && length < ARRAYSIZE(buffer) ? std::wstring(buffer, length) : std::wstring(path);
+}
+
 // Match the affected executable, not another user's or directory's same-named application.
 // Returns 0 while running, 1 when absent, and -1 if the process list cannot be read.
 extern "C" __declspec(dllexport) int __cdecl InstallerFindProcess(LPCWSTR executable) {
-    WCHAR target[32768];
-    DWORD length = GetLongPathNameW(executable, target, ARRAYSIZE(target));
-    LPCWSTR expected = length > 0 && length < ARRAYSIZE(target) ? target : executable;
-    LPCWSTR filename = wcsrchr(expected, L'\\');
-    filename = filename ? filename + 1 : expected;
+    const std::wstring expected = LongPath(executable);
+    const size_t separator = expected.find_last_of(L"\\/");
+    const std::wstring filename = separator == std::wstring::npos ? expected : expected.substr(separator + 1);
     HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snapshot == INVALID_HANDLE_VALUE) return -1;
     PROCESSENTRY32W entry = {};
@@ -108,12 +112,12 @@ extern "C" __declspec(dllexport) int __cdecl InstallerFindProcess(LPCWSTR execut
     int result = 1;
     BOOL present = Process32FirstW(snapshot, &entry);
     while (present) {
-        if (_wcsicmp(entry.szExeFile, filename) == 0) {
+        if (_wcsicmp(entry.szExeFile, filename.c_str()) == 0) {
             HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, entry.th32ProcessID);
             if (process) {
                 WCHAR path[32768];
                 DWORD count = ARRAYSIZE(path);
-                if (QueryFullProcessImageNameW(process, 0, path, &count) && _wcsicmp(path, expected) == 0) result = 0;
+                if (QueryFullProcessImageNameW(process, 0, path, &count) && _wcsicmp(path, expected.c_str()) == 0) result = 0;
                 CloseHandle(process);
                 if (result == 0) break;
             }
@@ -123,6 +127,53 @@ extern "C" __declspec(dllexport) int __cdecl InstallerFindProcess(LPCWSTR execut
     if (!present && GetLastError() != ERROR_NO_MORE_FILES) result = -1;
     CloseHandle(snapshot);
     return result;
+}
+
+// Close every process running from the installation directory so replacing files needs no manual quit.
+// Returns 0 when none remain, 1 when processes remain after the deadline, and -1 when the process list or root is unusable.
+extern "C" __declspec(dllexport) int __cdecl InstallerTerminateProcesses(LPCWSTR installation) {
+    std::wstring root = LongPath(installation);
+    while (root.size() > 3 && (root.back() == L'\\' || root.back() == L'/')) root.pop_back();
+    if (!root.empty() && root.back() != L'\\' && root.back() != L'/') root.push_back(L'\\');
+    // Never stop executables outside a dedicated installation directory, such as a drive root.
+    if (root.size() <= static_cast<size_t>(3) || root.size() >= static_cast<size_t>(32768)) return -1;
+    const DWORD self = GetCurrentProcessId();
+    const ULONGLONG deadline = GetTickCount64() + 5000;
+    for (;;) {
+        HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if (snapshot == INVALID_HANDLE_VALUE) return -1;
+        PROCESSENTRY32W entry = {};
+        entry.dwSize = sizeof(entry);
+        BOOL present = Process32FirstW(snapshot, &entry);
+        bool found = false;
+        while (present) {
+            if (entry.th32ProcessID != self) {
+                HANDLE probe = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, entry.th32ProcessID);
+                if (probe) {
+                    WCHAR path[32768];
+                    DWORD count = ARRAYSIZE(path);
+                    if (QueryFullProcessImageNameW(probe, 0, path, &count)
+                        && _wcsnicmp(path, root.c_str(), root.size()) == 0) {
+                        found = true;
+                        HANDLE process = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, entry.th32ProcessID);
+                        if (process) {
+                            TerminateProcess(process, 1);
+                            WaitForSingleObject(process, 250);
+                            CloseHandle(process);
+                        }
+                    }
+                    CloseHandle(probe);
+                }
+            }
+            present = Process32NextW(snapshot, &entry);
+        }
+        const DWORD snapshotError = present ? ERROR_SUCCESS : GetLastError();
+        CloseHandle(snapshot);
+        if (snapshotError != ERROR_NO_MORE_FILES) return -1;
+        if (!found) return 0;
+        if (GetTickCount64() >= deadline) return 1;
+        Sleep(100);
+    }
 }
 
 struct ProgressPage {

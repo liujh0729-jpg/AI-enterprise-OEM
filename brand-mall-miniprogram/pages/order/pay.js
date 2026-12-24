@@ -96,7 +96,7 @@ Page({
           throw { message: "商家还未完成微信支付配置，请改用线下支付" };
         }
         return new Promise((resolve, reject) => {
-          // signType 由后端下发：端上不回落默认值，缺字段直接说明缺什么。
+          // signType 由后端下发：端上不回落默认值；缺字段直接拒绝，字段名只留在 error.errMsg。
           const missing = [];
           if (!params.timeStamp) missing.push("timeStamp");
           if (!params.nonceStr) missing.push("nonceStr");
@@ -104,11 +104,9 @@ Page({
           if (!params.signType) missing.push("signType");
           if (!params.paySign) missing.push("paySign");
           if (missing.length) {
-            reject(
-              new Error(
-                "支付参数不完整（缺少 " + missing.join("、") + "），请返回订单页重新发起支付",
-              ),
-            );
+            const error = new Error("支付参数不完整，请返回订单页重新发起支付");
+            error.errMsg = "支付参数不完整（缺少 " + missing.join("、") + "）";
+            reject(error);
             return;
           }
           wx.requestPayment({
@@ -145,7 +143,8 @@ Page({
           wx.showToast({ title: "已取消支付", icon: "none" });
           return;
         }
-        auth.showError({ message: (error && error.message) || "支付未完成" });
+        // 保留原错误对象：用户只看到 message，技术字段留在 errMsg。
+        auth.showError(error && error.message ? error : { message: "支付未完成" });
       });
   },
 
@@ -161,17 +160,22 @@ Page({
         "」发给" +
         this.data.shopName +
         "付款，商家确认后会在后台把订单标记为已付款。",
-      confirmText: "复制订单号",
-      cancelText: "拨打客服",
+      confirmText: "复制单号",
+      cancelText: "关闭",
       success: (res) => {
+        // 取消只关闭弹窗，不再外呼；外呼有页面上的「拨打客服电话」入口。
         if (res.confirm) this.copyOrderNo();
-        else this.callService();
       },
     });
   },
 
   copyOrderNo() {
-    wx.setClipboardData({ data: String(this.data.orderNo || ""), fail() {} });
+    wx.setClipboardData({
+      data: String(this.data.orderNo || ""),
+      fail: () => {
+        wx.showToast({ title: "复制失败，请手动记录订单号", icon: "none" });
+      },
+    });
   },
 
   callService() {
@@ -179,7 +183,15 @@ Page({
       wx.showToast({ title: "商家未填写客服电话", icon: "none" });
       return;
     }
-    wx.makePhoneCall({ phoneNumber: this.data.servicePhone, fail() {} });
+    wx.makePhoneCall({
+      phoneNumber: this.data.servicePhone,
+      fail: (err) => {
+        // 用户主动取消拨号不算失败；其余失败给出提示，不回显技术原文。
+        const raw = (err && err.errMsg) || "";
+        if (raw.indexOf("cancel") >= 0) return;
+        wx.showToast({ title: "拨号失败，请手动联系商家", icon: "none" });
+      },
+    });
   },
 
   goDetail() {

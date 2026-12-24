@@ -89,8 +89,17 @@ Page({
   },
 
   logout() {
-    session.clearToken();
-    this.refresh();
+    wx.showModal({
+      title: "退出登录",
+      content: "退出后需重新登录才能查看订单、地址等需要登录的功能。确定退出登录？",
+      confirmText: "退出登录",
+      success: (res) => {
+        if (!res.confirm) return;
+        session.clearToken();
+        this.refresh();
+        wx.showToast({ title: "已退出登录", icon: "none" });
+      },
+    });
   },
 
   /** 订单页签通过 storage 传过去，订单页 onShow 读取后立即清掉。 */
@@ -111,8 +120,15 @@ Page({
       if (this.data.entries[i].key === key) target = this.data.entries[i];
     }
     if (!target) return;
-    if (!this.data.loggedIn) {
-      wx.showToast({ title: "登录后可用", icon: "none" });
+    if (target.locked) {
+      wx.showModal({
+        title: "需要登录",
+        content: "「" + target.label + "」需要登录后才能使用，是否现在登录？",
+        confirmText: "去登录",
+        success: (res) => {
+          if (res.confirm) this.login();
+        },
+      });
       return;
     }
     wx.navigateTo({ url: target.url });

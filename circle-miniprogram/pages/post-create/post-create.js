@@ -14,6 +14,7 @@ Page({
 
   onLoad: function (options) {
     var that = this;
+    this.dirty = false;
     var wanted = Number(options.groupId || 0);
     Promise.all([api.groups({ page: 1, pageSize: 100 }), api.topics()])
       .then(function (result) {
@@ -34,12 +35,34 @@ Page({
       });
   },
 
+  onUnload: function () {
+    this.clearDirty();
+  },
+
+  markDirty: function () {
+    if (this.dirty) return;
+    this.dirty = true;
+    if (typeof wx.enableAlertBeforeUnload === "function") {
+      wx.enableAlertBeforeUnload({ message: "离开后已填写的内容不会保存，确定离开吗？" });
+    }
+  },
+
+  clearDirty: function () {
+    if (!this.dirty) return;
+    this.dirty = false;
+    if (typeof wx.disableAlertBeforeUnload === "function") {
+      wx.disableAlertBeforeUnload();
+    }
+  },
+
   input: function (event) {
     this.setData({ content: event.detail.value });
+    this.markDirty();
   },
 
   pickGroup: function (event) {
     this.setData({ groupIndex: Number(event.detail.value) });
+    this.markDirty();
   },
 
   pickImages: function () {
@@ -64,6 +87,7 @@ Page({
                   })
                 )
               });
+              that.markDirty();
             })
             .catch(function (error) {
               wx.hideLoading();
@@ -79,6 +103,7 @@ Page({
     var images = this.data.images.slice();
     images.splice(index, 1);
     this.setData({ images: images });
+    this.markDirty();
   },
 
   toggleTopic: function (event) {
@@ -93,6 +118,7 @@ Page({
       if (topics[i].id === id) topics[i].selected = index < 0;
     }
     this.setData({ selectedTopics: selected, topics: topics });
+    this.markDirty();
   },
 
   submit: function () {
@@ -116,6 +142,7 @@ Page({
           topicIds: that.data.selectedTopics
         })
         .then(function () {
+          that.clearDirty();
           wx.showToast({ title: "已发布", icon: "none" });
           setTimeout(function () {
             wx.navigateBack();

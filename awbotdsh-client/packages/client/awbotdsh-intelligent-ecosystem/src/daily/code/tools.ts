@@ -3,8 +3,11 @@
  * 工具链安装复用 awbotdsh_env_install；这里只读环境监测并在运行时给出缺失提示。
  */
 import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { CodeService } from './service.ts'
+import { buildRepairPrompt, repairablePluginPackages } from './self-heal.ts'
+import type { ProbePlanItem } from './wechat-probe.ts'
 import type { CodeRunKind } from './types.ts'
 
 const output = {
@@ -296,11 +299,16 @@ export function codeTools (service: CodeService): ToolDefinition[] {
     }),
     defineTool({
       name: 'daily_code_wechat',
-      description: 'Open a WeChat mini-program project in DevTools or read its simulator screenshot and console errors. 中文：在微信开发者工具里打开绑定的小程序工程（action=open），或读取模拟器截图、页面路径与控制台错误（action=look）。look 前必须先 open。',
+      description: 'Open a WeChat mini-program project in DevTools, read its simulator screenshot and console errors, or probe real API responses. 中文：在微信开发者工具里打开绑定的小程序工程（action=open），读取模拟器截图、页面路径与控制台错误（action=look），或在源工程上执行探测计划（action=probe）：注入 wx.request 探针、按页面触发操作并捕获真实请求与响应，结果写入 <工程>/.ai-mode-skills/probe/。look/probe 前必须先 open。',
       parameters: {
-        action: { type: 'string' as const, enum: ['open', 'look'], required: true, description: 'open 打开工程；look 截图并读错误。' },
+        action: { type: 'string' as const, enum: ['open', 'look', 'probe'], required: true, description: 'open 打开工程；look 截图并读错误；probe 运行时探测接口。' },
         projectId: { type: 'number' as const, required: true, description: '工程 id。' },
         page: { type: 'string' as const, description: 'look 时可指定重新进入的页面路径，如 /pages/index/index。' },
+        plan: {
+          type: 'array' as const,
+          items: { type: 'object' as const, additionalProperties: true },
+          description: 'probe 的探测计划：每条 { api_name, target_page, matchUrlIncludes?, preSteps?, trigger?, captureWaitMs?, destructive? }；trigger 步骤支持 tap/longpress/input（selector）、callMethod、request、evaluate、wait。',
+        },
       },
       output,
       deferLoading: true,
@@ -308,6 +316,10 @@ export function codeTools (service: CodeService): ToolDefinition[] {
         if (args.action === 'look') {
           const page = text(args.page)
           return jsonValue(await service.wechatLook(num(args.projectId), page || undefined))
+        }
+        if (args.action === 'probe') {
+          const plan = Array.isArray(args.plan) ? args.plan as ProbePlanItem[] : []
+          return jsonValue(await service.wechatProbe(num(args.projectId), plan))
         }
         return jsonValue(await service.wechatOpen(num(args.projectId)))
       },
@@ -393,6 +405,41 @@ export function codeTools (service: CodeService): ToolDefinition[] {
           return jsonValue(await service.iosLook())
         }
         return jsonValue(await service.iosLook())
+      },
+    }),
+    defineTool({
+      name: 'daily_code_self_heal',
+      description: 'Self-healing MCP for the AWBotDSH client: when the client gets stuck on a bug, unknown error or non-interactive failure, use action=report to explain the problem to the user and submit the error to the platform administrator backend (automatic once the device is bound), action=diagnose to collect local diagnostics and return a Chinese explanation with actionable advice, or action=fix to ask the current Agent to repair it (repair is limited to AWBotDSH client plugins only). 中文：客户端出现 Bug、未知错误或非交互错误时使用：report 说明问题并把错误上报到平台管理员后台（设备绑定后自动提交）；diagnose 汇总本机诊断并给出问题说明与建议；fix 请求当前 Agent 自动修复，修复范围仅限 AWBotDSH 客户端插件。',
+      parameters: {
+        action: { type: 'string' as const, enum: ['report', 'diagnose', 'fix'], required: true, description: 'report 上报错误；diagnose 诊断说明；fix 请求 AI 修复。' },
+        module: { type: 'string' as const, description: '出错的功能模块名，例如「模型设置」「编程工作台」；省略时为「客户端」。' },
+        error: { type: 'string' as const, required: true, description: '错误内容或现象描述（必填）。' },
+        detail: { type: 'string' as const, description: '可选：堆栈、上下文或复现步骤。' },
+        projectId: { type: 'number' as const, description: '可选：关联的工程 id。' },
+      },
+      output,
+      deferLoading: true,
+      execute: async (args: Record<string, unknown>, exec) => {
+        const detail = text(args.detail)
+        const input = {
+          module: text(args.module),
+          error: text(args.error),
+          ...(detail ? { detail } : {}),
+          ...(num(args.projectId) ? { projectId: num(args.projectId) } : {}),
+        }
+        if (args.action === 'report') return jsonValue(await service.selfHeal.report(input))
+        if (args.action === 'diagnose') return jsonValue(await service.selfHeal.diagnose(input))
+        const diagnosis = await service.selfHeal.diagnose(input)
+        const pluginPackages = await repairablePluginPackages()
+        const prompt = buildRepairPrompt({ module: diagnosis.module, content: diagnosis.error, detail }, diagnosis.summary, pluginPackages)
+        const agent = exec.agent
+        if (!agent) return jsonValue({ ok: false, message: '当前没有活动的 Agent 会话，无法自动修复', pluginPackages, prompt })
+        try {
+          agent.followup(createUserMessage({ content: [{ type: 'text', text: prompt }], source: { kind: 'user' } }))
+          return jsonValue({ ok: true, message: '已把修复任务发送给当前 Agent', pluginPackages, prompt })
+        } catch (error) {
+          return jsonValue({ ok: false, message: '发送修复任务失败：' + (error instanceof Error ? error.message : String(error)), pluginPackages, prompt })
+        }
       },
     }),
   ]

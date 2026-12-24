@@ -10,6 +10,7 @@ import { createElement, useCallback, useEffect, useMemo, useRef, useState } from
 
 import type { StageActor, StageAnimation, StageDocument, StageFCurveKeypoint, StageMarker, StageShot, StageStrip } from '../../contract/stage.ts'
 import type { AssetId } from '../../contract/ids.ts'
+import { MODEL_3D_IMAGE_MIMES, MODEL_3D_MAX_IMAGE_BYTES, type Model3dCatalog } from '../../contract/model3d.ts'
 import { activeShot } from '../stage/domain/shots.ts'
 import { addShotWithDefaults, deleteShot, duplicateShot } from '../stage/domain/shots.ts'
 import { STAGE_DEFAULTS, stageDefaultsOf, withStageDefaults, type StageDefaults } from '../stage/domain/defaults.ts'
@@ -20,13 +21,14 @@ import { DEFAULT_ANIMATION } from '../stage/domain/normalize.ts'
 import { addActor, updateActor } from '../stage/domain/scene.ts'
 import { renderStage, encoderFamilies } from '../stage/stage-render.ts'
 import {
-  blobToBase64, createStage, fetchBlenderStatus, fetchStage, fetchStageList, importBlend, saveStage, uploadStageExport,
-  type StageSummary,
+  blobToBase64, createStage, fetchBlenderStatus, fetchStage, fetchStageList, generateStage3d, importBlend, saveStage,
+  uploadStageExport, type StageSummary,
 } from '../api/stage.ts'
+import { fetchModel3dCatalog } from '../api/garment.ts'
 import { fetchState } from '../api/state.ts'
 import {
   AreaTree, ContextMenu, EditorFrame, MenuBar, OperatorSearch, StatusBar, ThemeRoot, ToastStack,
-  type AreaNode, type MenuDefinition, type OperatorDefinition, type ToastItem,
+  type AreaNode, type MenuDefinition, type OperatorDefinition, type ToastItem, type ToastLevel,
 } from '../blender-ui/index.ts'
 import { EDITOR_TYPES, WORKSPACES, editorOf, workspaceLayout, type EditorKind } from './workspaces.ts'
 import { renderEditorContent, type EditorContext } from './editors.ts'
@@ -60,6 +62,61 @@ function readSavedLayouts(): Record<string, AreaNode> {
   }
 }
 
+/** 图片文件大小上限（与宿主契约一致）。 */
+const MAX_IMAGE_BYTES = MODEL_3D_MAX_IMAGE_BYTES
+
+/** 目录为空时的可操作配置提示。 */
+const NO_MODEL_3D_HINT = '请到『设置 → 模型 → 各分类默认模型 → 3D 模型』配置一个 3D 模型后重试'
+const NO_MODEL_3D_HINT_EN = 'Configure a 3D model in Settings → Models → Default models per category → 3D model and try again'
+
+/** 字节数的人类可读文本。 */
+function formatSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return ''
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / 1024 / 1024).toFixed(2)} MB`
+}
+
+/** 把图片文件读成 data URL（`data:image/png;base64,...`）。 */
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onerror = () => { reject(reader.error ?? new Error('读取图片失败，请重新选择图片')) }
+    reader.onload = () => {
+      const result = reader.result
+      if (typeof result !== 'string' || result === '') {
+        reject(new Error('读取图片失败：内容为空，请重新选择图片'))
+        return
+      }
+      resolve(result)
+    }
+    reader.readAsDataURL(file)
+  })
+}
+
+/** 图片 MIME 是否受支持；空 MIME 交给宿主判断。 */
+function isSupportedImageMime(mime: string): boolean {
+  if (mime === '') return true
+  return MODEL_3D_IMAGE_MIMES.some(item => item === mime)
+}
+
+/** 把异常整理成 `动作：原因` 的可操作错误文本。 */
+function failureText(action: string, cause: unknown): string {
+  const reason = (cause instanceof Error ? cause.message : String(cause)).trim()
+  return reason === '' ? `${action}：未知错误，请重试` : `${action}：${reason}`
+}
+
+/** 从目录里挑默认选项：优先 `isDefault`，其次 `defaultModel` 对应的 `provider|model`。 */
+function defaultModelOptionId(catalog: Model3dCatalog): string {
+  const flagged = catalog.options.find(option => option.isDefault)
+  if (flagged) return flagged.id
+  const fallback = catalog.defaultModel
+  if (!fallback) return catalog.options[0]?.id ?? ''
+  const match = catalog.options.find(option => option.id === `${fallback.provider}|${fallback.model}`)
+    ?? catalog.options.find(option => option.provider === fallback.provider && option.id.endsWith(`|${fallback.model}`))
+  return match?.id ?? catalog.options[0]?.id ?? ''
+}
+
 /** 3D 导演台主组件。 */
 export function DirectorDesk({ locale, projectId, onBack, aiAgent }: DirectorDeskProps): ReturnType<typeof createElement> {
   const L = useCallback<Translate>((zh, en) => (locale.toLowerCase().startsWith('zh') ? zh : en), [locale])
@@ -84,14 +141,27 @@ export function DirectorDesk({ locale, projectId, onBack, aiAgent }: DirectorDes
   const [shading, setShading] = useState<ShadingMode>('solid')
   const [gizmoMode, setGizmoMode] = useState<GizmoMode>('translate')
   const [gizmoSpace, setGizmoSpace] = useState<GizmoSpace>('world')
+  /** 3D 视口多视图布局：单视图 / 双视图 / 四视图。 */
+  const [viewportLayout, setViewportLayout] = useState<'single' | 'dual' | 'quad'>('single')
   const [exportOpen, setExportOpen] = useState(false)
   const [renderProgress, setRenderProgress] = useState<RenderProgress | null>(null)
   /** 用户在跟踪工作区选的本地视频（blob URL）；重建立即用，素材登记留给素材库。 */
   const [pickedVideo, setPickedVideo] = useState<{ assetId: AssetId; url: string; fileName?: string } | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
 
-  const notify = useCallback((message: string): void => {
-    setToasts(current => [...current, { id: `toast-${Date.now()}-${current.length}`, message, level: 'info' }])
+  // 图片生成 3D 模型面板
+  const [generate3dOpen, setGenerate3dOpen] = useState(false)
+  const [gen3dFile, setGen3dFile] = useState<File | null>(null)
+  const [gen3dPreviewUrl, setGen3dPreviewUrl] = useState('')
+  const [gen3dPrompt, setGen3dPrompt] = useState('')
+  const [gen3dCatalog, setGen3dCatalog] = useState<Model3dCatalog | null>(null)
+  const [gen3dCatalogError, setGen3dCatalogError] = useState('')
+  const [gen3dModel, setGen3dModel] = useState('')
+  const [gen3dRunning, setGen3dRunning] = useState(false)
+  const [gen3dError, setGen3dError] = useState('')
+
+  const notify = useCallback((message: string, level: ToastLevel = 'info'): void => {
+    setToasts(current => [...current, { id: `toast-${Date.now()}-${current.length}`, message, level }])
   }, [])
 
   // 打开导演台时读设置初值；失败不阻塞打开，静默用契约默认。
@@ -156,7 +226,7 @@ export function DirectorDesk({ locale, projectId, onBack, aiAgent }: DirectorDes
     setBusy('create')
     setError('')
     try {
-      const document = withStageDefaults(await createStage(projectId, L('未命名导演台', 'Untitled stage')), defaults)
+      const document = withStageDefaults(await createStage(projectId, L('未命名 3D', 'Untitled 3D')), defaults)
       const summary = { id: document.id, title: document.title, updatedAt: document.updatedAt, shotCount: document.shots.length }
       setProjects(list => [summary, ...list])
       setStageId(document.id)
@@ -190,7 +260,7 @@ export function DirectorDesk({ locale, projectId, onBack, aiAgent }: DirectorDes
     const document = session.document
     const result = op === 'add' ? addShotWithDefaults(document, defaults) : op === 'duplicate' ? duplicateShot(document, document.activeShotId) : deleteShot(document, document.activeShotId)
     if (result.ok) apply(result.document)
-    else notify(result.reason === 'max-shots' ? L('每个导演台最多 30 个镜头', 'At most 30 shots') : L('至少保留一个镜头', 'Keep at least one shot'))
+    else notify(result.reason === 'max-shots' ? L('每个 3D 场景最多 30 个镜头', 'At most 30 shots per 3D scene') : L('至少保留一个镜头', 'Keep at least one shot'))
   }, [L, apply, defaults, notify, session])
 
   const switchTo = useCallback((id: string) => {
@@ -251,6 +321,100 @@ export function DirectorDesk({ locale, projectId, onBack, aiAgent }: DirectorDes
     const url = URL.createObjectURL(file)
     addModelActor(file.name, url)
   }, [L, addModelActor, notify, session])
+
+  /** 预览用的 blob URL：替换或关闭面板时释放。 */
+  const replaceGen3dPreview = useCallback((next: File | null): void => {
+    setGen3dFile(next)
+    setGen3dPreviewUrl((current) => {
+      if (current !== '') URL.revokeObjectURL(current)
+      return next === null ? '' : URL.createObjectURL(next)
+    })
+    setGen3dError('')
+  }, [])
+
+  // 面板关闭或组件卸载时释放预览 URL。
+  useEffect(() => () => {
+    if (gen3dPreviewUrl !== '') URL.revokeObjectURL(gen3dPreviewUrl)
+  }, [gen3dPreviewUrl])
+
+  const openGenerate3d = useCallback((): void => {
+    setGenerate3dOpen(true)
+    setGen3dError('')
+    setGen3dCatalogError('')
+    fetchModel3dCatalog()
+      .then((catalog) => {
+        setGen3dCatalog(catalog)
+        setGen3dModel((current) => {
+          if (current !== '' && catalog.options.some(option => option.id === current)) return current
+          return defaultModelOptionId(catalog)
+        })
+      })
+      .catch((cause: unknown) => {
+        setGen3dCatalog(null)
+        setGen3dCatalogError(cause instanceof Error ? cause.message : String(cause))
+      })
+  }, [])
+
+  const closeGenerate3d = useCallback((): void => {
+    if (gen3dRunning) return
+    setGenerate3dOpen(false)
+    setGen3dError('')
+  }, [gen3dRunning])
+
+  const runGenerate3d = useCallback(async (): Promise<void> => {
+    if (gen3dRunning) return
+    if (!gen3dFile) {
+      setGen3dError(L('尚未选择图片：请先选择一张 PNG / JPEG / WebP 图片后再生成', 'No image selected: pick a PNG / JPEG / WebP image before generating'))
+      return
+    }
+    if (!isSupportedImageMime(gen3dFile.type)) {
+      setGen3dError(L(
+        `不支持的图片类型：${gen3dFile.type}。请上传 PNG、JPEG 或 WebP 图片`,
+        `Unsupported image type: ${gen3dFile.type}. Upload a PNG, JPEG or WebP image`,
+      ))
+      return
+    }
+    if (gen3dFile.size > MAX_IMAGE_BYTES) {
+      setGen3dError(L(
+        `图片超过 ${Math.round(MAX_IMAGE_BYTES / 1024 / 1024)}MB 上限：请压缩图片后重新选择`,
+        `Image exceeds ${Math.round(MAX_IMAGE_BYTES / 1024 / 1024)}MB: compress it and pick it again`,
+      ))
+      return
+    }
+    if (!stageId || !session) {
+      setGen3dError(L('还没有打开 3D 场景：请先创建或打开一个 3D 场景后再生成', 'No 3D scene is open: create or open a 3D scene before generating'))
+      return
+    }
+    setGen3dRunning(true)
+    setGen3dError('')
+    try {
+      const imageBase64 = await readFileAsDataUrl(gen3dFile)
+      const result = await generateStage3d({
+        projectId: session.document.projectId || projectId,
+        stageId,
+        imageBase64,
+        ...(gen3dFile.type ? { mime: gen3dFile.type } : {}),
+        ...(gen3dPrompt.trim() ? { prompt: gen3dPrompt.trim() } : {}),
+        ...(gen3dModel ? { model: gen3dModel } : {}),
+      })
+      if (!result.ok) {
+        setGen3dError(result.error || L('生成 3D 模型失败：请检查所选模型与图片后重试', 'Failed to generate 3D model: check the model and image then retry'))
+        return
+      }
+      if (result.stage) {
+        apply(result.stage)
+      } else if (result.artifact) {
+        addModelActor(result.actor?.name ?? result.artifact.file, result.artifact.url)
+      }
+      notify(L('已生成 3D 模型', 'Generated 3D model'), 'success')
+      setSelectedId(result.actor?.id ?? '')
+      setGenerate3dOpen(false)
+    } catch (cause) {
+      setGen3dError(failureText(L('生成 3D 模型失败', 'Failed to generate 3D model'), cause))
+    } finally {
+      setGen3dRunning(false)
+    }
+  }, [L, addModelActor, apply, gen3dFile, gen3dModel, gen3dPrompt, gen3dRunning, notify, projectId, session, stageId])
 
   const download = (blob: Blob, name: string): void => {
     const link = document.createElement('a')
@@ -505,6 +669,13 @@ export function DirectorDesk({ locale, projectId, onBack, aiAgent }: DirectorDes
     shading,
     gizmoMode,
     gizmoSpace,
+    locale,
+    viewportLayout,
+    onViewportLayoutChange: setViewportLayout,
+    onAddActor: (kind, primitive) => {
+      if (session) apply(addActor(session.document, kind, undefined, primitive))
+    },
+    onImportModel: () => fileInput.current?.click(),
     exportOpen,
     renderProgress,
     onLoopPlayback: (loop: boolean) => {
@@ -530,7 +701,7 @@ export function DirectorDesk({ locale, projectId, onBack, aiAgent }: DirectorDes
     onOpenExportDialog: () => setExportOpen(true),
     onCloseExportDialog: () => setExportOpen(false),
     onExportSettings: exportWithSettings,
-  }), [session, shot, frame, selectedId, playing, fps, totalFrames, busy, error, blender, openPanels, shotOp, switchTo, setTimeline, addKeyframe, apply, shading, gizmoMode, gizmoSpace, exportOpen, renderProgress, transformActor, moveShotKeyframe, submitKeypoint, changeStrip, toggleNla, moveNlaStrip, addMarker, removeMarker, renameMarker, changeCompositor, exportWithSettings])
+  }), [session, shot, frame, selectedId, playing, fps, totalFrames, busy, error, blender, locale, openPanels, shotOp, switchTo, setTimeline, addKeyframe, apply, shading, gizmoMode, gizmoSpace, viewportLayout, exportOpen, renderProgress, transformActor, moveShotKeyframe, submitKeypoint, changeStrip, toggleNla, moveNlaStrip, addMarker, removeMarker, renameMarker, changeCompositor, exportWithSettings])
 
   const operators: OperatorDefinition[] = useMemo(() => [
     { id: 'shot.add', label: '新建镜头', category: '镜头', run: () => shotOp('add') },
@@ -538,13 +709,15 @@ export function DirectorDesk({ locale, projectId, onBack, aiAgent }: DirectorDes
     { id: 'key.capture', label: '插入关键帧', category: '动画', run: addKeyframe },
     { id: 'play.toggle', label: playing ? '暂停播放' : '播放', category: '播放', run: () => setPlaying(value => !value) },
     { id: 'export.video', label: '导出视频', category: '文件', run: () => { void exportVideo() } },
-    { id: 'file.save', label: '保存导演台', category: '文件', run: () => { void save() } },
-  ], [addKeyframe, apply, exportVideo, playing, save, session, shotOp])
+    { id: 'file.save', label: '保存 3D', category: '文件', run: () => { void save() } },
+    { id: 'generate-3d', label: '从图片生成 3D 模型…', category: '文件', run: openGenerate3d },
+  ], [addKeyframe, apply, exportVideo, openGenerate3d, playing, save, session, shotOp])
 
   const menus: MenuDefinition[] = useMemo(() => [
     { id: 'file', label: '文件', entries: [
       { kind: 'item', id: 'save', label: '保存', shortcut: 'Ctrl+S', onSelect: () => { void save() } },
       { kind: 'item', id: 'import', label: '导入模型…', onSelect: () => fileInput.current?.click() },
+      { kind: 'item', id: 'generate-3d', label: '从图片生成 3D 模型…', onSelect: openGenerate3d },
       { kind: 'item', id: 'export', label: '导出视频', shortcut: 'Ctrl+E', onSelect: () => { void exportVideo() } },
       { kind: 'separator', id: 'sep-1' },
       { kind: 'item', id: 'back', label: '返回工作台', onSelect: onBack },
@@ -569,7 +742,7 @@ export function DirectorDesk({ locale, projectId, onBack, aiAgent }: DirectorDes
     { id: 'help', label: '帮助', entries: [
       { kind: 'item', id: 'search', label: '操作符搜索', shortcut: 'F3', onSelect: () => setSearchOpen(true) },
     ] },
-  ], [addKeyframe, apply, autoKey, exportVideo, onBack, playing, save, session, shotOp])
+  ], [addKeyframe, apply, autoKey, exportVideo, onBack, openGenerate3d, playing, save, session, shotOp])
 
   // F3 与空格：只在没有打开搜索面板时拦截。
   useEffect(() => {
@@ -619,19 +792,19 @@ export function DirectorDesk({ locale, projectId, onBack, aiAgent }: DirectorDes
 
   const startScreen = (): ReturnType<typeof createElement> => createElement('div', { className: styles.placeholder },
     createElement('div', { className: styles.startScreen },
-      createElement('div', { className: styles.placeholderTitle }, L('3D 导演台', "3D Director's Desk")),
+      createElement('div', { className: styles.placeholderTitle }, L('3D', '3D')),
       error ? createElement('div', { className: styles.error }, error) : null,
       createElement('div', { className: styles.projectRow },
-        createElement('button', { type: 'button', className: `${styles.button} ${styles.buttonPrimary}`, disabled: busy !== '', onClick: () => { void create() } }, L('新建导演台', 'New stage')),
+        createElement('button', { type: 'button', className: `${styles.button} ${styles.buttonPrimary}`, disabled: busy !== '', onClick: () => { void create() } }, L('新建 3D', 'New 3D')),
       ),
       projects.length === 0
-        ? createElement('div', null, L('这个项目还没有导演台。', 'No stages in this project yet.'))
+        ? createElement('div', null, L('这个项目还没有 3D。', 'No 3D scenes in this project yet.'))
         : createElement('div', { className: styles.projectRow },
           createElement('select', {
             onChange: (event: { currentTarget: HTMLSelectElement }) => { if (event.currentTarget.value) void open(event.currentTarget.value) },
             defaultValue: '',
           },
-          createElement('option', { value: '' }, L('打开已有导演台…', 'Open stage…')),
+          createElement('option', { value: '' }, L('打开已有 3D…', 'Open 3D…')),
           ...projects.map(item => createElement('option', { key: item.id, value: item.id }, `${item.title}（${item.shotCount} 镜头）`)),
           )),
       createElement('div', { className: styles.projectRow },
@@ -640,7 +813,120 @@ export function DirectorDesk({ locale, projectId, onBack, aiAgent }: DirectorDes
     ),
   )
 
-  return createElement(ThemeRoot, { className: styles.host ?? '' },
+  const catalogOptions = gen3dCatalog?.options ?? []
+  const catalogEmpty = gen3dCatalog !== null && catalogOptions.length === 0
+  const generateDisabled = gen3dRunning || gen3dFile === null || stageId === '' || catalogEmpty
+
+  const generate3dDialog = generate3dOpen
+    ? createElement('div', {
+      className: styles.modalBackdrop,
+      role: 'presentation',
+      onPointerDown: (event: { target: EventTarget | null; currentTarget: EventTarget | null }) => {
+        if (event.target === event.currentTarget) closeGenerate3d()
+      },
+    },
+    createElement('div', {
+      className: styles.dialog,
+      role: 'dialog',
+      'aria-modal': true,
+      'aria-label': L('从图片生成 3D 模型', 'Generate 3D model from image'),
+    },
+    createElement('div', { className: styles.dialogHeader },
+      createElement('span', { className: styles.placeholderTitle }, L('从图片生成 3D 模型', 'Generate 3D model from image')),
+    ),
+    createElement('div', { className: styles.dialogBody },
+      stageId === ''
+        ? createElement('div', { className: styles.hintBox, role: 'status' },
+          L('还没有打开 3D 场景：请先创建或打开一个 3D 场景，再生成 3D 模型。',
+            'No 3D scene is open: create or open a 3D scene before generating a 3D model.'))
+        : null,
+      createElement('div', { className: styles.fieldRow },
+        createElement('span', { className: styles.fieldLabel }, L('图片', 'Image')),
+        createElement('div', { className: styles.fieldControl },
+          createElement('input', {
+            type: 'file',
+            accept: 'image/png,image/jpeg,image/webp',
+            'aria-label': L('选择要生成 3D 的图片', 'Choose an image to generate 3D from'),
+            disabled: gen3dRunning,
+            onChange: (event: { target: { files: FileList | null; value: string } }) => {
+              const picked = event.target.files?.[0] ?? null
+              if (picked) replaceGen3dPreview(picked)
+              event.target.value = ''
+            },
+          }),
+          gen3dFile
+            ? createElement('div', { className: styles.selectedFile },
+              gen3dPreviewUrl
+                ? createElement('img', { className: styles.thumb, src: gen3dPreviewUrl, alt: gen3dFile.name })
+                : null,
+              createElement('span', { className: styles.fileMeta },
+                createElement('span', { className: styles.fileName, title: gen3dFile.name }, gen3dFile.name),
+                createElement('span', { className: styles.fileSize }, formatSize(gen3dFile.size))),
+              createElement('button', {
+                type: 'button',
+                className: styles.button,
+                disabled: gen3dRunning,
+                onClick: () => { replaceGen3dPreview(null) },
+              }, L('移除图片', 'Remove image')))
+            : null,
+        ),
+      ),
+      createElement('div', { className: styles.fieldRow },
+        createElement('span', { className: styles.fieldLabel }, L('提示词', 'Prompt')),
+        createElement('div', { className: styles.fieldControl },
+          createElement('input', {
+            type: 'text',
+            className: styles.textInput,
+            value: gen3dPrompt,
+            disabled: gen3dRunning,
+            placeholder: L('可选：描述图片里的物体，例如 一把椅子', 'Optional: describe the object, e.g. a chair'),
+            'aria-label': L('提示词', 'Prompt'),
+            onChange: (event: { target: { value: string } }) => { setGen3dPrompt(event.target.value) },
+          })),
+      ),
+      createElement('div', { className: styles.fieldRow },
+        createElement('span', { className: styles.fieldLabel }, L('3D 模型', '3D model')),
+        createElement('div', { className: styles.fieldControl },
+          catalogOptions.length > 0
+            ? createElement('select', {
+              className: styles.select,
+              value: gen3dModel,
+              disabled: gen3dRunning,
+              'aria-label': L('3D 模型', '3D model'),
+              onChange: (event: { target: { value: string } }) => { setGen3dModel(event.target.value) },
+            }, ...catalogOptions.map(option => createElement('option', { key: option.id, value: option.id }, option.label)))
+            : createElement('span', { className: styles.hintBox },
+              gen3dCatalog === null ? L('正在读取 3D 模型目录…', 'Loading 3D model catalog…') : NO_MODEL_3D_HINT)),
+      ),
+      gen3dCatalogError
+        ? createElement('div', { className: styles.error, role: 'alert' },
+          failureText(L('读取 3D 模型目录失败', 'Failed to load 3D model catalog'), gen3dCatalogError))
+        : null,
+      catalogEmpty
+        ? createElement('div', { className: styles.hintBox, role: 'status' }, L(NO_MODEL_3D_HINT, NO_MODEL_3D_HINT_EN))
+        : null,
+      gen3dError
+        ? createElement('div', { className: styles.error, role: 'alert' }, gen3dError)
+        : null,
+    ),
+    createElement('div', { className: styles.dialogFooter },
+      createElement('button', {
+        type: 'button',
+        className: styles.button,
+        disabled: gen3dRunning,
+        onClick: closeGenerate3d,
+      }, L('取消', 'Cancel')),
+      createElement('button', {
+        type: 'button',
+        className: `${styles.button} ${styles.buttonPrimary}`,
+        disabled: generateDisabled,
+        onClick: () => { void runGenerate3d() },
+      }, gen3dRunning ? L('正在生成 3D 模型…', 'Generating 3D model…') : L('生成', 'Generate')),
+    ),
+  ))
+    : null
+
+  return createElement(ThemeRoot, { className: styles.host ?? '', style: { height: '100%' } },
     createElement('div', {
       className: styles.root,
       onContextMenu: (event: { preventDefault: () => void; clientX: number; clientY: number }) => {
@@ -718,6 +1004,7 @@ export function DirectorDesk({ locale, projectId, onBack, aiAgent }: DirectorDes
           onClose: () => setSearchOpen(false),
         }))
       : null,
+    generate3dDialog,
     createElement(ToastStack, { toasts, onDismiss: (id: string) => setToasts(current => current.filter(toast => toast.id !== id)) }),
     ),
   )

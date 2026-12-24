@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../../../l10n/l10n.dart';
 import '../../../state/media_settings.dart';
+import '../../common/app_dialog.dart';
+import '../../common/danger_confirm_dialog.dart';
 import '../../engine_settings/field_sheets.dart';
 
 String? mediaUrlIssueText(L10n l10n, MediaUrlIssue? issue) => switch (issue) {
@@ -22,15 +24,12 @@ Future<bool> confirmMediaTarget(BuildContext context, String before, String afte
         : l10n.mediaConfigKeyUnknown;
   }
 
-  return await showDialog<bool>(
+  return await showAppDialog<bool>(
         context: context,
-        builder: (dialog) => AlertDialog(
-          title: Text(l10n.mediaConfigTargetTitle),
-          content: Text(l10n.mediaConfigTargetBody(target(before), target(after))),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(dialog, false), child: Text(l10n.commonCancel)),
-            FilledButton(onPressed: () => Navigator.pop(dialog, true), child: Text(l10n.mediaConfigTargetConfirm)),
-          ],
+        builder: (_) => DangerConfirmDialog(
+          title: l10n.mediaConfigTargetTitle,
+          content: l10n.mediaConfigTargetBody(target(before), target(after)),
+          confirmLabel: l10n.mediaConfigTargetConfirm,
         ),
       ) ==
       true;

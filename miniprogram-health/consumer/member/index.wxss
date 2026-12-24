@@ -7,8 +7,8 @@
 }
 
 .member-card {
-  background: linear-gradient(135deg, #1a73e8, #3f8ef5);
-  color: #fff;
+  background: linear-gradient(135deg, var(--brand, #1a73e8), #3f8ef5);
+  color: var(--text-on-brand, #fff);
 }
 
 .member-level {
@@ -54,7 +54,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 16rpx 0;
-  border-bottom: 1rpx solid #f0f1f5;
+  border-bottom: 1rpx solid var(--border-subtle, #f0f1f5);
 }
 
 .code-row:last-child {
@@ -65,14 +65,14 @@
   font-size: 34rpx;
   font-weight: 600;
   letter-spacing: 4rpx;
-  color: #1a73e8;
+  color: var(--brand-text, #1a73e8);
 }
 
 .coupon {
   display: flex;
   align-items: center;
   padding: 20rpx 0;
-  border-bottom: 1rpx solid #f0f1f5;
+  border-bottom: 1rpx solid var(--border-subtle, #f0f1f5);
 }
 
 .coupon:last-child {
@@ -82,18 +82,18 @@
 .coupon-value {
   width: 180rpx;
   text-align: center;
-  border-right: 1rpx dashed #dcdfe6;
+  border-right: 1rpx dashed var(--border, #dcdfe6);
 }
 
 .coupon-amount {
-  color: #f5413d;
+  color: var(--danger-text, #e5484d);
   font-size: 34rpx;
   font-weight: 600;
 }
 
 .coupon-kind {
   margin-top: 4rpx;
-  color: #8a8f99;
+  color: var(--text-tertiary, #8a8f99);
   font-size: 22rpx;
 }
 
@@ -112,13 +112,13 @@
 }
 
 .balance-label {
-  color: #8a8f99;
+  color: var(--text-tertiary, #8a8f99);
   font-size: 24rpx;
 }
 
 .balance-value {
   margin-top: 8rpx;
-  color: #1a73e8;
+  color: var(--brand-text, #1a73e8);
   font-size: 64rpx;
   font-weight: 600;
 }
@@ -128,7 +128,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 16rpx 0;
-  border-bottom: 1rpx solid #f0f1f5;
+  border-bottom: 1rpx solid var(--border-subtle, #f0f1f5);
 }
 
 .log-row:last-child {
@@ -136,13 +136,13 @@
 }
 
 .log-value {
-  color: #5c6068;
+  color: var(--text-secondary, #5c6068);
   font-size: 30rpx;
   font-weight: 600;
 }
 
 .log-in {
-  color: #12a150;
+  color: var(--success, #12a150);
 }
 
 .tip {

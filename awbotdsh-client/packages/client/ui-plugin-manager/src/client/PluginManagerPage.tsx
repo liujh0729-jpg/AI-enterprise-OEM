@@ -1629,13 +1629,23 @@ function InstallDialog({
   )
 }
 
-/** The confirmation an uninstall waits on. */
-function ConfirmDialog({ name, t, onConfirm, onCancel }: {
+/** The confirmation an uninstall waits on: the declared feature rows and live status when the Host supplied them. */
+function ConfirmDialog({ name, pkg, resolveText, t, onConfirm, onCancel }: {
   readonly name: string
+  readonly pkg?: PackageView | undefined
+  readonly resolveText: ResolveText
   readonly t: Translate
   readonly onConfirm: () => void
   readonly onCancel: () => void
 }): ReactNode {
+  const description = pkg === undefined ? undefined : packageText(pkg, resolveText).description
+  const features = pkg === undefined
+    ? []
+    : pkg.rows.map((row) => {
+      const text = rowText(row, resolveText)
+      return { key: row.rowId, title: text.title, description: text.description }
+    })
+  const running = pkg !== undefined && rowsRunning(pkg)
   return (
     <Modal
       open
@@ -1651,7 +1661,29 @@ function ConfirmDialog({ name, t, onConfirm, onCancel }: {
           </Button>
         </>
       )}
-    />
+    >
+      {description === undefined && features.length === 0 && !running ? null : (
+        <>
+          {description === undefined ? null : <p className={css.confirmDesc}>{description}</p>}
+          {features.length === 0 ? null : (
+            <div className={css.confirmFeatures}>
+              <p className={css.confirmFeaturesLabel}>{t('confirmUninstallFeatures')}</p>
+              <ul className={css.confirmFeatureList}>
+                {features.map(feature => (
+                  <li key={feature.key} className={css.confirmFeature}>
+                    <span className={css.confirmFeatureTitle}>{feature.title}</span>
+                    {feature.description === undefined ? null : (
+                      <span className={css.confirmFeatureDesc}>{feature.description}</span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {running ? <p className={css.confirmRunning}>{t('confirmUninstallRunning')}</p> : null}
+        </>
+      )}
+    </Modal>
   )
 }
 
@@ -1798,6 +1830,7 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
     ? t('bulkUpdating', { done: bulkDoneCount, total: bulk.items.length })
     : updatable === 0 ? t('upToDate') : t('updateAllCount', { count: updatable })
   const updatePkg = state.update === null ? undefined : state.packages.find(pkg => pkg.name === state.update?.packageName)
+  const confirmPkg = state.confirm === null ? undefined : state.packages.find(pkg => pkg.name === state.confirm?.packageName)
   const packageBusy = (pkg: PackageView): boolean => bundleBusy(state, pkg.name)
   const packageCard = (pkg: PackageView): ReactNode => (
     <PackageCard
@@ -2092,10 +2125,9 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
         ? null
         : (
           <ConfirmDialog
-            name={packageText(
-              state.packages.find(pkg => pkg.name === state.confirm?.packageName) ?? { name: state.confirm.packageName },
-              resolveText,
-            ).title}
+            name={packageText(confirmPkg ?? { name: state.confirm.packageName }, resolveText).title}
+            pkg={confirmPkg}
+            resolveText={resolveText}
             t={t}
             onConfirm={props.confirm}
             onCancel={props.cancelConfirm}

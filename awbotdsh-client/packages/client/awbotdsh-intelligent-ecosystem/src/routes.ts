@@ -47,7 +47,7 @@ type Peer = Parameters<Handler>[2]
 
 const host = createPanelHost({
   packageRoot: new URL('../', import.meta.url),
-  staticFiles: ['panel.css', 'dist/locales.js', 'dist/ui-icons.js', 'dist/analysis-views.js', 'dist/word-editor.js', 'dist/excel-editor.js', 'dist/ppt-editor.js', 'dist/prototype-canvas.js', 'dist/daily-views.js', 'dist/prototype-views.js', 'dist/meeting-views.js', 'dist/asset-views.js', 'dist/app.js', 'icon.svg'],
+  staticFiles: ['panel.css', 'dist/locales.js', 'dist/ui-icons.js', 'dist/analysis-views.js', 'dist/word-editor.js', 'dist/excel-editor.js', 'dist/ppt-editor.js', 'dist/prototype-canvas.js', 'dist/daily-views.js', 'dist/prototype-views.js', 'dist/meeting-views.js', 'dist/asset-views.js', 'dist/collect-views.js', 'dist/app.js', 'icon.svg'],
   csp: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'self'",
 })
 const { staticFiles: STATIC_FILES } = host
@@ -286,6 +286,16 @@ export function registerRoutes (
         try {
           if (what === 'bid') {
             const exported = daily.bid.export(id, url.searchParams.get('format') ?? 'markdown')
+            const bytes = typeof exported.body === 'string' ? Buffer.from(exported.body, 'utf8') : Buffer.from(exported.body)
+            return sendFile(res, 200, exported.type, bytes, `attachment; filename*=UTF-8''${encodeURIComponent(exported.filename)}`)
+          }
+          if (what === 'bid-review') {
+            const exported = daily.bid.exportReview(id, url.searchParams.get('format') ?? 'markdown')
+            const bytes = typeof exported.body === 'string' ? Buffer.from(exported.body, 'utf8') : Buffer.from(exported.body)
+            return sendFile(res, 200, exported.type, bytes, `attachment; filename*=UTF-8''${encodeURIComponent(exported.filename)}`)
+          }
+          if (what === 'tender-review') {
+            const exported = daily.tenderReview.export(id, url.searchParams.get('format') ?? 'markdown')
             const bytes = typeof exported.body === 'string' ? Buffer.from(exported.body, 'utf8') : Buffer.from(exported.body)
             return sendFile(res, 200, exported.type, bytes, `attachment; filename*=UTF-8''${encodeURIComponent(exported.filename)}`)
           }
@@ -966,6 +976,15 @@ export function registerRoutes (
           return reply(200, result)
         }
         if (action === 'report/generate') return reply(200, await service.generateReport(scope, body))
+        // 时尚趋势分析 AI 研判：统一基于用户自采/导入的商品数据与主动发起的模型调用。
+        if (action === 'trend/research') return reply(200, await service.trend.research(body))
+        if (action === 'trend/vision-analysis') return reply(200, await service.trend.visionAnalysis(body))
+        if (action === 'trend/brand-analysis') return reply(200, await service.trend.brandAnalysis(body))
+        if (action === 'trend/report-analysis') return reply(200, await service.trend.reportAnalysis(body))
+        if (action === 'trend/report-compare') return reply(200, await service.trend.reportCompare(body))
+        if (action === 'trend/derive') return reply(200, await service.trend.derive(body))
+        if (action === 'trend/display-plan') return reply(200, await service.trend.displayPlan(body))
+        if (action === 'trend/write-back') return reply(200, await service.trend.writeBack(body))
         if (intel && action === 'intel/favorite') {
           const kind = body.kind === 'creator' ? 'creator' : 'content'
           const id = typeof body.id === 'string' || typeof body.id === 'number' ? String(body.id) : ''

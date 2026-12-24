@@ -2,29 +2,29 @@
   padding: 24rpx;
   min-height: 100vh;
   box-sizing: border-box;
-  background: #f5f6f8;
+  background: var(--bg-page, #f5f6f8);
 }
 
 .card {
-  background: #ffffff;
+  background: var(--bg-card, #ffffff);
   border-radius: 16rpx;
   padding: 28rpx 24rpx;
   margin-bottom: 24rpx;
 }
 
 .info {
-  border-top: 6rpx solid #fa3534;
+  border-top: 6rpx solid var(--brand, #fa3534);
 }
 
 .title {
   font-size: 32rpx;
   font-weight: 600;
-  color: #222;
+  color: var(--text-primary, #222);
   margin-bottom: 12rpx;
 }
 
 .muted {
-  color: #8a8f99;
+  color: var(--text-muted, #8a8f99);
   font-size: 26rpx;
 }
 
@@ -49,7 +49,7 @@
 .section-title {
   font-size: 28rpx;
   font-weight: 600;
-  color: #333;
+  color: var(--text-primary, #333);
   margin-bottom: 16rpx;
 }
 
@@ -58,17 +58,17 @@
   justify-content: space-between;
   align-items: center;
   padding: 20rpx 0;
-  border-bottom: 1rpx solid #f2f3f5;
+  border-bottom: 1rpx solid var(--border-light, #f2f3f5);
 }
 
 .contact-value {
   font-size: 28rpx;
-  color: #222;
+  color: var(--text-primary, #222);
   margin-right: 12rpx;
 }
 
 .link {
-  color: #fa3534;
+  color: var(--brand, #fa3534);
   font-size: 26rpx;
   padding: 0 8rpx;
 }
@@ -76,7 +76,7 @@
 .order-no {
   font-size: 30rpx;
   font-weight: 600;
-  color: #222;
+  color: var(--text-primary, #222);
   margin: 12rpx 0 8rpx;
   word-break: break-all;
 }
@@ -97,6 +97,6 @@
 }
 
 .btn-ghost {
-  border: 1rpx solid #dcdfe6;
-  color: #333;
+  border: 1rpx solid var(--border, #dcdfe6);
+  color: var(--text-primary, #333);
 }

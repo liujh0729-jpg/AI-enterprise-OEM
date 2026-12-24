@@ -27,6 +27,7 @@
   hub.text['hub.dl.found'] = { zh: '识别到 {count} 个链接', en: '{count} links found' }
   hub.text['hub.dl.saved'] = { zh: '已保存 {count} 个文件到 {root}', en: 'Saved {count} files to {root}' }
   hub.text['hub.dl.empty'] = { zh: '暂无记录。', en: 'No records yet.' }
+  hub.text['hub.dl.select'] = { zh: '选择', en: 'Select' }
   hub.text['hub.dl.colTitle'] = { zh: '作品描述', en: 'Title' }
   hub.text['hub.dl.colSpec'] = { zh: '规格', en: 'Spec' }
   hub.text['hub.dl.colStatus'] = { zh: '状态 · 本地文件', en: 'Status · local file' }
@@ -38,7 +39,10 @@
   hub.text['hub.dl.batchDeleteHint'] = { zh: '将删除 {count} 条下载记录（本地文件不受影响）。', en: 'Deletes {count} records (local files are kept).' }
   hub.text['hub.dl.selectAll'] = { zh: '全选', en: 'Select all' }
   hub.text['hub.dl.unselect'] = { zh: '取消', en: 'Unselect' }
-  hub.text['hub.dl.openDir'] = { zh: '定位文件', en: 'Locate file' }
+  hub.text['hub.dl.copyPath'] = { zh: '复制路径', en: 'Copy path' }
+  hub.text['hub.dl.copied'] = { zh: '已复制路径', en: 'Path copied' }
+  hub.text['hub.dl.deleteTitle'] = { zh: '删除下载记录', en: 'Delete download record' }
+  hub.text['hub.dl.deleteConfirm'] = { zh: '删除下载记录「{title}」？（本地文件不受影响）', en: 'Delete download record "{title}"? (Local files are kept)' }
   // 链接转化
   hub.text['hub.lc.title'] = { zh: '跨端链接转化与短链展开', en: 'Cross-platform link conversion' }
   hub.text['hub.lc.direction'] = { zh: '转化方向', en: 'Direction' }
@@ -56,6 +60,12 @@
     if (!S.hubDownload) S.hubDownload = { text: '', links: [], info: null, saving: false, quality: 'original', saveCover: true, records: [], assetRoot: '' }
     return S.hubDownload
   }
+
+  /** 复制文本到剪贴板：统一委托 core.copyText（与其它视图一致，成功「已复制」/失败报错）。 */
+  function copyText (core, value) {
+    core.copyText(value)
+  }
+  hub.copyText = copyText
 
   function loadRecords (core, state) {
     core.api('hub/download').then(function (data) {
@@ -99,6 +109,7 @@
       h('div', { class: 'notice' + (state.assetRoot ? '' : ' warn') }, state.assetRoot ? t('hub.dl.assetRoot') + '：' + state.assetRoot : t('hub.dl.noRoot')),
       h('textarea', {
         rows: 5,
+        'aria-label': t('hub.dl.placeholder'),
         placeholder: t('hub.dl.placeholder'),
         value: state.text,
         style: 'width:100%',
@@ -106,8 +117,12 @@
       }),
       h('div', { class: 'toolbar', style: 'margin-top:8px' },
         h('label', null, t('hub.dl.quality'),
-          core.singleSelect([{ value: 'original', label: '原画' }, { value: '1080', label: '1080' }, { value: '720', label: '720' }, { value: '540', label: '540' }, { value: 'audio', label: '仅音频' }], state.quality, function (value) { state.quality = value })),
-        h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: state.saveCover, onchange: function (event) { state.saveCover = event.target.checked } }), t('hub.dl.saveCover')),
+          (function () {
+            var qualitySelect = core.singleSelect([{ value: 'original', label: '原画' }, { value: '1080', label: '1080' }, { value: '720', label: '720' }, { value: '540', label: '540' }, { value: 'audio', label: '仅音频' }], state.quality, function (value) { state.quality = value })
+            qualitySelect.setAttribute('aria-label', t('hub.dl.quality'))
+            return qualitySelect
+          })()),
+        h('label', { class: 'check' }, h('input', { type: 'checkbox', 'aria-label': t('hub.dl.saveCover'), checked: state.saveCover, onchange: function (event) { state.saveCover = event.target.checked } }), t('hub.dl.saveCover')),
         h('div', { class: 'spacer' }),
         h('button', { class: 'btn', disabled: state.saving, onclick: function () { run('hub/download/parse') } }, t('hub.dl.parse')),
         h('button', { class: 'btn', disabled: state.saving || !state.links.length, onclick: function () { run('hub/download/info') } }, t('hub.dl.info')),
@@ -118,7 +133,7 @@
       })) : null,
       h('h3', { class: 'section-title' }, t('hub.dl.history')),
       h('div', { class: 'toolbar' },
-        h('input', { type: 'search', placeholder: t('hub.dl.searchHistory'), value: state.historyKeyword || '', onchange: function (event) { state.historyKeyword = event.target.value.trim(); core.render() } }),
+        h('input', { type: 'search', placeholder: t('hub.dl.searchHistory'), 'aria-label': t('hub.dl.searchHistory'), value: state.historyKeyword || '', onchange: function (event) { state.historyKeyword = event.target.value.trim(); core.render() } }),
         h('div', { class: 'spacer' }),
         h('button', { class: 'btn small', onclick: function () { loadRecords(core, state) } }, t('hub.dl.refresh')),
         h('button', { class: 'btn small', onclick: function () {
@@ -129,7 +144,7 @@
           if (!ids.length) return
           core.confirmDialog(t('hub.dl.batchDelete'), t('hub.dl.batchDeleteHint', { count: ids.length })).then(function (yes) {
             if (!yes) return
-            core.api('hub/download/delete', { ids: ids }).then(function () { state.selected = {}; loadRecords(core, state) }).catch(function (error) { core.reportError(t('common.error'), error) })
+            core.api('hub/download/delete', { ids: ids }).then(function () { state.selected = {}; core.toast(t('common.deleted'), 'ok'); loadRecords(core, state) }).catch(function (error) { core.reportError(t('common.error'), error) })
           })
         } }, t('hub.dl.batchDelete'))),
       (function () {
@@ -142,16 +157,22 @@
             h('button', { class: 'btn small', onclick: function () { rows.forEach(function (row) { state.selected[row.id] = true }); core.render() } }, t('hub.dl.selectAll')),
             h('button', { class: 'btn small', onclick: function () { state.selected = {}; core.render() } }, t('hub.dl.unselect'))),
           core.table([
-            { title: '', render: function (row) { return h('input', { type: 'checkbox', checked: Boolean(state.selected[row.id]), onchange: function () { state.selected[row.id] = !state.selected[row.id]; core.render() } }) } },
+            { title: '', render: function (row) { return h('input', { type: 'checkbox', 'aria-label': t('hub.dl.select') + ' ' + (row.title || ('#' + row.id)), checked: Boolean(state.selected[row.id]), onchange: function () { state.selected[row.id] = !state.selected[row.id]; core.render() } }) } },
             { title: t('hub.dl.colTitle'), render: function (row) { return h('div', null, h('div', { class: 'cell-strong' }, row.title), h('div', { class: 'muted' }, row.url)) } },
             { title: t('hub.dl.colSpec'), render: function (row) { return row.platform || '—' } },
             { title: t('hub.dl.colStatus'), render: function (row) { return h('div', null, h('div', null, row.status), h('div', { class: 'muted' }, row.localPath || row.note || '—')) } },
             { title: t('hub.dl.colAt'), render: function (row) { return (row.createdAt || '').slice(0, 19).replace('T', ' ') } },
             { title: t('common.actions'), render: function (row) {
               return h('div', { class: 'toolbar', style: 'margin:0' },
-                row.localPath ? h('button', { class: 'btn small', onclick: function () { core.toast(t('hub.dl.assetRoot') + '：' + row.localPath, 'ok') } }, t('hub.dl.openDir')) : null,
+                row.localPath ? h('button', { class: 'btn small', title: row.localPath, onclick: function () { copyText(core, row.localPath) } }, t('hub.dl.copyPath')) : null,
                 h('button', { class: 'btn small danger', onclick: function () {
-                  core.api('hub/download/delete', { ids: [row.id] }).then(function () { loadRecords(core, state) }).catch(function (error) { core.reportError(t('common.error'), error) })
+                  core.confirmDialog(t('hub.dl.deleteTitle'), t('hub.dl.deleteConfirm', { title: row.title || ('#' + row.id) })).then(function (yes) {
+                    if (!yes) return
+                    core.api('hub/download/delete', { ids: [row.id] }).then(function () {
+                      core.toast(t('common.deleted'), 'ok')
+                      loadRecords(core, state)
+                    }).catch(function (error) { core.reportError(t('common.error'), error) })
+                  })
                 } }, t('common.delete')))
             } }
           ], rows))
@@ -202,17 +223,20 @@
         h('button', { class: 'tab' + (!state.toRednote ? ' active' : ''), onclick: function () { state.toRednote = false; core.render() } }, t('hub.lc.toXhs'))),
       h('textarea', {
         rows: 4,
+        'aria-label': t('hub.lc.input'),
         placeholder: t('hub.lc.input'),
         value: state.text,
         style: 'width:100%;margin-top:8px',
-        oninput: function (event) {
+        // 输入时只记录内容，不整页重绘（否则输入框每敲一个字都会失焦）；失焦或点「转换」时再转换。
+        oninput: function (event) { state.text = event.target.value },
+        onchange: function (event) {
           state.text = event.target.value
           if (state.auto) doConvert()
         }
       }),
       h('div', { class: 'toolbar' },
-        h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: state.keepToken, onchange: function (event) { state.keepToken = event.target.checked; if (state.auto) doConvert() } }), t('hub.lc.keepToken')),
-        h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: state.auto, onchange: function (event) { state.auto = event.target.checked } }), t('hub.lc.auto')),
+        h('label', { class: 'check' }, h('input', { type: 'checkbox', 'aria-label': t('hub.lc.keepToken'), checked: state.keepToken, onchange: function (event) { state.keepToken = event.target.checked; if (state.auto) doConvert() } }), t('hub.lc.keepToken')),
+        h('label', { class: 'check' }, h('input', { type: 'checkbox', 'aria-label': t('hub.lc.auto'), checked: state.auto, onchange: function (event) { state.auto = event.target.checked } }), t('hub.lc.auto')),
         h('div', { class: 'spacer' }),
         h('button', { class: 'btn primary', onclick: doConvert }, t('hub.lc.convert'))),
       h('div', { class: 'notice', style: 'margin-top:8px' }, t('hub.lc.note')),
@@ -221,15 +245,82 @@
         return h('div', { style: 'margin-bottom:6px' },
           h('div', { class: 'muted' }, row.source),
           row.converted
-            ? h('div', { class: 'toolbar', style: 'margin:0' }, h('a', { class: 'cell-strong', href: core.safeHref(row.converted), target: '_blank', rel: 'noreferrer' }, row.converted), h('button', { class: 'btn small', onclick: function () {
-              if (navigator.clipboard) navigator.clipboard.writeText(row.converted).then(function () { core.toast(t('common.saved'), 'ok') }).catch(function () {})
-            } }, '复制'))
+            ? h('div', { class: 'toolbar', style: 'margin:0' }, h('a', { class: 'cell-strong', href: core.safeHref(row.converted), target: '_blank', rel: 'noreferrer' }, row.converted), h('button', { class: 'btn small', onclick: function () { copyText(core, row.converted) } }, '复制'))
             : h('div', { class: 'muted' }, t('hub.lc.notUrl')))
       })) : h('div', { class: 'notice' }, t('common.none')),
       h('h3', { class: 'section-title' }, t('hub.lc.recent')),
-      state.recent.length ? h('ul', { class: 'summary-list' }, state.recent.map(function (link) { return h('li', null, link) })) : h('div', { class: 'muted' }, t('common.none'))
+      state.recent.length ? h('ul', { class: 'summary-list' }, state.recent.map(function (link) { return h('li', null, link) })) : h('div', { class: 'muted' }, t('common.none')),
+      articleArchiveBlock(core)
     )
   })
+
+  // ---------------- 文章归档：页面 HTML → Markdown + 图片清单 ----------------
+  hub.text['hub.aa.title'] = { zh: '文章归档（公众号 / 文章页转 Markdown）', en: 'Article archive (page to Markdown)' }
+  hub.text['hub.aa.hint'] = { zh: '在内置浏览器打开文章页，复制页面源码（或整页文字）粘贴到这里；解析后用下载任务保存图片。抓取由宿主的网页能力完成，不需要任何外部 Key。', en: 'Open the article in the built-in browser, paste its HTML here; images can then be saved with download tasks. Fetching uses the host web capability, no external key needed.' }
+  hub.text['hub.aa.url'] = { zh: '原文链接', en: 'Article URL' }
+  hub.text['hub.aa.html'] = { zh: '页面 HTML', en: 'Page HTML' }
+  hub.text['hub.aa.parse'] = { zh: '解析', en: 'Parse' }
+  hub.text['hub.aa.result'] = { zh: 'Markdown', en: 'Markdown' }
+  hub.text['hub.aa.images'] = { zh: '图片（{count}）', en: 'Images ({count})' }
+  hub.text['hub.aa.copy'] = { zh: '复制 Markdown', en: 'Copy Markdown' }
+  hub.text['hub.aa.save'] = { zh: '保存为 .md', en: 'Save as .md' }
+  hub.text['hub.aa.downloadImages'] = { zh: '导入图片链接到资源嗅探', en: 'Import image links into the sniffer' }
+  hub.text['hub.aa.queued'] = { zh: '已导入 {count} 个图片链接：到「资源嗅探」勾选后下载', en: '{count} image links imported: select and download them in the sniffer' }
+  hub.text['hub.aa.badUrl'] = { zh: '请填写 http(s) 原文链接', en: 'Enter an http(s) article URL' }
+
+  /** 文件名安全化（与后端一致）：只留文字、数字、空格、下划线与连字符。 */
+  function safeMdName (title) {
+    var base = String(title || '').slice(0, 50).replace(/[^\w\u4e00-\u9fff -]/g, '').trim()
+    return (base || 'wechat-article') + '.md'
+  }
+
+  function articleArchiveBlock (core) {
+    var h = core.h
+    var t = core.t
+    var S = core.S
+    if (!S.hubArticleArchive) S.hubArticleArchive = { url: '', html: '', result: null, busy: false }
+    var state = S.hubArticleArchive
+    function parse () {
+      if (!/^https?:\/\//.test(state.url.trim())) { core.toast(t('hub.aa.badUrl'), 'error'); return }
+      if (!state.html.trim()) { core.toast(t('common.none'), 'error'); return }
+      state.busy = true
+      core.render()
+      core.api('hub/video-brief/article', { url: state.url.trim(), html: state.html }).then(function (result) {
+        state.result = result
+      }).catch(function (error) {
+        core.reportError(t('common.error'), error)
+      }).then(function () {
+        state.busy = false
+        core.render()
+      })
+    }
+    var result = state.result
+    return h('div', { style: 'margin-top:16px' },
+      h('h3', { class: 'section-title' }, t('hub.aa.title')),
+      h('div', { class: 'muted', style: 'margin-bottom:6px' }, t('hub.aa.hint')),
+      h('div', { class: 'toolbar' },
+        h('input', { type: 'url', placeholder: t('hub.aa.url'), 'aria-label': t('hub.aa.url'), value: state.url, style: 'flex:1;min-width:220px',
+          oninput: function (event) { state.url = event.target.value } }),
+        h('button', { class: 'btn primary', disabled: state.busy, onclick: parse }, state.busy ? t('common.loading') : t('hub.aa.parse'))),
+      h('textarea', { rows: 5, placeholder: t('hub.aa.html'), 'aria-label': t('hub.aa.html'), style: 'width:100%;margin-top:8px',
+        oninput: function (event) { state.html = event.target.value } }, state.html),
+      result ? h('div', { style: 'margin-top:8px' },
+        result.warning ? h('div', { class: 'notice warn' }, result.warning) : null,
+        h('div', { class: 'toolbar' },
+          h('strong', null, t('hub.aa.result') + '：' + (result.title || '')),
+          h('div', { class: 'spacer' }),
+          h('button', { class: 'btn small', onclick: function () { copyText(core, result.markdown) } }, t('hub.aa.copy')),
+          h('button', { class: 'btn small', onclick: function () { core.downloadText(safeMdName(result.title), result.markdown, 'text/markdown') } }, t('hub.aa.save')),
+          result.images && result.images.length ? h('button', { class: 'btn small', onclick: function () {
+            core.api('hub/sniff/import', { text: result.images.map(function (item) { return item.url }).join('\n') }).then(function (data) {
+              core.toast(t('hub.aa.queued', { count: data.added || 0 }), 'ok')
+            }).catch(function (error) { core.reportError(t('common.error'), error) })
+          } }, t('hub.aa.downloadImages')) : null),
+        h('pre', { class: 'code-block', style: 'white-space:pre-wrap;max-height:320px;overflow:auto' }, result.markdown),
+        result.images && result.images.length ? h('div', null,
+          h('div', { class: 'muted' }, t('hub.aa.images', { count: result.images.length })),
+          h('ul', { class: 'summary-list' }, result.images.map(function (item) { return h('li', null, item.placeholder + ' → ' + item.url) }))) : null) : null)
+  }
 
   // ---------------- 资源嗅探 + 下载任务（移植自 res-downloader / Videdown） ----------------
   hub.text['hub.sn.title'] = { zh: '资源嗅探', en: 'Resource sniffer' }
@@ -242,6 +333,7 @@
   hub.text['hub.sn.clearConfirm'] = { zh: '清空所有记录？', en: 'Clear all records?' }
   hub.text['hub.sn.batchDownload'] = { zh: '批量下载', en: 'Download selected' }
   hub.text['hub.sn.cancelDownload'] = { zh: '取消下载', en: 'Cancel download' }
+  hub.text['hub.sn.cancelConfirm'] = { zh: '取消下载「{name}」？已经下载的部分会保留，可以稍后重试。', en: 'Cancel downloading "{name}"? The downloaded part is kept and can be retried later.' }
   hub.text['hub.sn.batchExport'] = { zh: '批量导出', en: 'Export' }
   hub.text['hub.sn.batchImport'] = { zh: '批量导入', en: 'Import' }
   hub.text['hub.sn.exportLinks'] = { zh: '导出链接', en: 'Export links' }
@@ -272,8 +364,13 @@
   hub.text['hub.sn.pause'] = { zh: '暂停', en: 'Pause' }
   hub.text['hub.sn.resume'] = { zh: '继续', en: 'Resume' }
   hub.text['hub.sn.retry'] = { zh: '重试', en: 'Retry' }
-  hub.text['hub.sn.openFolder'] = { zh: '打开所在文件夹', en: 'Open folder' }
+  hub.text['hub.sn.copyPath'] = { zh: '复制路径', en: 'Copy path' }
+  hub.text['hub.sn.cleanDoneConfirm'] = { zh: '清理所有已结束的下载任务（已完成 / 失败 / 已取消）？运行中的任务会保留。', en: 'Clear all finished download tasks (done / failed / cancelled)? Running tasks are kept.' }
   hub.text['hub.sn.delete'] = { zh: '删除', en: 'Delete' }
+  hub.text['hub.sn.deleteTitle'] = { zh: '删除嗅探资源', en: 'Delete sniffed resource' }
+  hub.text['hub.sn.deleteConfirm'] = { zh: '删除资源「{name}」？', en: 'Delete resource "{name}"?' }
+  hub.text['hub.sn.taskDeleteTitle'] = { zh: '删除下载任务', en: 'Delete download task' }
+  hub.text['hub.sn.taskDeleteConfirm'] = { zh: '删除下载任务「{name}」？（本地文件不受影响）', en: 'Delete download task "{name}"? (Local files are kept)' }
   hub.text['hub.sn.copy'] = { zh: '复制链接', en: 'Copy link' }
   hub.text['hub.sn.open'] = { zh: '打开链接', en: 'Open link' }
   hub.text['hub.sn.merging'] = { zh: '正在合并音视频…', en: 'Merging audio and video…' }
@@ -354,7 +451,8 @@
     var statusButton = function (row) {
       var label = t('hub.sn.status.' + (row.status || 'READY'))
       if (row.status === 'DONE') {
-        return h('button', { class: 'btn small', onclick: function () { core.toast(row.localPath || '', 'ok') } }, label)
+        // 状态列展示已完成状态；路径在「保存路径」列以「复制路径」按钮提供。
+        return h('span', { class: 'pill' }, label)
       }
       return h('button', { class: 'btn small' + (row.status === 'READY' ? ' primary' : ''), disabled: row.status === 'QUEUED' || row.status === 'RUNNING', onclick: function () { download([row.id]) } }, label)
     }
@@ -378,17 +476,25 @@
             }
           }, state.capturing ? '● ' + t('hub.sn.stop') : t('hub.sn.start')),
           h('span', { class: 'muted' }, t('hub.sn.count', { count: items.length })),
-          core.singleSelect(typeOptions, state.filterType, function (value) { state.filterType = value; load() }),
+          (function () {
+            var typeSelect = core.singleSelect(typeOptions, state.filterType, function (value) { state.filterType = value; load() })
+            typeSelect.setAttribute('aria-label', t('hub.sn.type'))
+            return typeSelect
+          })(),
           h('div', { class: 'spacer' }),
-          h('input', { type: 'search', placeholder: t('hub.sn.colDesc'), value: state.keyword, onchange: function (event) { state.keyword = event.target.value.trim(); load() } })),
+          h('input', { type: 'search', placeholder: t('hub.sn.colDesc'), 'aria-label': t('hub.sn.colDesc'), value: state.keyword, onchange: function (event) { state.keyword = event.target.value.trim(); load() } })),
         h('div', { class: 'toolbar', style: 'flex-wrap:wrap' },
           h('button', { class: 'btn small', onclick: scan }, t('hub.sn.scan')),
           h('button', { class: 'btn small', onclick: function () {
-            core.confirmDialog(t('hub.sn.clear'), t('hub.sn.clearConfirm')).then(function (yes) { if (yes) core.api('hub/sniff/clear', {}).then(load) })
+            core.confirmDialog(t('hub.sn.clear'), t('hub.sn.clearConfirm')).then(function (yes) {
+              if (!yes) return
+              core.api('hub/sniff/clear', {}).then(function () { core.toast(t('common.deleted'), 'ok'); load() }).catch(function (error) { core.reportError(t('common.error'), error) })
+            })
           } }, t('hub.sn.clear')),
           h('button', { class: 'btn small primary', disabled: !selectedIds.length, onclick: function () { download(selectedIds) } }, t('hub.sn.batchDownload')),
           h('button', { class: 'btn small', onclick: function () {
             core.api('hub/sniff/export', { format: 'resd' }).then(function (result) { core.downloadText(result.fileName, result.content, 'application/json') })
+              .catch(function (error) { core.reportError(t('common.error'), error) })
           } }, t('hub.sn.batchExport')),
           h('button', { class: 'btn small', onclick: function () {
             core.openForm({ title: t('hub.sn.importTitle'), submitText: t('common.confirm'), fields: [{ name: 'text', label: t('hub.sn.importHint'), type: 'textarea', full: true, required: true }], onSubmit: function (values) {
@@ -397,9 +503,10 @@
           } }, t('hub.sn.batchImport')),
           h('button', { class: 'btn small', onclick: function () {
             core.api('hub/sniff/export', { format: 'url' }).then(function (result) { core.downloadText(result.fileName, result.content, 'text/plain') })
+              .catch(function (error) { core.reportError(t('common.error'), error) })
           } }, t('hub.sn.exportLinks'))),
         items.length ? core.table([
-          { title: '', render: function (row) { return h('input', { type: 'checkbox', checked: Boolean(state.selected[row.id]), onchange: function () { state.selected[row.id] = !state.selected[row.id]; core.render() } }) } },
+          { title: '', render: function (row) { return h('input', { type: 'checkbox', 'aria-label': t('hub.sn.selectAll') + ' ' + (row.description || row.url || ('#' + row.id)), checked: Boolean(state.selected[row.id]), onchange: function () { state.selected[row.id] = !state.selected[row.id]; core.render() } }) } },
           { title: t('hub.sn.colDomain'), render: function (row) { return h('div', { title: row.url }, row.domain || '—') } },
           { title: t('hub.sn.colType'), render: function (row) { return h('span', { class: 'pill' }, row.type) } },
           { title: t('hub.sn.colPreview'), render: function (row) {
@@ -410,13 +517,19 @@
           { title: t('hub.sn.colStatus'), render: statusButton },
           { title: t('hub.sn.colDesc'), render: function (row) { return h('div', null, h('div', { class: 'cell-strong' }, row.description), h('div', { class: 'muted' }, row.url.slice(0, 64))) } },
           { title: t('hub.sn.colSize'), render: function (row) { return row.size ? formatSize(row.size) : '—' } },
-          { title: t('hub.sn.colPath'), render: function (row) { return row.localPath ? h('button', { class: 'btn small', onclick: function () { core.toast(row.localPath, 'ok') } }, t('hub.sn.openFolder')) : '—' } },
+          { title: t('hub.sn.colPath'), render: function (row) { return row.localPath ? h('button', { class: 'btn small', title: row.localPath, onclick: function () { copyText(core, row.localPath) } }, t('hub.sn.copyPath')) : '—' } },
           { title: t('hub.sn.colOps'), render: function (row) {
             return h('div', { class: 'toolbar', style: 'margin:0;flex-wrap:wrap' },
-              h('button', { class: 'btn small', onclick: function () { if (navigator.clipboard) navigator.clipboard.writeText(row.url).then(function () { core.toast(t('common.saved'), 'ok') }) } }, t('hub.sn.copy')),
+              h('button', { class: 'btn small', onclick: function () { copyText(core, row.url) } }, t('hub.sn.copy')),
               h('button', { class: 'btn small', onclick: function () { window.open(row.url, '_blank') } }, t('hub.sn.open')),
               h('button', { class: 'btn small danger', onclick: function () {
-                core.api('hub/sniff/delete', { ids: [row.id] }).then(load).catch(function (error) { core.reportError(t('common.error'), error) })
+                core.confirmDialog(t('hub.sn.deleteTitle'), t('hub.sn.deleteConfirm', { name: row.description || row.url || ('#' + row.id) })).then(function (yes) {
+                  if (!yes) return
+                  core.api('hub/sniff/delete', { ids: [row.id] }).then(function () {
+                    core.toast(t('common.deleted'), 'ok')
+                    load()
+                  }).catch(function (error) { core.reportError(t('common.error'), error) })
+                })
               } }, t('hub.sn.delete')))
           } }
         ], items) : h('div', { class: 'notice' }, t('hub.sn.empty'))),
@@ -426,7 +539,12 @@
           h('strong', null, t('hub.sn.queue')),
           h('span', { class: 'pill' }, t('hub.sn.running', { count: state.running })),
           h('div', { class: 'spacer' }),
-          h('button', { class: 'btn small', onclick: function () { core.api('hub/dl/clear', {}).then(function () { loadTasks(core, state, false) }) } }, t('hub.sn.cleanDone'))),
+          h('button', { class: 'btn small', onclick: function () {
+            core.confirmDialog(t('hub.sn.cleanDone'), t('hub.sn.cleanDoneConfirm')).then(function (yes) {
+              if (!yes) return
+              core.api('hub/dl/clear', {}).then(function () { core.toast(t('common.deleted'), 'ok'); loadTasks(core, state, false) }).catch(function (error) { core.reportError(t('common.error'), error) })
+            })
+          } }, t('hub.sn.cleanDone'))),
         (state.tasks || []).length ? state.tasks.map(function (task) {
           var percent = Math.round(task.progress || 0)
           return h('article', { class: 'notice', style: 'margin-top:8px' },
@@ -442,19 +560,33 @@
                 : task.status === 'DONE' ? task.localPath
                   : task.status === 'PAUSED' ? percent + '%' : t('hub.sn.waiting')),
             h('div', { class: 'toolbar', style: 'margin:4px 0 0' },
-              task.status === 'RUNNING' ? h('button', { class: 'btn small', onclick: function () { core.api('hub/dl/pause', { id: task.id }).then(function () { loadTasks(core, state, false) }) } }, t('hub.sn.pause')) : null,
-              task.status === 'PAUSED' || task.status === 'FAILED' ? h('button', { class: 'btn small', onclick: function () { core.api('hub/dl/retry', { id: task.id }).then(function () { loadTasks(core, state, false) }) } }, task.status === 'PAUSED' ? t('hub.sn.resume') : t('hub.sn.retry')) : null,
-              task.status === 'RUNNING' || task.status === 'WAITING' ? h('button', { class: 'btn small', onclick: function () { core.api('hub/dl/cancel', { id: task.id }).then(function () { loadTasks(core, state, false) }) } }, t('hub.sn.cancelDownload')) : null,
-              task.status === 'DONE' ? h('button', { class: 'btn small', onclick: function () { core.toast(task.localPath, 'ok') } }, t('hub.sn.openFolder')) : null,
-              task.status !== 'RUNNING' && task.status !== 'WAITING' ? h('button', { class: 'btn small danger', onclick: function () { core.api('hub/dl/delete', { ids: [task.id] }).then(function () { loadTasks(core, state, false) }) } }, t('hub.sn.delete')) : null))
+              task.status === 'RUNNING' ? h('button', { class: 'btn small', onclick: function () {
+                core.api('hub/dl/pause', { id: task.id }).then(function () { core.toast(t('common.updated'), 'ok'); loadTasks(core, state, false) }).catch(function (error) { core.reportError(t('common.error'), error) })
+              } }, t('hub.sn.pause')) : null,
+              task.status === 'PAUSED' || task.status === 'FAILED' ? h('button', { class: 'btn small', onclick: function () {
+                core.api('hub/dl/retry', { id: task.id }).then(function () { core.toast(t('common.updated'), 'ok'); loadTasks(core, state, false) }).catch(function (error) { core.reportError(t('common.error'), error) })
+              } }, task.status === 'PAUSED' ? t('hub.sn.resume') : t('hub.sn.retry')) : null,
+              task.status === 'RUNNING' || task.status === 'WAITING' ? h('button', { class: 'btn small', onclick: function () {
+                core.confirmDialog(t('hub.sn.cancelDownload'), t('hub.sn.cancelConfirm', { name: task.title || ('#' + task.id) })).then(function (yes) {
+                  if (!yes) return
+                  core.api('hub/dl/cancel', { id: task.id }).then(function () { core.toast(t('common.updated'), 'ok'); loadTasks(core, state, false) }).catch(function (error) { core.reportError(t('common.error'), error) })
+                })
+              } }, t('hub.sn.cancelDownload')) : null,
+              task.status === 'DONE' ? h('button', { class: 'btn small', title: task.localPath || '', onclick: function () { copyText(core, task.localPath) } }, t('hub.sn.copyPath')) : null,
+              task.status !== 'RUNNING' && task.status !== 'WAITING' ? h('button', { class: 'btn small danger', onclick: function () {
+                core.confirmDialog(t('hub.sn.taskDeleteTitle'), t('hub.sn.taskDeleteConfirm', { name: task.title || ('#' + task.id) })).then(function (yes) {
+                  if (!yes) return
+                  core.api('hub/dl/delete', { ids: [task.id] }).then(function () {
+                    core.toast(t('common.deleted'), 'ok')
+                    loadTasks(core, state, false)
+                  }).catch(function (error) { core.reportError(t('common.error'), error) })
+                })
+              } }, t('hub.sn.delete')) : null))
         }) : h('div', { class: 'notice', style: 'margin-top:8px' }, h('div', null, t('hub.sn.queueEmpty')), h('div', { class: 'muted' }, t('hub.sn.queueHint'))))
     )
   })
 
   function openPreview (core, row) {
-    var root = document.getElementById('modal-root')
-    while (root.firstChild) root.removeChild(root.firstChild)
-    var close = function () { while (root.firstChild) root.removeChild(root.firstChild) }
     var media
     if (row.type === 'video') media = document.createElement('video')
     else if (row.type === 'audio') media = document.createElement('audio')
@@ -464,11 +596,15 @@
       media.setAttribute('controls', '')
       media.style.maxWidth = '100%'
     }
-    var backdrop = core.h('div', { class: 'modal-backdrop', onclick: function (event) { if (event.target === event.currentTarget) close() } },
-      core.h('div', { class: 'modal', style: 'width:min(640px,94vw)' },
-        core.h('div', { class: 'toolbar' }, core.h('strong', null, row.description || row.url), core.h('div', { class: 'spacer' }), core.h('button', { class: 'btn small', onclick: close }, core.t('common.close'))),
-        media || core.h('div', { class: 'notice' }, core.t('hub.sn.streamHint') + '：' + row.url)))
-    root.appendChild(backdrop)
+    var modal = null
+    var close = function () { if (modal) modal.close() }
+    var content = core.h('div', null,
+      core.h('div', { class: 'toolbar' },
+        core.h('strong', null, row.description || row.url),
+        core.h('div', { class: 'spacer' }),
+        core.h('button', { class: 'btn small', onclick: close }, core.t('common.close'))),
+      media || core.h('div', { class: 'notice' }, core.t('hub.sn.streamHint') + '：' + row.url))
+    modal = core.openModal({ content: content, width: 'min(640px,94vw)' })
   }
 
   function formatSize (bytes) {
@@ -531,13 +667,13 @@
     var info = st.info
     var formatCard = function (format) {
       return h('label', { class: 'check', style: 'display:flex;gap:6px;align-items:center;margin:2px 0' },
-        h('input', { type: 'radio', name: 'fmt', checked: st.formatId === format.formatId, onchange: function () { st.formatId = format.formatId; core.render() } }),
+        h('input', { type: 'radio', name: 'fmt', 'aria-label': (format.height ? format.height + 'P' : format.ext) + ' · ' + format.ext + ' · ' + (format.filesize ? formatSize(format.filesize) : t('hub.yp.unknownSize')), checked: st.formatId === format.formatId, onchange: function () { st.formatId = format.formatId; core.render() } }),
         h('span', null, (format.height ? format.height + 'P' : format.ext) + ' · ' + format.ext + ' · ' + (format.filesize ? formatSize(format.filesize) : t('hub.yp.unknownSize'))))
     }
     return h('div', { class: 'panel' },
       h('h3', { style: 'margin:0 0 6px' }, t('hub.yp.title')),
       h('div', { class: 'toolbar' },
-        h('input', { type: 'text', placeholder: t('hub.yp.url'), value: st.url, style: 'flex:1;min-width:240px', onchange: function (event) { st.url = event.target.value.trim() } }),
+        h('input', { type: 'text', placeholder: t('hub.yp.url'), 'aria-label': t('hub.yp.url'), value: st.url, style: 'flex:1;min-width:240px', onchange: function (event) { st.url = event.target.value.trim() } }),
         h('button', { class: 'btn primary', disabled: st.busy === 'parse', onclick: parse }, st.busy === 'parse' ? t('hub.yp.parsing') : t('hub.yp.parse'))),
       st.error ? h('div', { class: 'notice error' }, st.error) : null,
       info ? h('div', null,

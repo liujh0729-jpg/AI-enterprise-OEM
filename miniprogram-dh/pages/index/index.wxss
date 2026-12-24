@@ -44,8 +44,8 @@
   line-height: 88rpx;
   text-align: center;
   border-radius: 44rpx;
-  background: #ffffff;
-  color: var(--primary);
+  background: var(--bg-card, #ffffff);
+  color: var(--brand, var(--primary));
   font-size: 32rpx;
   font-weight: 600;
 }
@@ -93,8 +93,8 @@
   margin-right: 16rpx;
   padding: 4rpx 12rpx;
   border-radius: 8rpx;
-  background: #fff7e6;
-  color: #ad6800;
+  background: var(--warning-bg, #fff7e6);
+  color: var(--warning-text, #ad6800);
   font-size: 22rpx;
 }
 
@@ -131,15 +131,15 @@
   line-height: 88rpx;
   margin: 0 auto 10rpx;
   border-radius: 26rpx;
-  background: #eef2ff;
-  color: var(--primary);
+  background: var(--brand-soft, #eef2ff);
+  color: var(--brand, var(--primary));
   font-size: 34rpx;
   font-weight: 600;
 }
 
 .grid-title {
   font-size: 24rpx;
-  color: #4e5561;
+  color: var(--text-secondary, #4e5561);
 }
 
 .feed-list {
@@ -158,13 +158,13 @@
   width: 100%;
   height: 200rpx;
   border-radius: 12rpx;
-  background: #e8eaee;
+  background: var(--bg-placeholder, #e8eaee);
 }
 
 .feed-cover-empty {
   line-height: 200rpx;
   text-align: center;
-  color: #b6bbc4;
+  color: var(--text-placeholder, #b6bbc4);
   font-size: 24rpx;
 }
 
@@ -179,7 +179,7 @@
 .feed-meta {
   margin-top: 4rpx;
   font-size: 20rpx;
-  color: #8a8f99;
+  color: var(--text-muted, #8a8f99);
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -217,7 +217,7 @@
   width: 48%;
   margin-bottom: 16rpx;
   overflow: hidden;
-  background: #ffffff;
+  background: var(--bg-card, #ffffff);
 }
 
 .diy-button-img {
@@ -228,7 +228,7 @@
 .diy-button-text {
   padding: 12rpx 16rpx;
   font-size: 26rpx;
-  color: #333333;
+  color: var(--text-primary, #333333);
   text-align: center;
 }
 
@@ -236,5 +236,5 @@
   margin: 0 24rpx 16rpx;
   font-size: 30rpx;
   font-weight: 600;
-  color: #1f2329;
+  color: var(--text-primary, #1f2329);
 }

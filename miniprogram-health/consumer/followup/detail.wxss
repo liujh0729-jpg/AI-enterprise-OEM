@@ -22,7 +22,7 @@
   margin-top: 12rpx;
   padding: 16rpx;
   box-sizing: border-box;
-  background: #f7f8fa;
+  background: var(--bg-input, #f7f8fa);
   border-radius: 12rpx;
   font-size: 28rpx;
 }
@@ -44,7 +44,7 @@
 }
 
 .remove {
-  color: #f5413d;
+  color: var(--danger-text, #e5484d);
   font-size: 24rpx;
 }
 

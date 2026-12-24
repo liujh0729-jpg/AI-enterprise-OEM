@@ -3,9 +3,9 @@
 }
 
 .contact + .contact {
-  border-top: 1rpx solid #f0f1f3;
+  border-top: 1rpx solid var(--border-light, #f0f1f3);
 }
 
 .link {
-  color: #1f6feb;
+  color: var(--brand, #1f6feb);
 }

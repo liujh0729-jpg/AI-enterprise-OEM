@@ -2,7 +2,23 @@
   'use strict'
 
   var LOCALES = window.MarketingLocales || { zh: {}, en: {} }
-  var SEO_PROSPECT_LABELS = { NEW: '新线索', CONTACTED: '已联系', REPLIED: '已回复', WON: '已获得', REJECTED: '已放弃' }
+  // 接口请求默认超时（毫秒）：单次调用可用 api(action, body, { timeoutMs }) 覆盖。
+  var API_TIMEOUT_MS = 120000
+  // 表单字段控件的 id 序号：每个表单实例一个，重绘时保持不变，用于 label/for 与焦点恢复。
+  var FORM_SEQ = 0
+  // 核心兜底文案：locales 文件未收录时通过 hub.text 提供中英文。
+  if (window.__AWBHUB__) {
+    window.__AWBHUB__.text = window.__AWBHUB__.text || {}
+    window.__AWBHUB__.text['error.timeout'] = { zh: '请求超时，请稍后重试', en: 'Request timed out, please retry later' }
+    window.__AWBHUB__.text['error.aborted'] = { zh: '请求已取消', en: 'Request cancelled' }
+  }
+  var SEO_PROSPECT_LABELS = {
+    NEW: 'seo.prospect.status.NEW',
+    CONTACTED: 'seo.prospect.status.CONTACTED',
+    REPLIED: 'seo.prospect.status.REPLIED',
+    WON: 'seo.prospect.status.WON',
+    REJECTED: 'seo.prospect.status.REJECTED'
+  }
   var IS_SETTINGS = window.location.pathname === '/marketing/settings'
   /* ── postMessage 协议 ───────────────────────────────────────
    * 本面板收发的消息名只有这一份表，下面的监听与就绪通知都读它，不手写字面量。
@@ -17,6 +33,24 @@
   }
   // 跨插件消息可打开的自媒体视图：未知 view 一律忽略，不切页面。
   var MARKETING_VIEWS = ['distribution', 'wechat', 'social']
+
+  /* ── 本机记忆（localStorage）──────────────────────────────────
+   * 只存轻量的界面偏好：矩阵导航当前视图、平台芯片、AI 模型。
+   * 隐私模式或禁用存储时读写都可能抛错，统一吞掉，只影响记忆不影响功能。
+   */
+  var HUB_NAV_KEY = 'marketing.hub.nav'
+  var HUB_PLATFORM_KEY = 'marketing.hub.platform'
+  var AI_MODEL_KEY = 'marketing.aiModel'
+  function readStored (key) {
+    try { return window.localStorage.getItem(key) || '' } catch (error) { return '' }
+  }
+  function writeStored (key, value) {
+    try {
+      if (value === undefined || value === null || value === '') window.localStorage.removeItem(key)
+      else window.localStorage.setItem(key, String(value))
+    } catch (error) { /* 隐私模式下只影响记忆 */ }
+  }
+
   var S = {
     locale: 'zh',
     hostTheme: 'dark',
@@ -32,6 +66,8 @@
     skillsPending: false,
     geoView: 'dashboard',
     dashboard: null,
+    // GEO → 落地页简报（融合原「SEO 落地页简报」技能）：关键词 + 页面类型 → 生成简报。
+    geoBrief: { keyword: '', pageType: '落地页', busy: false, result: null, error: '' },
     taskMonitor: null,
     monitorTaskId: 0,
     geoLibraryId: 0,
@@ -137,6 +173,7 @@
     error: '',
     busy: false,
     // 新媒体矩阵运营（CreatorHub 复刻）的子状态：当前导航视图、平台、"收纳空置平台"开关。
+    // 进入时由 hubState() 从本机记忆恢复（仅当值仍在当前导航/平台目录中）。
     hub: { nav: 'overview', platform: 'all', balcony: false }
   }
   var app = document.getElementById('app')
@@ -159,9 +196,14 @@
       pickedModel: pickedModel,
       ensureAiModel: ensureAiModel,
       confirmDialog: confirmDialog,
+      confirmDanger: confirmDanger,
+      openModal: openModal,
+      setHubNav: function (key) { setHubNav(key) },
+      setHubPlatform: function (key) { setHubPlatform(key) },
       toast: toast,
       reportError: reportError,
       downloadText: downloadText,
+      copyText: copyText,
       safeHref: safeHref,
       render: render
     }
@@ -220,22 +262,69 @@
 
   function badge (text, tone) { return h('span', { class: 'badge ' + (tone || 'gray') }, text) }
 
-  async function api (action, body) {
-    var options = body === undefined
+  /**
+   * 营销面板接口调用：统一处理超时、外部取消、错误消息与 guidance。
+   * - api(action)：GET 语义（无 body）；
+   * - api(action, body)：POST JSON；
+   * - api(action, body, { timeoutMs, signal })：timeoutMs 覆盖默认 120 秒超时，signal 可外部取消。
+   * 后端错误响应 { error, guidance } 会把 guidance 拼到 message 后，reportError 一次显示「原因 + 怎么办」。
+   */
+  async function api (action, body, options) {
+    var opts = options || {}
+    var timeoutMs = opts.timeoutMs === undefined || opts.timeoutMs === null ? API_TIMEOUT_MS : Number(opts.timeoutMs)
+    var controller = typeof AbortController !== 'undefined' ? new AbortController() : null
+    var init = body === undefined
       ? {}
       : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }
-    var response = await fetch('/api/marketing/' + action, options)
+    if (controller) init.signal = controller.signal
+    else if (opts.signal) init.signal = opts.signal
+    var timedOut = false
+    var externallyAborted = false
+    var timer = 0
+    var onExternalAbort = function () {
+      externallyAborted = true
+      if (controller) controller.abort()
+    }
+    if (opts.signal) {
+      if (opts.signal.aborted) onExternalAbort()
+      else if (typeof opts.signal.addEventListener === 'function') opts.signal.addEventListener('abort', onExternalAbort)
+    }
+    if (controller && timeoutMs > 0) {
+      timer = setTimeout(function () {
+        timedOut = true
+        controller.abort()
+      }, timeoutMs)
+    }
+    var response
+    try {
+      response = await fetch('/api/marketing/' + action, init)
+    } catch (error) {
+      if (timedOut) throw new Error(t('error.timeout'))
+      if (externallyAborted) throw new Error(t('error.aborted'))
+      throw error
+    } finally {
+      if (timer) clearTimeout(timer)
+      if (opts.signal && typeof opts.signal.removeEventListener === 'function') opts.signal.removeEventListener('abort', onExternalAbort)
+    }
     var data = null
     try { data = await response.json() } catch (error) { data = null }
-    if (!response.ok) throw new Error((data && data.error) || ('HTTP ' + response.status))
+    if (!response.ok) {
+      var message = (data && data.error) || ('HTTP ' + response.status)
+      // guidance：后端给出「怎么办」时的补充说明，附在原因后面一次展示。
+      if (data && data.guidance) message = message + ' ' + data.guidance
+      throw new Error(message)
+    }
     return data
   }
 
   function toast (message, kind) {
     var root = document.getElementById('toast-root')
-    var item = h('div', { class: 'toast ' + (kind || '') }, message)
+    if (!root) return
+    var item = h('div', { class: 'toast ' + (kind || ''), role: kind === 'error' ? 'alert' : 'status' }, message)
+    item.addEventListener('click', function () { item.remove() })
     root.appendChild(item)
-    setTimeout(function () { item.remove() }, 4200)
+    // 错误提示保留更久，并支持点击关闭；普通提示保持原来的 4.2 秒。
+    setTimeout(function () { item.remove() }, kind === 'error' ? 12000 : 4200)
   }
 
   function reportError (prefix, error) {
@@ -250,6 +339,21 @@
     link.download = filename
     link.click()
     setTimeout(function () { URL.revokeObjectURL(url) }, 1000)
+  }
+
+  /** 复制文本到剪贴板：成功统一提示「已复制」，失败或无剪贴板能力时提示错误，不静默。 */
+  function copyText (value) {
+    var text = String(value === null || value === undefined ? '' : value)
+    if (!text) return
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () {
+        toast(t('common.copied'), 'ok')
+      }).catch(function () {
+        toast(t('common.copyFailed'), 'error')
+      })
+    } else {
+      toast(t('common.copyFailed'), 'error')
+    }
   }
 
   function csvCell (value) {
@@ -386,8 +490,8 @@
     S.feature = id
     S.detail = null
     if (id === 'creator-hub') {
-      // 新媒体矩阵运营：进入时拉一次渠道目录（旧数据只在首次进入时读）。
-      if (window.__AWBHUB__ && !S.hub) S.hub = { nav: 'overview', platform: 'all', balcony: false }
+      // 新媒体矩阵运营：首次进入时从本机记忆恢复当前视图与平台芯片（见 hubState）。
+      if (window.__AWBHUB__) hubState()
     } else if (id === 'geo') {
       if (S.projectId) await loadProject()
     } else if (id === 'scrm') {
@@ -677,6 +781,8 @@
           try { await api('objection/push-config', { webhook: input.value }); await loadObjection(); toast(t('obj.wecomSaved'), 'ok'); render() } catch (error) { reportError(t('common.error'), error) }
         } }, t('common.save')),
         wecom.configured ? h('button', { class: 'btn danger', onclick: async function () {
+          var ok = await confirmDialog(t('common.delete'), t('obj.wecomClearConfirm'), { danger: true })
+          if (!ok) return
           try { await api('objection/push-config', { clear: true }); await loadObjection(); toast(t('common.deleted'), 'ok'); render() } catch (error) { reportError(t('common.error'), error) }
         } }, t('common.delete')) : null
       ),
@@ -841,14 +947,13 @@
     return h('button', {
       class: 'btn small', 'data-ai-surface-toggle': kind, title: title,
       onclick: function () {
-        // 双通道：① 通知宿主打开右侧 AI 处理栏（若宿主提供）；
-        // ② 面板内直接打开 AI 助手页，保证任何环境下点击都有可见反应。
-        try { window.parent.postMessage({ type: 'awbotdsh-ai-surface:open', kind: kind, title: title }, window.location.origin) } catch (error) { /* 独立打开面板时没有宿主。 */ }
-        if (S.feature === 'creator-hub') {
-          S.hub = S.hub || { nav: 'overview', platform: 'all', balcony: false }
-          S.hub.nav = 'ai'
-          render()
+        // AI 助手统一由宿主 DSH 的 Agent 承担：通知宿主把本页移入右栏三栏（左：页面，中：对话，右：面板）。
+        // 独立打开面板（没有宿主 iframe）时给出提示，不再在面板内另做一套对话。
+        if (window.parent === window) {
+          toast(t('hub.aiAgentHostOnly'), 'ok')
+          return
         }
+        try { window.parent.postMessage({ type: 'awbotdsh-ai-surface:open', kind: kind, title: title }, window.location.origin) } catch (error) { /* 独立打开面板时没有宿主。 */ }
       },
     }, '✦ AI Agent')
   }
@@ -892,21 +997,23 @@
   // 已迁往创作工作台 / 已平铺为技能卡的功能不再作为主页功能卡出现。
   var HIDDEN_FEATURE_IDS = [SKILLS_FEATURE_ID, 'distribution', 'wechat-mp', 'kol']
   // 长文创作与社媒多平台帖文已并入智慧生态 AI Word/Markdown/HTML/社媒编辑器，不再作为技能卡展示。
-  var HIDDEN_SKILL_KEYS = ['content-blog', 'social-post']
+  // 广告投放文案 A/B、竞品调研提纲：业务价值已迁入本地知识库（方法模板条目），不再作为首页技能卡展示；
+  // SEO 落地页简报：业务价值已融合进「GEO-AI引擎优化 → 落地页简报」页签，不再作为首页技能卡展示。
+  // 这些技能本身仍在 BUILTIN_SKILLS 里，可经工具 / MCP 运行。
+  var HIDDEN_SKILL_KEYS = ['content-blog', 'social-post', 'ads-copy', 'market-research', 'seo-brief']
 
-  // 技能库周边的平铺入口：内容资产、品牌上下文、渠道连接、定时任务。
-  // 渠道连接归触达与客户运营，其余是内容生产的配套工具。
+  // 技能库周边的平铺入口：只剩渠道连接（归触达与客户运营）。
+  // 内容资产、品牌上下文与定时任务已从营销首页移除：
+  // - 内容资产 / 品牌上下文 / 广告投放文案 A/B 的业务价值迁入宿主本地知识库（知识库 → 知识库）；
+  // - 定时任务使用本 DSH 自带的定时任务，不再重复实现。
   var SKILL_TOOL_ENTRIES = [
-    { kind: 'artifacts', nameKey: 'skills.artifacts', descKey: 'skills.artifactsHint', tagKey: 'skills.artifacts', group: 'content' },
-    { kind: 'context', nameKey: 'skills.context', descKey: 'skills.contextHint', tagKey: 'skills.context', group: 'content' },
-    { kind: 'capabilities', nameKey: 'skills.capabilities', descKey: 'skills.capabilitiesHint', tagKey: 'skills.capabilities', group: 'touch' },
-    { kind: 'loops', nameKey: 'skills.loops', descKey: 'skills.loopsHint', tagKey: 'skills.loops', group: 'content' }
+    { kind: 'capabilities', nameKey: 'skills.capabilities', descKey: 'skills.capabilitiesHint', tagKey: 'skills.capabilities', group: 'touch' }
   ]
 
   /** 打开平铺入口：技能 / 工具卡都进入一层详情页（S.detail），不再有第二层页签。 */
   function openSkillTool (kind) {
     // 技能类入口的数据来自技能库。
-    var needsSkills = ['artifacts', 'context', 'capabilities', 'loops'].indexOf(kind) >= 0
+    var needsSkills = ['capabilities'].indexOf(kind) >= 0
     var pending = !S.skillsData && needsSkills ? loadSkills() : Promise.resolve()
     pushDetail({ kind: kind })
     void pending.then(function () { if (S.detail && S.detail.kind === kind) render() })
@@ -1060,7 +1167,7 @@
       geoSummary(),
       h('div', { class: 'tabs' }, [
         ['dashboard', t('geo.dashboard')], ['report', t('geo.report')], ['questions', t('geo.questions')],
-        ['knowledge', t('geo.knowledge')], ['tasks', t('geo.tasks')], ['monitor', t('geo.monitor')],
+        ['knowledge', t('geo.knowledge')], ['brief', t('geo.landingBrief')], ['tasks', t('geo.tasks')], ['monitor', t('geo.monitor')],
         ['batches', t('geo.batches')], ['topics', t('geo.topics')], ['press', t('geo.press')]
       ].map(function (item) {
         return h('button', {
@@ -1090,6 +1197,7 @@
     if (S.geoView === 'batchDetail') return batchDetailView()
     if (S.geoView === 'topics') return topicsView()
     if (S.geoView === 'press') return pressView()
+    if (S.geoView === 'brief') return landingBriefView()
     return h('div')
   }
 
@@ -1185,8 +1293,8 @@
         stat(t('report.mentionRate'), pct(m.mentionRate), prev ? t('report.prev', { value: pct(prev.mentionRate) }) : t('report.firstBaseline')),
         stat(t('report.listRate'), pct(m.listRate), prev ? t('report.prev', { value: pct(prev.listRate) }) : t('report.firstBaseline')),
         stat(t('report.avgRank'), m.avgRank === null ? t('report.noRank') : t('report.rankValue', { value: score(m.avgRank) }), prev && prev.avgRank !== null ? t('report.prev', { value: t('report.rankValue', { value: score(prev.avgRank) }) }) : ''),
-        stat(t('report.citationQuality'), score(m.citationQuality), '报告/官网/百科=100，评测/社区=60，无引用=30'),
-        stat(t('report.samples'), m.total + ' ' + t('unit.items'), '点名 ' + m.mentioned + ' · 负面 ' + m.negative)
+        stat(t('report.citationQuality'), score(m.citationQuality), t('report.citationQualityHint')),
+        stat(t('report.samples'), m.total + ' ' + t('unit.items'), t('report.samplesHint', { mentioned: m.mentioned, negative: m.negative }))
       ),
       h('h3', { class: 'section-title' }, t('report.platformTable')),
       table([
@@ -1245,31 +1353,33 @@
     if (!report || !report.current) return ''
     var m = report.metrics
     var lines = [
-      '# GEO 效果报告 · ' + report.project.brand,
+      t('report.md.title', { brand: report.project.brand }),
       '',
-      '- 采集批次：' + report.current.periodLabel,
-      '- 回答样本：' + m.total + ' 条（点名 ' + m.mentioned + ' 条）',
+      t('report.md.batchLine', { period: report.current.periodLabel }),
+      t('report.md.sampleLine', { total: m.total, mentioned: m.mentioned }),
       '',
-      '## 核心指标',
-      '- 曝光效果分数：' + score(m.exposureScore) + '（' + m.tier + '）',
-      '- 提及率：' + pct(m.mentionRate),
-      '- 上榜率：' + pct(m.listRate),
-      '- 平均排名：' + (m.avgRank === null ? '无上榜样本' : '第 ' + score(m.avgRank) + ' 位'),
-      '- 引用质量得分：' + score(m.citationQuality),
-      '- 负面提及率：' + pct(m.negativeRate),
+      t('report.md.coreMetrics'),
+      t('report.md.exposure', { score: score(m.exposureScore), tier: m.tier }),
+      t('report.md.mentionRate', { value: pct(m.mentionRate) }),
+      t('report.md.listRate', { value: pct(m.listRate) }),
+      t('report.md.avgRank', {
+        value: m.avgRank === null ? t('report.md.avgRankNone') : t('report.md.avgRankValue', { value: score(m.avgRank) }),
+      }),
+      t('report.md.citationQuality', { value: score(m.citationQuality) }),
+      t('report.md.negativeRate', { value: pct(m.negativeRate) }),
       '',
-      '## 结论摘要'
+      t('report.md.summary')
     ]
     ;(report.summary || []).forEach(function (line, index) { lines.push((index + 1) + '. ' + line) })
-    lines.push('', '## 分平台摘要', '| 平台 | 回答条数 | 点名条数 | 上榜条数 | 平均排名 | 主要引用题材 |', '| --- | --- | --- | --- | --- | --- |')
+    lines.push('', t('report.md.platformTable'), t('report.md.platformHeader'), t('report.md.sep'))
     ;(report.platforms || []).forEach(function (row) {
       lines.push('| ' + row.platform + ' | ' + row.total + ' | ' + row.mentioned + ' | ' + row.listed + ' | ' + (row.avgRank === null ? '—' : score(row.avgRank)) + ' | ' + row.topCitation + ' |')
     })
-    lines.push('', '## 可见度缺口与机会点', '| 优先级 | 缺口类型 | 监控问题 | 缺口说明 | 建议内容形态 |', '| --- | --- | --- | --- | --- |')
+    lines.push('', t('report.md.gaps'), t('report.md.gapsHeader'), t('report.md.gapsSep'))
     if ((report.gaps || []).length) {
       report.gaps.forEach(function (row) { lines.push('| ' + row.priority + ' | ' + row.gapType + ' | ' + row.text + ' | ' + row.detail + ' | ' + row.suggestForm + ' |') })
-    } else lines.push('| — | — | — | 本轮未发现明显缺口 | — |')
-    lines.push('', '## 下一步动作清单', '| 优先级 | 动作 | 负责角色 | 建议时限 |', '| --- | --- | --- | --- |')
+    } else lines.push(t('report.md.noGapsRow'))
+    lines.push('', t('report.md.actions'), t('report.md.actionsHeader'), t('report.md.actionsSep'))
     ;(report.actions || []).forEach(function (row) { lines.push('| ' + row.priority + ' | ' + row.action + ' | ' + row.owner + ' | ' + row.due + ' |') })
     return lines.join('\n')
   }
@@ -1304,12 +1414,12 @@
       title: project ? t('geo.projectSettings') : t('geo.newProject'),
       submitText: t('common.save'),
       fields: [
-        { name: 'brand', label: '品牌名称 *', value: project ? project.brand : '', required: true },
-        { name: 'brand_aliases', label: '品牌别名（逗号分隔）', value: project ? project.brandAliases : '' },
-        { name: 'industry', label: '所属行业', value: project ? project.industry : '' },
-        { name: 'competitors', label: '竞品名称（逗号分隔）', value: project ? (project.competitors || []).join(',') : '' },
-        { name: 'platforms', label: '监控平台', type: 'multiselect', value: project ? project.platforms : (meta.platforms || []), options: (meta.platforms || []).map(function (item) { return { value: item, label: item } }) },
-        { name: 'note', label: '备注', type: 'textarea', value: project ? project.note : '' }
+        { name: 'brand', label: t('geo.projectBrand'), value: project ? project.brand : '', required: true },
+        { name: 'brand_aliases', label: t('geo.projectBrandAliases'), value: project ? project.brandAliases : '' },
+        { name: 'industry', label: t('geo.projectIndustry'), value: project ? project.industry : '' },
+        { name: 'competitors', label: t('geo.projectCompetitors'), value: project ? (project.competitors || []).join(',') : '' },
+        { name: 'platforms', label: t('geo.projectPlatforms'), type: 'multiselect', value: project ? project.platforms : (meta.platforms || []), options: (meta.platforms || []).map(function (item) { return { value: item, label: item } }) },
+        { name: 'note', label: t('geo.projectNote'), type: 'textarea', value: project ? project.note : '' }
       ],
       onSubmit: async function (values) {
         if (project) await api('project/update', Object.assign({ id: project.id }, values))
@@ -1328,7 +1438,7 @@
   async function deleteProject () {
     var project = S.projectData && S.projectData.project
     if (!project) return
-    var ok = await confirmDialog(t('confirm.deleteTitle'), '确认删除项目「' + project.brand + '」？其问题、批次、观测与选题一并删除，且不可恢复。')
+    var ok = await confirmDialog(t('confirm.deleteTitle'), t('geo.deleteProjectConfirm', { brand: project.brand }), { confirmLabel: t('common.delete'), danger: true })
     if (!ok) return
     try {
       await api('project/delete', { id: project.id })
@@ -1914,7 +2024,7 @@
       await api('question/batch', {
         projectId: S.projectId,
         libraryId: d.libraryId || 0,
-        libraryName: d.libraryId ? '' : (d.libraryName || (d.keyword ? d.keyword + '问题库' : '蒸馏问题库')),
+        libraryName: d.libraryId ? '' : (d.libraryName || (d.keyword ? t('geo.distillLibraryName', { keyword: d.keyword }) : t('geo.distillLibraryDefault'))),
         keyword: d.keyword,
         companyName: d.company,
         texts: texts
@@ -1988,7 +2098,8 @@
     var retiring = question.status === 'ACTIVE'
     var ok = await confirmDialog(
       retiring ? t('question.retire') : t('question.enable'),
-      t(retiring ? 'question.retireConfirm' : 'question.enableConfirm', { text: question.text })
+      t(retiring ? 'question.retireConfirm' : 'question.enableConfirm', { text: question.text }),
+      { danger: false }
     )
     if (!ok) return
     try {
@@ -2047,7 +2158,7 @@
   }
 
   async function toggleAuto (enabled) {
-    if (enabled && !(await confirmDialog(t('batch.autoEnable'), t('batch.startConfirm')))) return
+    if (enabled && !(await confirmDialog(t('batch.autoEnable'), t('batch.startConfirm'), { danger: false }))) return
     try {
       S.auto = await api('project/auto', { id: S.projectId, enabled: enabled })
       await loadProject()
@@ -2057,7 +2168,7 @@
   }
 
   async function collectNow () {
-    if (!(await confirmDialog(t('batch.collectNow'), t('batch.collectConfirm')))) return
+    if (!(await confirmDialog(t('batch.collectNow'), t('batch.collectConfirm'), { danger: false }))) return
     try {
       S.auto = await api('project/collect', { id: S.projectId })
       toast(t('common.saved'), 'ok')
@@ -2181,7 +2292,7 @@
           class: 'cell-wrap',
           render: function (row) {
             if (!row.answerExcerpt) return '—'
-            return h('details', null, h('summary', { class: 'muted' }, '查看'), h('div', { class: 'excerpt' }, row.answerExcerpt))
+            return h('details', null, h('summary', { class: 'muted' }, t('common.view')), h('div', { class: 'excerpt' }, row.answerExcerpt))
           }
         },
         {
@@ -2258,7 +2369,7 @@
         styleBonus: 0,
         status: 'CANDIDATE',
         blacklisted: false,
-        note: '由「' + gap.gapType + '」缺口生成：' + gap.detail + '（涉及 ' + (gap.platforms || []).join(' / ') + '）'
+        note: t('topic.gapNote', { type: gap.gapType, detail: gap.detail, platforms: (gap.platforms || []).join(' / ') })
       }, true)
     }, 0)
   }
@@ -2358,6 +2469,71 @@
       toast(t('common.deleted'), 'ok')
       render()
     } catch (error) { reportError(t('common.error'), error) }
+  }
+
+  /**
+   * 落地页简报（融合原「SEO 落地页简报」技能 `seo-brief`）：
+   * 目标关键词 + 页面类型 → 调用宿主模型生成简报，结果展示在页内，并自动存入知识库。
+   */
+  function landingBriefView () {
+    var brief = S.geoBrief || (S.geoBrief = { keyword: '', pageType: '落地页', busy: false, result: null, error: '' })
+    var pageTypes = ['产品页', '专题页', '博客', '落地页']
+    var generate = function () {
+      if (brief.busy) return
+      if (!String(brief.keyword || '').trim()) { toast(t('geo.landingBriefNeedKeyword'), 'error'); return }
+      if (!S.aiModel) { toast(t('geo.landingBriefNeedModel'), 'error'); return }
+      brief.busy = true
+      brief.error = ''
+      render()
+      api('skill/run', {
+        skillKey: 'seo-brief',
+        inputs: { keyword: String(brief.keyword).trim(), pageType: brief.pageType || '落地页' },
+        model: S.aiModel
+      }).then(function (result) {
+        brief.result = result && result.artifact ? result.artifact : null
+        loadSkills().catch(function () {})
+      }).catch(function (error) {
+        brief.error = error && error.message ? error.message : String(error)
+        reportError(t('common.error'), error)
+      }).then(function () {
+        brief.busy = false
+        render()
+      })
+    }
+    var result = brief.result
+    return h('div', null,
+      h('div', { class: 'notice' }, t('geo.landingBriefHint')),
+      h('div', { class: 'panel', style: 'margin-top:10px' },
+        h('div', { class: 'form-grid' },
+          h('div', { class: 'field' },
+            h('label', { for: 'geo-brief-keyword' }, t('geo.landingBriefKeyword')),
+            h('input', {
+              id: 'geo-brief-keyword', type: 'text', placeholder: t('geo.landingBriefKeywordPlaceholder'),
+              value: brief.keyword, oninput: function (event) { brief.keyword = event.target.value }
+            })),
+          h('div', { class: 'field' },
+            h('label', { for: 'geo-brief-page-type' }, t('geo.landingBriefPageType')),
+            h('select', { id: 'geo-brief-page-type', value: brief.pageType, onchange: function (event) { brief.pageType = event.target.value } },
+              pageTypes.map(function (type) {
+                return h('option', { value: type, selected: type === (brief.pageType || '落地页') }, type)
+              })))),
+        h('div', { class: 'toolbar', style: 'margin-top:10px' },
+          inlineModelSelect(),
+          h('div', { class: 'spacer' }),
+          h('button', { class: 'btn primary', disabled: brief.busy, onclick: generate },
+            brief.busy ? t('common.loading') : (result ? t('geo.landingBriefRegenerate') : t('geo.landingBriefGenerate')))),
+        brief.error ? h('div', { class: 'notice error', style: 'margin-top:8px' }, brief.error) : null),
+      result
+        ? h('div', { class: 'panel', style: 'margin-top:12px' },
+          h('div', { class: 'toolbar' },
+            h('h3', { style: 'margin:0' }, t('geo.landingBriefResult') + ' · ' + (result.title || '')),
+            h('div', { class: 'spacer' }),
+            h('button', { class: 'btn small', onclick: function () {
+              if (navigator.clipboard) navigator.clipboard.writeText(result.body || '').then(function () { toast(t('geo.landingBriefCopied'), 'ok') }).catch(function (error) { reportError(t('common.error'), error) })
+            } }, t('geo.landingBriefCopy'))),
+          h('pre', { class: 'excerpt', style: 'white-space:pre-wrap;margin-top:8px' }, result.body || ''))
+        : h('div', { class: 'notice', style: 'margin-top:12px' }, t('geo.landingBriefEmpty'))
+    )
   }
 
   function pressView () {
@@ -2561,6 +2737,10 @@
   }
 
   async function saveSerpKey (clear) {
+    if (clear) {
+      var confirmed = await confirmDialog(t('settings.serpClear'), t('settings.serpClearConfirm'), { danger: true })
+      if (!confirmed) return
+    }
     S.serpSaving = true
     try {
       await api('serp/key', clear ? { clear: true } : { key: S.serpKeyInput })
@@ -2691,10 +2871,7 @@
     if (detail.kind === 'form') return detail.options.title || ''
     if (detail.kind === 'skill') return detail.skill.name
     if (detail.kind === 'artifact') return detail.artifact.title || t('skills.artifacts')
-    if (detail.kind === 'artifacts') return t('skills.artifacts')
-    if (detail.kind === 'context') return t('skills.context')
     if (detail.kind === 'capabilities') return t('skills.capabilities')
-    if (detail.kind === 'loops') return t('skills.loops')
     if (detail.kind === 'objection') return detail.row ? (detail.row.customer || t('obj.title')) : t('obj.title')
     if (detail.kind === 'lead' && detail.data) return detail.data.name
     if (detail.kind === 'connection') return detail.row.name
@@ -2719,10 +2896,7 @@
     if (detail.kind === 'skill') return skillRunPage(detail)
     if (detail.kind === 'artifact') return artifactPage(detail)
     if (MIGRATED_VIEWS[detail.kind]) return migratedShell()
-    if (detail.kind === 'artifacts') return skillsArtifactsView()
-    if (detail.kind === 'context') return skillsContextView()
     if (detail.kind === 'capabilities') return capabilitiesView()
-    if (detail.kind === 'loops') return loopsView()
     if (detail.kind === 'objection') return objectionDetailPage(detail)
     if (detail.kind === 'lead') return leadDetailPage(detail)
     if (detail.kind === 'connection') return connectionDetailPage(detail)
@@ -2731,66 +2905,103 @@
     return h('div', { class: 'notice' }, t('common.none'))
   }
 
-  /** 表单字段：页面与页面内的小表单共用同一套控件。 */
-  function formFieldNodes (fields, grid, getters) {
+  /**
+   * 表单字段：页面与页面内的小表单共用同一套控件。
+   * formId 是表单实例编号；控件 id 形如 field-<name>-<formId>，同一表单重绘后不变，
+   * 用于 label/for 关联与渲染后的焦点恢复。每个控件的 input/change 会把最新值写回
+   * field.value，提交失败重绘时表单保留用户已输入的内容。
+   */
+  function formFieldNodes (fields, grid, getters, formId) {
     var values = {}
     ;(fields || []).forEach(function (field) {
       var wrap = h('div', { class: 'field' + (field.full ? ' full' : '') })
       // collapsed：字段收进 <details>，作为「高级」入口，展开前不占版面。
       var host = wrap
+      var labelNode = null
       if (field.collapsed) {
         host = h('details', { class: 'field-details' })
         host.appendChild(h('summary', null, field.label))
         wrap.appendChild(host)
       } else {
-        wrap.appendChild(h('label', null, field.label))
+        labelNode = h('label', null, field.label)
+        wrap.appendChild(labelNode)
       }
+      // 稳定控件 id：字段名去除非标识符字符，加表单实例编号避免不同表单的 id 冲突。
+      var controlId = 'field-' + String(field.name || 'field').replace(/[^A-Za-z0-9_-]/g, '_') + '-' + (formId || '0')
+      var labelTargetId = controlId
       var input
       var getter
+      var writeBack = null
+      var boxes = null
       if (field.type === 'textarea') {
-        input = h('textarea', { placeholder: field.placeholder || '' })
+        input = h('textarea', { id: controlId, placeholder: field.placeholder || '' })
         input.value = field.value === undefined || field.value === null ? '' : String(field.value)
         getter = function () { return input.value }
+        writeBack = function () { field.value = input.value }
       } else if (field.type === 'number') {
-        input = h('input', { type: 'number', placeholder: field.placeholder || '' })
+        input = h('input', { id: controlId, type: 'number', placeholder: field.placeholder || '' })
         if (field.min !== undefined) input.setAttribute('min', String(field.min))
         if (field.max !== undefined) input.setAttribute('max', String(field.max))
         input.value = field.value === undefined || field.value === null ? '' : String(field.value)
         getter = function () { return input.value === '' ? null : Number(input.value) }
+        writeBack = function () { field.value = input.value === '' ? '' : Number(input.value) }
       } else if (field.type === 'select') {
         input = singleSelect(field.options || [], field.value, null)
+        input.id = controlId
         getter = function () { return input.value }
+        writeBack = function () { field.value = input.value }
       } else if (field.type === 'multiselect') {
         var selected = Array.isArray(field.value) ? field.value.map(String) : []
-        var boxes = {}
-        input = h('div', { class: 'check-list' }, (field.options || []).map(function (option) {
-          var box = h('input', { type: 'checkbox', checked: selected.indexOf(option.value) >= 0 })
+        boxes = {}
+        input = h('div', { class: 'check-list', id: controlId }, (field.options || []).map(function (option, index) {
+          var boxId = controlId + '-' + index
+          var box = h('input', { type: 'checkbox', id: boxId, checked: selected.indexOf(String(option.value)) >= 0 })
           boxes[option.value] = box
-          return h('label', { class: 'check' }, box, option.label)
+          return h('label', { class: 'check', for: boxId }, box, option.label)
         }))
         getter = function () {
           return Object.keys(boxes).filter(function (value) { return boxes[value].checked })
         }
+        writeBack = function () {
+          field.value = Object.keys(boxes).filter(function (value) { return boxes[value].checked })
+        }
       } else if (field.type === 'checkbox') {
-        input = h('input', { type: 'checkbox', checked: Boolean(field.value) })
+        input = h('input', { id: controlId, type: 'checkbox', checked: Boolean(field.value) })
         getter = function () { return input.checked }
-        wrap.appendChild(h('label', { class: 'check' }, input, field.placeholder || ''))
-        grid.appendChild(wrap)
-        getters[field.name] = getter
-        return
+        writeBack = function () { field.value = input.checked }
       } else if (field.type === 'custom') {
         // custom：由调用方渲染控件并给出取值函数（例如级联选择器）；重渲染时保留最新值。
         (function (fieldRef) {
-          var host = h('div', null, fieldRef.render ? fieldRef.render() : null)
-          input = host
+          var customHost = h('div', null, fieldRef.render ? fieldRef.render() : null)
+          var inner = customHost.querySelector('input,select,textarea')
+          if (inner) {
+            if (!inner.id) inner.id = controlId
+            labelTargetId = inner.id
+          } else {
+            customHost.id = controlId
+          }
+          input = customHost
           getter = function () { return fieldRef.getter ? fieldRef.getter() : null }
         })(field)
       } else {
-        input = h('input', { type: 'text', placeholder: field.placeholder || '' })
+        input = h('input', { id: controlId, type: 'text', placeholder: field.placeholder || '' })
         input.value = field.value === undefined || field.value === null ? '' : String(field.value)
         getter = function () { return input.value }
+        writeBack = function () { field.value = input.value }
+      }
+      if (labelNode) labelNode.setAttribute('for', labelTargetId)
+      if (writeBack) {
+        if (field.type === 'multiselect') {
+          Object.keys(boxes).forEach(function (key) { boxes[key].addEventListener('change', writeBack) })
+        } else {
+          input.addEventListener('input', writeBack)
+          input.addEventListener('change', writeBack)
+        }
       }
       host.appendChild(input)
+      if (field.type === 'checkbox') {
+        wrap.appendChild(h('label', { class: 'check', for: controlId }, input, field.placeholder || ''))
+      }
       if (field.hint) host.appendChild(h('div', { class: 'hint' }, field.hint))
       grid.appendChild(wrap)
       getters[field.name] = getter
@@ -2810,13 +3021,19 @@
     return { values: values, missing: missing }
   }
 
-  /** 一层表单页：原来的 openForm 弹层改为整页，提交成功回到上一页。错误存在 store 上，重渲染后仍可见。 */
+  /**
+   * 一层表单页：原来的 openForm 弹层改为整页，提交成功回到上一页。错误存在 store 上，重渲染后仍可见。
+   * 表单实例编号存在 store 上，同一表单重绘时控件的 id 保持不变，label/for 与焦点恢复都依赖它。
+   */
   function formPage (options, store) {
     // 由 detailContent 直接调用时，detail 本身就是错误与导航状态的宿主。
     if (!store) store = options
+    if (!store.formId) { FORM_SEQ += 1; store.formId = FORM_SEQ }
     var getters = {}
     var grid = h('div', { class: 'form-grid' })
-    formFieldNodes(options.fields, grid, getters)
+    formFieldNodes(options.fields, grid, getters, store.formId)
+    // Enter 键防误提交：单行 input / select 上按 Enter 不触发任何提交动作（textarea 保留换行）。
+    grid.addEventListener('keydown', onFormGridKeydown)
     var errorBox = store.error
       ? h('div', { class: 'notice error' }, store.error)
       : null
@@ -2848,23 +3065,51 @@
     )
   }
 
+  /** Enter 防误提交：单行 input / select 上按 Enter 不触发提交（textarea 保留换行）。 */
+  function onFormGridKeydown (event) {
+    if (event.key !== 'Enter') return
+    var tag = event.target && event.target.tagName ? String(event.target.tagName).toLowerCase() : ''
+    if (tag === 'input' || tag === 'select') event.preventDefault()
+  }
+
   function openForm (options) {
-    var detail = { kind: 'form', options: options, error: '' }
+    // 每次打开都是新的 detail 与新表单实例：字段回写只发生在本次 options.fields 上，不污染其他表单。
+    FORM_SEQ += 1
+    var detail = { kind: 'form', options: options, error: '', formId: FORM_SEQ }
     pushDetail(detail)
   }
 
-  function confirmDialog (title, message) {
+  function confirmDialog (title, message, options) {
+    var opts = options || {}
     return new Promise(function (resolve) {
       var root = document.getElementById('modal-root')
       clear(root)
+      var settled = false
+      var previous = document.activeElement
       var done = function (value) {
+        if (settled) return
+        settled = true
+        document.removeEventListener('keydown', onKeydown)
         clear(root)
+        if (previous && previous !== document.body && typeof previous.focus === 'function') {
+          try { previous.focus() } catch (error) { /* 旧节点已不在文档中时忽略 */ }
+        }
         resolve(value)
       }
-      var cancel = h('button', { class: 'btn' }, t('common.cancel'))
-      var ok = h('button', { class: 'btn primary' }, t('common.confirm'))
+      // Esc 等价于取消；只在弹窗存在期间监听。
+      var onKeydown = function (event) {
+        if (event.key === 'Escape' || event.key === 'Esc') {
+          event.preventDefault()
+          done(false)
+        }
+      }
+      var danger = opts.danger !== undefined
+        ? opts.danger !== false
+        : /删除|清除|移除|Delete|Clear|Remove/i.test(String(title || ''))
+      var cancel = h('button', { class: 'btn' }, opts.cancelLabel || t('common.cancel'))
+      var ok = h('button', { class: 'btn ' + (danger ? 'danger' : 'primary') }, opts.confirmLabel || (danger ? t('common.delete') : t('common.confirm')))
       var backdrop = h('div', { class: 'modal-backdrop' },
-        h('div', { class: 'modal', style: 'max-width:520px' },
+        h('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true', style: 'max-width:520px' },
           h('h3', null, title),
           h('div', { class: 'confirm-body' }, message),
           h('div', { class: 'modal-actions' }, cancel, ok)
@@ -2873,8 +3118,91 @@
       backdrop.addEventListener('click', function (event) { if (event.target === backdrop) done(false) })
       cancel.addEventListener('click', function () { done(false) })
       ok.addEventListener('click', function () { done(true) })
+      document.addEventListener('keydown', onKeydown)
       root.appendChild(backdrop)
       ok.focus()
+    })
+  }
+
+  /**
+   * 通用弹层：清空 #modal-root 后渲染 .modal-backdrop > .modal（role="dialog"、aria-modal="true"、
+   * tabindex="-1"），支持点击遮罩关闭 / Esc 关闭，关闭时移除 keydown 监听并把焦点还给打开前的元素。
+   * options: { content: DOM 节点, width: CSS 宽度字符串（可选）, style: 追加到 .modal 的样式（可选）, onClose: function（可选） }
+   * 返回 { close: function }。
+   */
+  function openModal (options) {
+    var opts = options || {}
+    var root = document.getElementById('modal-root')
+    if (!root) return { close: function () {} }
+    // 同一时间只保留一个通用弹层：再次打开时先关闭上一个，避免旧的 keydown 监听泄漏。
+    if (activeModalClose) {
+      var previousClose = activeModalClose
+      activeModalClose = null
+      previousClose()
+    }
+    clear(root)
+    var previous = document.activeElement
+    var closed = false
+    var style = [opts.width ? 'width:' + opts.width : '', opts.style || ''].filter(Boolean).join(';')
+    var modal = h('div', {
+      class: 'modal',
+      role: 'dialog',
+      'aria-modal': 'true',
+      tabindex: '-1',
+      style: style || undefined
+    }, opts.content)
+    var backdrop = h('div', { class: 'modal-backdrop' }, modal)
+    var close = function () {
+      if (closed) return
+      closed = true
+      if (activeModalClose === close) activeModalClose = null
+      document.removeEventListener('keydown', onKeydown)
+      clear(root)
+      if (previous && previous !== document.body && typeof previous.focus === 'function') {
+        try { previous.focus() } catch (error) { /* 旧节点已不在文档中时忽略 */ }
+      }
+      if (typeof opts.onClose === 'function') opts.onClose()
+    }
+    // Esc 等价于关闭；只在弹层存在期间监听。
+    var onKeydown = function (event) {
+      if (event.key === 'Escape' || event.key === 'Esc') {
+        event.preventDefault()
+        close()
+      }
+    }
+    backdrop.addEventListener('click', function (event) {
+      if (event.target === backdrop) close()
+    })
+    document.addEventListener('keydown', onKeydown)
+    root.appendChild(backdrop)
+    if (typeof modal.focus === 'function') {
+      try { modal.focus() } catch (error) { /* jsdom 或已移除节点时忽略 */ }
+    }
+    activeModalClose = close
+    return { close: close }
+  }
+  var activeModalClose = null
+
+  /**
+   * 统一的破坏性操作确认：内部走 confirmDialog 的危险样式；用户确认后才执行 onConfirm，
+   * 并把结果原样透传。取消时不调用 onConfirm，Promise resolve(false)。
+   * onConfirm 返回（或抛出）带 unconfirmed 标记的值时视为「待再次确认」，不抛错、原样返回，
+   * 由调用方决定是否继续提示。
+   */
+  function confirmDanger (options) {
+    var opts = options || {}
+    return confirmDialog(opts.title || t('common.confirm'), opts.message || '', {
+      danger: true,
+      confirmLabel: opts.confirmLabel
+    }).then(function (confirmed) {
+      if (!confirmed) return false
+      if (typeof opts.onConfirm !== 'function') return true
+      return Promise.resolve().then(function () { return opts.onConfirm() }).then(function (result) {
+        return result
+      }, function (error) {
+        if (error && error.unconfirmed) return error
+        throw error
+      })
     })
   }
 
@@ -2935,67 +3263,11 @@
   }
 
   async function disconnectCapability (row) {
-    if (!(await confirmDialog(t('skills.disconnect'), t('skills.disconnectConfirm', { name: row.name })))) return
+    if (!(await confirmDialog(t('skills.disconnect'), t('skills.disconnectConfirm', { name: row.name }), { confirmLabel: t('skills.disconnect') }))) return
     try {
       await api('capability/disconnect', { key: row.key })
       await loadSkills()
       toast(t('common.saved'), 'ok')
-      render()
-    } catch (error) { reportError(t('common.error'), error) }
-  }
-
-  function loopsView () {
-    var rows = (S.skillsData && S.skillsData.loops) || []
-    return h('div', null,
-      h('div', { class: 'notice' }, t('skills.loopsHint')),
-      h('div', { class: 'toolbar' },
-        h('div', { class: 'spacer' }),
-        h('button', { class: 'btn primary', onclick: function () { openLoopForm(null) } }, '＋ ' + t('skills.newLoop'))
-      ),
-      rows.length ? table([
-        { title: t('skills.loopName'), key: 'name', class: 'cell-strong' },
-        { title: t('skills.loopSkill'), key: 'skillName' },
-        { title: t('skills.loopCron'), key: 'cron' },
-        { title: t('skills.loopEnabled'), render: function (row) { return row.enabled ? badge(t('skills.enabled'), 'green') : badge(t('skills.disabled'), 'gray') } },
-        {
-          title: t('common.actions'),
-          render: function (row) {
-            return h('div', { class: 'toolbar', style: 'margin:0' },
-              h('button', { class: 'btn small', onclick: function () { openLoopForm(row) } }, t('common.edit')),
-              h('button', { class: 'btn small danger', onclick: function () { void deleteLoop(row) } }, t('common.delete'))
-            )
-          }
-        }
-      ], rows) : h('div', { class: 'notice' }, t('skills.noLoops'))
-    )
-  }
-
-  function openLoopForm (row) {
-    var skills = ((S.skillsData && S.skillsData.skills) || []).map(function (skill) { return { value: skill.key, label: skill.name } })
-    openForm({
-      title: row ? t('common.edit') : t('skills.newLoop'),
-      submitText: t('common.save'),
-      fields: [
-        { name: 'skillKey', label: t('skills.loopSkill'), type: 'select', value: row ? row.skillKey : '', options: skills, required: true },
-        { name: 'name', label: t('skills.loopName'), value: row ? row.name : '', required: true },
-        { name: 'cron', label: t('skills.loopCron'), value: row ? row.cron : '0 9 * * *', required: true, hint: t('skills.loopCronHint') },
-        { name: 'enabled', label: t('skills.loopEnabled'), type: 'checkbox', value: row ? row.enabled : true }
-      ],
-      onSubmit: async function (values) {
-        await api('loop/save', Object.assign({ id: row ? row.id : 0 }, values))
-        await loadSkills()
-        toast(t('common.saved'), 'ok')
-        render()
-      }
-    })
-  }
-
-  async function deleteLoop (row) {
-    if (!(await confirmDialog(t('confirm.deleteTitle'), t('skills.loopDeleteConfirm', { name: row.name })))) return
-    try {
-      await api('loop/delete', { id: row.id })
-      await loadSkills()
-      toast(t('common.deleted'), 'ok')
       render()
     } catch (error) { reportError(t('common.error'), error) }
   }
@@ -3046,10 +3318,6 @@
   }
 
   /** 技能结果：内容资产正文 + 复制 + 配图生成，整页展示。 */
-  function openArtifactPage (artifact) {
-    pushDetail({ kind: 'artifact', artifact: artifact })
-  }
-
   function artifactPage (detail) {
     var artifact = detail.artifact
     var copy = h('button', {
@@ -3101,81 +3369,6 @@
     } catch (error) {
       box.replaceChildren(h('div', { class: 'notice error' }, error && error.message ? error.message : String(error)))
     }
-  }
-
-  function skillsArtifactsView () {
-    var rows = S.skillsData.artifacts || []
-    return h('div', null,
-      h('div', { class: 'notice' }, t('skills.artifactsHint')),
-      rows.length ? table([
-        { title: t('skills.artifactTitle'), key: 'title', class: 'cell-wrap cell-strong' },
-        { title: t('skills.kind'), key: 'kind' },
-        { title: t('skills.createdAt'), render: function (row) { return row.createdAt ? new Date(row.createdAt).toLocaleString() : '—' } },
-        {
-          title: t('common.actions'),
-          class: 'actions-cell',
-          render: function (row) {
-            return h('div', { class: 'toolbar', style: 'margin:0' },
-              h('button', { class: 'btn small', onclick: function () { openArtifactPage(row) } }, t('skills.view')),
-              h('button', { class: 'btn small danger', onclick: function () { void deleteArtifact(row) } }, t('common.delete'))
-            )
-          }
-        }
-      ], rows) : h('div', { class: 'notice' }, t('skills.noArtifacts'))
-    )
-  }
-
-  async function deleteArtifact (row) {
-    if (!(await confirmDialog(t('confirm.deleteTitle'), t('topic.deleteConfirm', { title: row.title })))) return
-    try {
-      await api('artifact/delete', { id: row.id })
-      await loadSkills()
-      toast(t('common.deleted'), 'ok')
-      render()
-    } catch (error) { reportError(t('common.error'), error) }
-  }
-
-  function skillsContextView () {
-    var context = S.skillsData.context || {}
-    return h('div', null,
-      h('div', { class: 'notice' }, t('skills.contextHint')),
-      h('div', { class: 'panel' },
-        h('div', { class: 'form-grid' },
-          contextField(t('skills.brandName'), 'brandName', context.brandName),
-          contextField(t('skills.industry'), 'industry', context.industry),
-          contextField(t('skills.tone'), 'tone', context.tone),
-          contextField(t('skills.positioning'), 'positioning', context.positioning, true),
-          contextField(t('skills.audiences'), 'audiences', (context.audiences || []).join(',')),
-          contextField(t('skills.keywords'), 'keywords', (context.keywords || []).join(',')),
-          contextField(t('skills.competitors'), 'competitors', (context.competitors || []).join(','))
-        ),
-        h('div', { class: 'toolbar', style: 'margin-top:12px' },
-          h('button', {
-            class: 'btn primary',
-            onclick: async function () {
-              var values = {}
-              Array.prototype.forEach.call(document.querySelectorAll('[data-context-field]'), function (input) {
-                values[input.getAttribute('data-context-field')] = input.value
-              })
-              try {
-                await api('skill/context', values)
-                await loadSkills()
-                toast(t('skills.contextSaved'), 'ok')
-                render()
-              } catch (error) { reportError(t('common.error'), error) }
-            }
-          }, t('common.save'))
-        )
-      )
-    )
-  }
-
-  function contextField (label, name, value, textarea) {
-    var input = textarea
-      ? h('textarea', { 'data-context-field': name })
-      : h('input', { type: 'text', 'data-context-field': name })
-    input.value = value || ''
-    return h('div', { class: 'field' + (textarea ? ' full' : '') }, h('label', null, label), input)
   }
 
   function openCustomSkillForm (skill) {
@@ -3402,7 +3595,7 @@
       submitText: t('common.save'),
       fields: [
         { name: 'name', label: t('scrm.welcomeName') + ' *', value: row ? row.name : '', required: true },
-        { name: 'scope', label: t('scrm.scope'), type: 'select', value: row ? row.scope : 'ALL', options: [{ value: 'ALL', label: '全部' }, { value: 'STAFF', label: '按员工' }, { value: 'CHAT', label: '按群聊' }] },
+        { name: 'scope', label: t('scrm.scope'), type: 'select', value: row ? row.scope : 'ALL', options: [{ value: 'ALL', label: t('scrm.scope.all') }, { value: 'STAFF', label: t('scrm.scope.staff') }, { value: 'CHAT', label: t('scrm.scope.chat') }] },
         { name: 'text', label: t('scrm.text'), type: 'textarea', value: row ? row.text : '', full: true }
       ],
       onSubmit: async function (values) {
@@ -3618,6 +3811,7 @@
     var data = S.acqData
     var tabs = [
       ['leads', t('acq.leads')],
+      ['intel', t('hub.leads.title')],
       ['outreach', t('acq.outreach')],
       ['profiles', t('acq.profiles')],
       ['playbooks', t('acq.playbooks')],
@@ -3638,15 +3832,19 @@
       })),
       S.acqView === 'outreach'
         ? acqOutreachView(data)
-        : S.acqView === 'profiles'
-          ? acqProfilesView(data)
-          : S.acqView === 'playbooks'
-            ? acqPlaybooksView(data)
-            : S.acqView === 'followups'
-              ? acqFollowUpsView(data)
-              : S.acqView === 'insights'
-                ? acqInsightsView(data)
-                : acqLeadsView(data)
+        : S.acqView === 'intel'
+          ? (window.__AWBHUB__ && window.__AWBHUB__.renderAcqIntel
+            ? window.__AWBHUB__.renderAcqIntel(window.__AWBHUB__.core)
+            : h('div', { class: 'notice' }, t('common.loading')))
+          : S.acqView === 'profiles'
+            ? acqProfilesView(data)
+            : S.acqView === 'playbooks'
+              ? acqPlaybooksView(data)
+              : S.acqView === 'followups'
+                ? acqFollowUpsView(data)
+                : S.acqView === 'insights'
+                  ? acqInsightsView(data)
+                  : acqLeadsView(data)
     )
   }
 
@@ -3672,16 +3870,88 @@
     )
   }
 
+  /** 顶部平台芯片只在「指挥概览」显示：其它页面用各自页内的平台筛选，不在顶部重复一排按钮。 */
+  var HUB_PLATFORM_SCOPED = { overview: true }
+
+  function hubNavExists (hub, key) {
+    if (!hub || !hub.navItems) return false
+    return hub.navItems().some(function (item) { return item.key === key })
+  }
+
+  function hubPlatformExists (hub, key) {
+    if (key === 'all') return true
+    return Boolean(hub && hub.platform && hub.platform(key))
+  }
+
+  /** 当前导航项在导航树中的位置：分组名、子分组名、条目本身。 */
+  function hubNavLocation (hub, key) {
+    if (hub && hub.locate) return hub.locate(key)
+    if (hub && hub.navItems) {
+      var item = hub.navItems().filter(function (row) { return row.key === key })[0] || null
+      return item ? { group: null, subheader: '', item: item } : null
+    }
+    return null
+  }
+
   /**
-   * 新媒体矩阵运营（CreatorHub 复刻）：左侧导航 + 各平台切换 + 视图区。
+   * 新媒体矩阵的子状态。首次进入时从本机记忆恢复（当前视图与平台芯片），
+   * 值不在当前导航/平台目录中时回落到默认（overview / 全平台）。
+   */
+  function hubState () {
+    var hub = window.__AWBHUB__
+    if (!S.hub) S.hub = { nav: 'overview', platform: 'all', balcony: false }
+    // 只在本次会话首次需要矩阵状态时恢复；之后以内存中的当前值为准（视图内跳转直接改 S.hub）。
+    if (!S.hub.restored) {
+      S.hub.restored = true
+      var nav = readStored(HUB_NAV_KEY)
+      var platform = readStored(HUB_PLATFORM_KEY)
+      if (nav && !hubNavExists(hub, nav)) writeStored(HUB_NAV_KEY, '')
+      if (platform && !hubPlatformExists(hub, platform)) writeStored(HUB_PLATFORM_KEY, '')
+      S.hub.nav = hubNavExists(hub, nav) ? nav : 'overview'
+      S.hub.platform = hubPlatformExists(hub, platform) ? platform : 'all'
+    }
+    return S.hub
+  }
+
+  /** 切换矩阵导航视图，并写入本机记忆。 */
+  function setHubNav (key) {
+    hubState()
+    S.hub.nav = key
+    writeStored(HUB_NAV_KEY, key)
+    render()
+  }
+
+  /** 切换平台芯片筛选，并写入本机记忆。 */
+  function setHubPlatform (key) {
+    hubState()
+    S.hub.platform = key
+    writeStored(HUB_PLATFORM_KEY, key)
+    render()
+  }
+
+  /** 记住 AI 模型选择：内存状态 + 本机记忆（key 为 marketing.aiModel）。 */
+  function rememberAiModel (value) {
+    S.aiModel = value
+    writeStored(AI_MODEL_KEY, value)
+    return S.aiModel
+  }
+
+  /**
+   * 新媒体矩阵运营（CreatorHub 复刻）：左侧导航 + 平台芯片（仅指挥概览）+ 视图区。
    * 视图由 hub-*.js 模块通过 window.__AWBHUB__.register(key, render) 提供；
    * 导航与平台目录来自 panel/hub-core.js。未注册的视图显示占位说明。
    */
   function creatorHubShell () {
     var hub = window.__AWBHUB__
     if (!hub) return h('main', { class: 'page' }, h('div', { class: 'notice' }, t('hub.loading')))
-    if (!S.hub) S.hub = { nav: 'overview', platform: 'all', balcony: false }
-    var platform = hub.platform(S.hub.platform)
+    var hubSt = hubState()
+    // 记住的视图若已从导航中移除，回落到默认并清掉过期记忆。
+    if (!hubNavExists(hub, hubSt.nav)) { hubSt.nav = 'overview'; writeStored(HUB_NAV_KEY, '') }
+    if (!hubPlatformExists(hub, hubSt.platform)) { hubSt.platform = 'all'; writeStored(HUB_PLATFORM_KEY, '') }
+    var scoped = Boolean(HUB_PLATFORM_SCOPED[hubSt.nav])
+    var activePlatform = scoped ? hubSt.platform : ''
+    var platform = scoped ? hub.platform(activePlatform) : null
+    var currentNav = hubNavLocation(hub, hubSt.nav)
     var visibleGroups = hub.NAV_GROUPS.map(function (group) {
       var items = group.items.filter(function (item) {
         return S.hub.balcony ? true : true
@@ -3689,40 +3959,69 @@
       return { group: group, items: items }
     })
     var switchPlatform = function (key) {
-      S.hub.platform = key
-      render()
+      setHubPlatform(key)
     }
     var chips = [{ key: 'all', label: t('hub.allPlatforms') }].concat(hub.PLATFORMS.map(function (item) { return { key: item.key, label: item.label } }))
+    // 导航条目的显示文案：有 labelKey 时按当前语言翻译，否则回退到中文 label。
+    var labelOf = function (entry) {
+      if (!entry) return ''
+      return entry.labelKey ? t(entry.labelKey) : (entry.label || '')
+    }
+    // 面包屑：分组名 › 视图名 › 平台名（平台只在支持平台筛选的视图显示）。
+    var breadcrumbParts = []
+    if (currentNav && currentNav.group && (currentNav.group.labelKey || currentNav.group.label)) breadcrumbParts.push(labelOf(currentNav.group))
+    if (currentNav && currentNav.item) breadcrumbParts.push(labelOf(currentNav.item))
+    if (platform) breadcrumbParts.push(platform.label)
+    var breadcrumbText = breadcrumbParts.length ? breadcrumbParts.join(' › ') : t('hub.allMatrix')
+    var modelOptions = aiModelOptions()
+    // AI 模型条：面板有模型时给下拉，否则只给「未配置模型」提示；只占一行，不抢主内容。
+    var aiModelBar = h('div', { class: 'hub-ai-model ai-model', style: 'margin:0 0 8px' },
+      h('span', null, t('ai.model')),
+      modelOptions.length
+        ? singleSelect(modelOptions, S.aiModel, function (value) { rememberAiModel(value); render() })
+        : h('span', { class: 'muted' }, t('ai.modelMissing'))
+    )
     return h('main', { class: 'page hub-page' },
       h('div', { class: 'hub-shell', style: 'display:flex;gap:20px;align-items:flex-start' },
         // 左侧导航
-        h('aside', { class: 'hub-nav', style: 'min-width:210px;max-width:210px;flex:0 0 210px;position:sticky;top:16px' },
+        h('aside', { class: 'hub-nav', 'aria-label': t('hub.allMatrix'), style: 'min-width:210px;max-width:210px;flex:0 0 210px;position:sticky;top:16px' },
           visibleGroups.map(function (entry) {
             return h('div', { style: 'margin-bottom:14px' },
-              entry.group.label ? h('div', { class: 'muted', style: 'padding:4px 8px;font-size:12px;letter-spacing:.02em' }, entry.group.label) : null,
+              entry.group.label ? h('div', { class: 'muted', style: 'padding:4px 8px;font-size:12px;letter-spacing:.02em' }, labelOf(entry.group)) : null,
               entry.items.map(function (item) {
+                if (item.type === 'subheader') {
+                  return h('div', { class: 'hub-nav-subheader muted', style: 'padding:6px 8px 2px;font-size:11px;font-weight:600;letter-spacing:.04em;opacity:.8' }, t(item.label || ''))
+                }
+                var active = hubSt.nav === item.key
+                var itemLabel = labelOf(item)
                 return h('button', {
-                  class: 'btn' + (S.hub.nav === item.key ? ' primary' : ''),
+                  class: 'btn' + (active ? ' primary' : ''),
+                  title: itemLabel,
+                  'aria-current': active ? 'page' : undefined,
                   style: 'display:flex;width:100%;justify-content:space-between;align-items:center;margin:2px 0;text-align:left',
-                  onclick: function () { S.hub.nav = item.key; render() }
-                }, h('span', null, (item.icon ? item.icon + ' ' : '') + item.label), item.badge ? h('span', { class: 'muted' }, item.badge) : null)
+                  onclick: function () { setHubNav(item.key) }
+                }, h('span', null, (item.icon ? item.icon + ' ' : '') + itemLabel), item.badge ? h('span', { class: 'muted' }, item.badge) : null)
               })
             )
           })
         ),
         // 右侧主区
         h('div', { style: 'flex:1;min-width:0' },
-          h('div', { class: 'toolbar', style: 'flex-wrap:wrap;gap:6px;margin:0 0 4px' },
-            chips.map(function (chip) {
-              return h('button', {
-                class: 'pill' + (S.hub.platform === chip.key ? ' active' : ''),
-                style: S.hub.platform === chip.key && platform ? 'outline:2px solid ' + platform.color : '',
-                onclick: function () { switchPlatform(chip.key) }
-              }, chip.label + (chip.key === 'all' ? ' · ' + hub.PLATFORMS.length : ''))
-            })
-          ),
-          h('div', { class: 'hub-breadcrumb muted', style: 'margin:8px 0 12px;font-size:12px' }, t('hub.allMatrix') + (platform ? ' · ' + platform.label : '')),
-          h('div', { class: 'hub-view' }, hub.render(S.hub.nav, { S: S, platform: S.hub.platform }))
+          scoped
+            ? h('div', { class: 'toolbar', style: 'flex-wrap:wrap;gap:6px;margin:0 0 4px' },
+              chips.map(function (chip) {
+                return h('button', {
+                  class: 'pill' + (hubSt.platform === chip.key ? ' active' : ''),
+                  'aria-pressed': hubSt.platform === chip.key ? 'true' : 'false',
+                  style: hubSt.platform === chip.key && platform ? 'outline:2px solid ' + platform.color : '',
+                  onclick: function () { switchPlatform(chip.key) }
+                }, chip.label + (chip.key === 'all' ? ' · ' + hub.PLATFORMS.length : ''))
+              })
+            )
+            : null,
+          h('div', { class: 'hub-breadcrumb muted', 'aria-label': t('hub.allMatrix'), style: 'margin:8px 0 12px;font-size:12px' }, breadcrumbText),
+          aiModelBar,
+          h('div', { class: 'hub-view' }, hub.render(hubSt.nav, { S: S, platform: activePlatform }))
         )
       )
     )
@@ -3742,12 +4041,18 @@
     var pick = S.acqChannelPick
     var catalog = S.acqCatalog || { groups: [], channels: [] }
     var root = h('div', { class: 'panel', style: 'margin:8px 0' })
+    var searchRef = null
     var draw = function () {
+      // 局部重绘会替换搜索框：先记住焦点与光标位置，绘完再恢复，避免输入时失焦。
+      var active = document.activeElement
+      var refocus = Boolean(active && active === searchRef)
+      var caret = refocus && typeof active.selectionStart === 'number' ? active.selectionStart : null
       clear(root)
+      searchRef = null
       var regionGroups = (catalog.groups || []).filter(function (item) { return item.region === pick.region })
       var groups = regionGroups.length ? regionGroups[0].groups : []
       if (!pick.group && groups.length) pick.group = groups[0].key
-      var kw = pick.keyword.toLowerCase()
+      var kw = String(pick.keyword || '').trim().toLowerCase()
       var platforms = (catalog.channels || []).filter(function (channel) {
         if (kw) return (channel.label + ' ' + channel.key).toLowerCase().indexOf(kw) >= 0
         return channel.region === pick.region && channel.group === pick.group
@@ -3762,17 +4067,20 @@
         else pick.selected.push(key)
         draw()
       }
+      var search = h('input', {
+        type: 'search',
+        placeholder: t('acq.channelSearch'),
+        value: pick.keyword,
+        'aria-label': t('acq.channelSearch'),
+        style: 'min-width:180px',
+        oninput: function (event) { pick.keyword = event.target.value; draw() }
+      })
+      searchRef = search
       root.appendChild(h('div', { class: 'toolbar' },
         h('button', { class: 'tab' + (pick.region === 'cn' ? ' active' : ''), onclick: function () { pick.region = 'cn'; pick.group = ''; pick.keyword = ''; draw() } }, t('acq.regionCn')),
         h('button', { class: 'tab' + (pick.region === 'intl' ? ' active' : ''), onclick: function () { pick.region = 'intl'; pick.group = ''; pick.keyword = ''; draw() } }, t('acq.regionIntl')),
         h('div', { class: 'spacer' }),
-        h('input', {
-          type: 'search',
-          placeholder: t('acq.channelSearch'),
-          value: pick.keyword,
-          style: 'min-width:180px',
-          oninput: function (event) { pick.keyword = event.target.value.trim(); draw() }
-        })))
+        search))
       root.appendChild(h('div', { class: 'tabs' }, groups.map(function (group) {
         var count = (catalog.channels || []).filter(function (channel) { return channel.region === pick.region && channel.group === group.key }).length
         return h('button', {
@@ -3786,13 +4094,19 @@
           class: 'pill' + (on ? ' active' : ''),
           style: on ? 'outline:2px solid var(--accent,#3b82f6)' : '',
           onclick: function () { toggle(channel.key) }
-        }, channel.label + (channel.method === 'media' ? ' · 接口' : ''))
+        }, channel.label + (channel.method === 'media' ? t('acq.channelApiSuffix') : ''))
       })))
       root.appendChild(h('div', { class: 'toolbar' },
         h('span', { class: 'muted' }, pick.selected.length ? t('acq.selectedCount', { count: pick.selected.length, list: selectedLabels.join('、') }) : t('acq.selectNone')),
         h('div', { class: 'spacer' }),
         h('button', { class: 'btn small', onclick: function () { platforms.forEach(function (channel) { if (pick.selected.indexOf(channel.key) < 0) pick.selected.push(channel.key) }); draw() } }, t('acq.selectAllGroup')),
         h('button', { class: 'btn small', onclick: function () { pick.selected = []; draw() } }, t('acq.clearSelection'))))
+      if (refocus && searchRef) {
+        searchRef.focus()
+        if (caret !== null && typeof searchRef.setSelectionRange === 'function') {
+          try { searchRef.setSelectionRange(caret, caret) } catch (error) { /* 非文本控件不支持选区设置。 */ }
+        }
+      }
     }
     draw()
     return root
@@ -4068,7 +4382,7 @@
       fields: [
         { name: 'name', label: t('acq.playbookName') + ' *', value: row ? row.name : '', required: true },
         { name: 'goal', label: t('acq.goal'), value: row ? row.goal : '' },
-        { name: 'status', label: t('acq.status'), type: 'select', value: row ? row.status : 'DRAFT', options: [{ value: 'DRAFT', label: '草稿' }, { value: 'PUBLISHED', label: '已发布' }, { value: 'ARCHIVED', label: '已归档' }] },
+        { name: 'status', label: t('acq.status'), type: 'select', value: row ? row.status : 'DRAFT', options: [{ value: 'DRAFT', label: t('acq.status.draft') }, { value: 'PUBLISHED', label: t('acq.status.published') }, { value: 'ARCHIVED', label: t('acq.status.archived') }] },
         { name: 'personaAlias', label: t('acq.personaAlias'), value: row ? row.persona.alias : '' },
         { name: 'personaTone', label: t('acq.personaTone'), value: row ? row.persona.tone : '' },
         { name: 'threshold', label: t('acq.escalationTriggers'), value: row ? row.escalation.triggers.join(',') : '', hint: t('seo.commaHint') }
@@ -4492,7 +4806,10 @@
         { title: t('seo.domain'), key: 'domain', class: 'cell-strong' },
         { title: 'URL', key: 'url', class: 'cell-wrap' },
         { title: t('seo.contactEmail'), key: 'contactEmail' },
-        { title: t('seo.status'), render: function (row) { return badge((SEO_PROSPECT_LABELS[row.status]) || row.status, row.status === 'WON' ? 'green' : row.status === 'REJECTED' ? 'gray' : 'sky') } },
+        { title: t('seo.status'), render: function (row) {
+          var labelKey = SEO_PROSPECT_LABELS[row.status]
+          return badge(labelKey ? t(labelKey) : row.status, row.status === 'WON' ? 'green' : row.status === 'REJECTED' ? 'gray' : 'sky')
+        } },
         { title: t('common.actions'), render: function (row) { return h('div', { class: 'toolbar', style: 'margin:0' }, h('button', { class: 'btn small', onclick: function () { void advanceProspect(row) } }, t('seo.advance')), h('button', { class: 'btn small danger', onclick: function () { void deleteProspect(row) } }, t('common.delete'))) } }
       ], prospects) : h('div', { class: 'notice' }, t('seo.noProspects'))
     )
@@ -4552,7 +4869,7 @@
       runs.length ? runs.map(function (run) {
         var runPages = pages.filter(function (page) { return page.runId === run.id })
         return h('article', { class: 'feature-card', key: run.id, style: 'margin-bottom:12px' },
-          h('h3', null, run.keywordPattern + ' ', badge(run.rowCount + ' 页', 'sky')),
+          h('h3', null, run.keywordPattern + ' ', badge(t('seo.rankPages', { count: run.rowCount }), 'sky')),
           h('p', { class: 'muted' }, new Date(run.createdAt).toLocaleString()),
           h('div', { class: 'tags' }, runPages.slice(0, 8).map(function (page) { return h('span', { class: 'pill', key: page.id }, page.slug) })),
           h('div', { class: 'actions' },
@@ -5220,7 +5537,7 @@
     var id = lead.id
     var outreach = ((data && data.outreach) || []).filter(function (item) { return item.leadId === id })
     var followUps = ((data && data.followUps) || []).filter(function (item) { return item.leadId === id })
-    var scoreModel = singleSelect(aiModelOptions(), S.aiModel, function (value) { S.aiModel = value })
+    var scoreModel = singleSelect(aiModelOptions(), S.aiModel, function (value) { rememberAiModel(value) })
     var scoreButton = h('button', {
       class: 'btn',
       onclick: async function () {
@@ -5942,10 +6259,10 @@
       modelCatalog: { providers: [] },
       counts: { materials: 0, assets: 0, records: 0 },
       publishStatuses: [
-        { value: 'draft', label: '草稿' },
-        { value: 'ready', label: '待发布' },
-        { value: 'published', label: '已发布' },
-        { value: 'archived', label: '已归档' }
+        { value: 'draft', label: t('creator.status.draft') },
+        { value: 'ready', label: t('creator.status.ready') },
+        { value: 'published', label: t('creator.status.published') },
+        { value: 'archived', label: t('creator.status.archived') }
       ],
       platforms: []
     }
@@ -6446,16 +6763,16 @@
         singleSelect([
           { value: '', label: t('common.all') },
           { value: 'UPLOAD', label: t('creator.upload') },
-          { value: 'PROJECT', label: '项目素材' },
-          { value: 'CONTENT', label: '内容资产' }
+          { value: 'PROJECT', label: t('creator.source.project') },
+          { value: 'CONTENT', label: t('creator.source.content') }
         ], query.source, function (value) { query.source = value; query.page = 1; void creatorRefresh() }),
         singleSelect([
           { value: '', label: t('common.all') },
-          { value: 'video', label: '视频' },
-          { value: 'audio', label: '音频' },
-          { value: 'image', label: '图片' },
-          { value: 'text', label: '文案' },
-          { value: 'document', label: '文档' }
+          { value: 'video', label: t('creator.kind.video') },
+          { value: 'audio', label: t('creator.kind.audio') },
+          { value: 'image', label: t('creator.kind.image') },
+          { value: 'text', label: t('creator.kind.text') },
+          { value: 'document', label: t('creator.kind.document') }
         ], query.kind, function (value) { query.kind = value; query.page = 1; void creatorRefresh() }),
         h('input', { type: 'date', value: query.from, onchange: function (event) { query.from = event.target.value; query.page = 1; void creatorRefresh() } }),
         h('input', { type: 'date', value: query.to, onchange: function (event) { query.to = event.target.value; query.page = 1; void creatorRefresh() } }),
@@ -6468,7 +6785,7 @@
           table([
             { title: t('creator.materials'), render: function (row) { return h('div', null, h('div', { class: 'cell-strong' }, row.title), h('div', { class: 'muted' }, row.fileName)) } },
             { title: t('common.all'), render: function (row) { return badge(row.kind, 'sky') } },
-            { title: t('nav.overview'), render: function (row) { return badge(row.textStatus === 'READY' ? '有文本' : row.textStatus === 'FAILED' ? '提取失败' : '无文本', row.textStatus === 'READY' ? 'green' : row.textStatus === 'FAILED' ? 'red' : 'gray') } },
+            { title: t('nav.overview'), render: function (row) { return badge(row.textStatus === 'READY' ? t('creator.textStatus.ready') : row.textStatus === 'FAILED' ? t('creator.textStatus.failed') : t('creator.textStatus.none'), row.textStatus === 'READY' ? 'green' : row.textStatus === 'FAILED' ? 'red' : 'gray') } },
             { title: t('common.actions'), class: 'actions-cell', render: function (row) {
               return h('div', { class: 'toolbar' },
                 h('button', { class: 'btn small', onclick: function () { openCreatorMaterial(row) } }, t('creator.preview')))
@@ -6642,7 +6959,35 @@
     )
   }
 
+  /**
+   * 重绘前记录当前焦点（按 id）与光标位置，重绘后若存在同 id 元素则恢复焦点与光标。
+   * 表单控件有稳定 id（field-<name>-<formId>），因此提交失败重绘后不会丢失输入焦点。
+   */
+  function captureFocus () {
+    var active = document.activeElement
+    if (!active || active === document.body || !active.id) return null
+    var snapshot = { id: active.id, start: null, end: null }
+    try {
+      if (typeof active.selectionStart === 'number') {
+        snapshot.start = active.selectionStart
+        snapshot.end = active.selectionEnd
+      }
+    } catch (error) { /* 部分 input 类型不支持 selection */ }
+    return snapshot
+  }
+
+  function restoreFocus (snapshot) {
+    if (!snapshot || !snapshot.id) return
+    var node = document.getElementById(snapshot.id)
+    if (!node || typeof node.focus !== 'function') return
+    try { node.focus({ preventScroll: true }) } catch (error) { node.focus() }
+    if (snapshot.start !== null && snapshot.end !== null && typeof node.setSelectionRange === 'function') {
+      try { node.setSelectionRange(snapshot.start, snapshot.end) } catch (error) { /* 不支持时忽略 */ }
+    }
+  }
+
   function render () {
+    var focusSnapshot = captureFocus()
     applyTheme()
     document.title = t('title')
     clear(app)
@@ -6651,11 +6996,13 @@
       app.appendChild(header())
       app.appendChild(h('main', { class: 'page' },
         S.state ? settingsPageView() : h('div', { class: 'notice' }, t('common.loading'))))
+      restoreFocus(focusSnapshot)
       return
     }
     app.appendChild(header())
     if (S.detail) app.appendChild(detailShell())
     else app.appendChild(S.view === 'feature' ? featureShell() : overview())
+    restoreFocus(focusSnapshot)
   }
 
   function poll () {
@@ -6702,9 +7049,9 @@
     }
   }
 
-  /** 记住本次选择的模型，作为下一个表单的默认值。 */
+  /** 记住本次选择的模型，作为下一个表单的默认值（同时写入本机记忆）。 */
   function pickedModel (values) {
-    if (values && values.model) S.aiModel = values.model
+    if (values && values.model) rememberAiModel(values.model)
     return S.aiModel
   }
 
@@ -6713,7 +7060,7 @@
     var options = aiModelOptions()
     if (!options.length) return h('span', { class: 'muted' }, t('ai.modelMissing'))
     return h('select', {
-      onchange: function (event) { S.aiModel = event.target.value }
+      onchange: function (event) { rememberAiModel(event.target.value) }
     }, options.map(function (option) {
       return h('option', { value: option.value, selected: option.value === S.aiModel }, option.label)
     }))
@@ -6725,6 +7072,15 @@
     var catalog = (S.state && S.state.modelCatalog) || {}
     var pick = settings.parserSelection || catalog.defaultSelection || null
     var options = aiModelOptions()
+    // 先尝试本机记住的模型；不在当前模型目录中（例如模型已下线）时回落到默认并清掉过期记忆。
+    var stored = readStored(AI_MODEL_KEY)
+    if (stored) {
+      if (options.some(function (option) { return option.value === stored })) {
+        S.aiModel = stored
+        return
+      }
+      writeStored(AI_MODEL_KEY, '')
+    }
     if (pick && pick.provider && pick.model) {
       var value = pick.provider + '::' + pick.model
       if (options.some(function (option) { return option.value === value })) {
@@ -6763,8 +7119,7 @@
         h('h2', { text: t('migrated.title') }),
         h('p', { text: t('migrated.desc') })
       ),
-      h('div', { class: 'notice' },
-        S.locale === 'en' ? 'Moved to Daily work → AI Word/Markdown/HTML/Social' : '该功能已迁移到「日常工作 → AI Word/Markdown/HTML/社媒」'),
+      h('div', { class: 'notice' }, t('migrated.movedPage')),
       h('div', { class: 'panel' },
         h('p', { class: 'muted' }, t('migrated.hint')),
         h('div', { class: 'toolbar', style: 'margin-top:12px' },

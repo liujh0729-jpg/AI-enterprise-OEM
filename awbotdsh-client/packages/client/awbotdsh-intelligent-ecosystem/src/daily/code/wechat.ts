@@ -87,7 +87,7 @@ export async function openWechatDevtools (input: {
   return { port, output: tail(output) }
 }
 
-class WxAutomation {
+export class WxAutomation {
   private seq = 0
   private readonly pending = new Map<string, { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: NodeJS.Timeout }>()
   readonly events: Array<Record<string, unknown>> = []
@@ -127,6 +127,42 @@ class WxAutomation {
       this.pending.set(id, { resolve: (value) =>{  resolve(value as Record<string, unknown>) }, reject, timer })
       this.ws.send(JSON.stringify({ id, method, params }))
     })
+  }
+
+  /**
+   * 在模拟器页面里执行一段函数（对应 automator 的 miniProgram.evaluate）：
+   * 函数体在页面 JS 环境运行，返回可 JSON 序列化的值。用于注入 wx.request 探针、读取界面状态。
+   * @param fn - 要在页面里执行的函数；不能引用闭包变量，参数由 args 传入。
+   * @param args - 传给 fn 的参数，必须可 JSON 序列化。
+   */
+  async evaluate<T = unknown> (fn: (...params: never[]) => T, ...args: unknown[]): Promise<T> {
+    const source = `(${fn.toString()}).apply(null, ${JSON.stringify(args)})`
+    const result = await this.call('App.callWxMethod', { method: 'evaluate', args: [{ source }] }, 30_000)
+    return result.result as T
+  }
+
+  /**
+   * 通过选择器取页面元素（对应 automator 的 page.$）：返回元素引用与它的文本。
+   * @param selector - WXML 选择器，如 `#submit`、`.item`、`view[data-id="1"]`。
+   */
+  async query (selector: string): Promise<{ selector: string; text: string } | null> {
+    const element = await this.call('Page.getElement', { selector }, 15_000).catch(() => null)
+    if (!element) return null
+    return { selector, text: str(element.text) }
+  }
+
+  /**
+   * 对页面元素执行一次操作（对应 automator 的 element.tap / input / longpress）。
+   * @param selector - 元素选择器。
+   * @param action - tap 点按、longpress 长按、input 输入文字。
+   * @param value - input 时写入的文字。
+   */
+  async actOn (selector: string, action: 'tap' | 'longpress' | 'input', value?: string): Promise<void> {
+    await this.call('Page.triggerElementAction', {
+      selector,
+      action,
+      ...(value === undefined ? {} : { value }),
+    }, 20_000)
   }
 
   listen (ms: number): Promise<void> {

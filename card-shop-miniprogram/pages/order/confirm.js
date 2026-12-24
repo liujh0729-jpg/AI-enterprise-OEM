@@ -21,6 +21,7 @@ Page({
     agreed: false,
     loading: true,
     submitting: false,
+    created: false,
     error: "",
     payState: "",
   },
@@ -175,7 +176,7 @@ Page({
   },
 
   submit() {
-    if (this.data.submitting || !this.data.goods) return;
+    if (this.data.submitting || this.data.created || !this.data.goods) return;
     if (!this.validate()) return;
     const goods = this.data.goods;
     this.setData({ submitting: true });
@@ -191,7 +192,7 @@ Page({
         agreed: this.data.agreed,
       })
       .then((data) => {
-        this.setData({ submitting: false });
+        this.setData({ submitting: false, created: true });
         const contact = String(this.data.contact || "").trim();
         session.setContact(data.orderNo, contact);
         getApp().globalData.payDraft = {
@@ -205,7 +206,7 @@ Page({
           message: data.message,
         };
         if (data.payEnabled && data.payParams) {
-          wx.navigateTo({
+          wx.redirectTo({
             url: "/pages/order/pay?orderNo=" + data.orderNo,
           });
           return;

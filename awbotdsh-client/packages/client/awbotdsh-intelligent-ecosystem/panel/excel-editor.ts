@@ -23,6 +23,13 @@ if (!(window as any).AwbotdshInsightExcelEditor) (function () {
     var formatTime = kit.formatTime
     var render = kit.render
     var showModal = kit.showModal
+    var confirmDialog = kit.confirmDialog
+
+    /** 是否在右栏「AI 处理」页面里：Agent 工具改完工作簿后据此自动刷新。 */
+    var IN_AI_SIDE = (function () {
+      try { return new URLSearchParams(window.location.search).get('aiSurface') === 'side' } catch (error) { return false }
+    })()
+    var SIDE_REFRESH_MS = 3000
 
     /** 共享图标：图标库未加载时退回原字符/文案，保证脚本单独可用。 */
     function iconOr (name: string, fallback: string): any {
@@ -102,10 +109,10 @@ if (!(window as any).AwbotdshInsightExcelEditor) (function () {
      * 把当前工作簿导出到会话工作区并交给原生 Office 编辑器打开。
      * 原生修改保存在工作区文件里，不回写本插件的模型，因此要单独提示。
      */
-    function openNative (): void {
+    async function openNative (): Promise<void> {
       if (!D.book) return
       if (!D.sessionId) { toast(t('xls2.syncNeedSession'), 'error'); return }
-      if (!window.confirm(t('xls2.nativeConfirm'))) return
+      if (!(await confirmDialog(t('xls2.nativeConfirm'), { confirmLabel: t('common.actionOverwrite') }))) return
       D.busy = true
       render()
       kit.api('export-to-workspace', { sessionId: D.sessionId, what: 'excel', id: D.book.id }).then(function () {
@@ -147,8 +154,11 @@ if (!(window as any).AwbotdshInsightExcelEditor) (function () {
 
     /* ------------------------------------------------------------ 通用 */
 
+    /** 错误提示统一格式：消息 + 服务端给的可行动建议（guidance）。 */
     function errorText (error: any): string {
-      return error && error.message ? String(error.message) : String(error)
+      var message = error && error.message ? String(error.message) : String(error)
+      var guidance = error && error.guidance ? String(error.guidance) : ''
+      return guidance && message.indexOf(guidance) < 0 ? message + ' ' + guidance : message
     }
 
     function notice (): any {
@@ -156,6 +166,7 @@ if (!(window as any).AwbotdshInsightExcelEditor) (function () {
       return h('div', { class: 'notice error has-actions', role: 'alert' },
         h('div', { class: 'notice-text' }, D.error),
         h('div', { class: 'notice-actions' },
+          D.book ? h('button', { class: 'btn small', onclick: function () { D.error = ''; openExcel(D.book.id) } }, t('common.retry')) : null,
           h('button', { class: 'btn small ghost', 'aria-label': t('common.close'), onclick: function () { D.error = ''; render() } }, '×')))
     }
 
@@ -293,8 +304,8 @@ if (!(window as any).AwbotdshInsightExcelEditor) (function () {
       })
     }
 
-    function removeProject (row: any): void {
-      if (!window.confirm(t('xls2.deleteConfirm'))) return
+    async function removeProject (row: any): Promise<void> {
+      if (!(await confirmDialog(t('xls2.deleteConfirm'), { confirmLabel: t('common.delete') }))) return
       api('project/remove', { id: row.id }).then(function () {
         D.projects = null
         render()
@@ -315,6 +326,13 @@ if (!(window as any).AwbotdshInsightExcelEditor) (function () {
         { title: t('common.actions'), render: function (row: any) {
           return h('div', { class: 'xls2-row-actions' },
             h('button', { class: 'btn small', onclick: function () { openExcel(row.id) } }, t('xls2.open')),
+            h('button', { class: 'btn small', onclick: function () { openDefinedNamesDialog() } }, t('xls2.names')),
+            h('button', { class: 'btn small', onclick: function () {
+              var raw = window.prompt(t('xls2.mergeInto'))
+              var otherId = Number(raw)
+              if (!otherId) return
+              api('merge', { id: row.id, otherId: otherId }).then(function () { D.projects = null; render() }).catch(reportError)
+            } }, t('xls2.merge')),
             h('button', { class: 'btn small danger', onclick: function () { removeProject(row) } }, t('common.delete')))
         } },
       ]
@@ -366,11 +384,37 @@ if (!(window as any).AwbotdshInsightExcelEditor) (function () {
         D.book = book
         D.sheet = activeSheetName()
         render()
+        scheduleSideRefresh()
       }).catch(function (error) {
         D.error = errorText(error)
         reportError(error)
         render()
       })
+    }
+
+    /**
+     * 右栏「AI 处理」页面里定时检查当前工作簿是否有外部修改（Agent 通过工具改完后自动刷新）。
+     * 只在右栏、页面可见、没有弹窗、未在编辑单元格且不忙时轮询；比较 updatedAt。
+     */
+    function scheduleSideRefresh (): void {
+      if (!IN_AI_SIDE) return
+      if (D.sideRefreshTimer) clearInterval(D.sideRefreshTimer)
+      D.sideRefreshTimer = setInterval(function () {
+        if (!D.book || D.page !== 'excel-project' || D.busy || D.editing || D.sortState || D.pasteState) return
+        if (document.hidden) return
+        var modalRoot = document.getElementById('modal-root')
+        if (modalRoot && modalRoot.childElementCount > 0) return
+        var bookId = D.book.id
+        var knownUpdatedAt = D.book.updatedAt
+        apiGet('project', { id: bookId }).then(function (fresh: any) {
+          if (!D.book || D.book.id !== bookId || !fresh || !Array.isArray(fresh.sheets)) return
+          if (fresh.updatedAt === knownUpdatedAt) return
+          var sheetName = D.sheet
+          D.book = fresh
+          if (!sheetName || !fresh.sheets.some(function (sheet: any) { return sheet.name === sheetName })) D.sheet = activeSheetName()
+          render()
+        }).catch(function () { /* 轮询失败不打扰用户，下一轮再试。 */ })
+      }, SIDE_REFRESH_MS)
     }
 
     /** 当前活动工作表名：优先 D.sheet，其次工作簿的活动表，最后第一张。 */
@@ -392,6 +436,7 @@ if (!(window as any).AwbotdshInsightExcelEditor) (function () {
     function back (): boolean {
       if (D.page === 'excel-project') {
         commitPending()
+        if (D.sideRefreshTimer) { clearInterval(D.sideRefreshTimer); D.sideRefreshTimer = null }
         D.page = 'excel'
         D.book = null
         D.projects = null
@@ -483,12 +528,12 @@ if (!(window as any).AwbotdshInsightExcelEditor) (function () {
       act('project/sheet/duplicate', { sheet: sheet.name })
     }
 
-    function removeSheet (): void {
+    async function removeSheet (): Promise<void> {
       var sheet = sheetOf()
       var sheets = D.book && Array.isArray(D.book.sheets) ? D.book.sheets : []
       if (!sheet) return
       if (sheets.length <= 1) { toast(t('xls2.sheetLast'), 'error'); return }
-      if (!window.confirm(t('xls2.sheetRemoveConfirm', { name: sheet.name }))) return
+      if (!(await confirmDialog(t('xls2.sheetRemoveConfirm', { name: sheet.name }), { confirmLabel: t('common.delete') }))) return
       act('project/sheet/remove', { sheet: sheet.name }, function () { D.sheet = '' })
     }
 
@@ -619,6 +664,61 @@ if (!(window as any).AwbotdshInsightExcelEditor) (function () {
             }, h('span', { class: 'office-check-code' }, String(issue.path || '')), h('span', null, String(issue.message || '')))
           }), issues.length > 12 ? h('div', { class: 'muted' }, t('xls2.moreChanges', { count: issues.length - 12 })) : null)
           : h('div', { class: 'muted' }, t('office.noIssues')))
+    }
+
+    /** 名称管理器：查看、定义、更新、删除工作簿级名称。 */
+    function openDefinedNamesDialog (): void {
+      if (!D.book) return
+      var book = D.book
+      var names: Record<string, string> = Object.assign({}, book.definedNames || {})
+      var nameInput = h('input', { type: 'text', placeholder: '名称，如 销售额' })
+      var refInput = h('input', { type: 'text', placeholder: '引用，如 销售!$B$2:$B$100 或 =SUM(...)' })
+      var listBox: any = h('div', { class: 'stack' })
+      var drawList = function (): void {
+        listBox.replaceChildren()
+        var entries = Object.entries(names)
+        if (!entries.length) listBox.appendChild(h('div', { class: 'muted' }, t('xls2.noNames')))
+        entries.forEach(function (pair) {
+          listBox.appendChild(h('div', { class: 'row-between' },
+            h('span', null, h('strong', null, pair[0]), ' = ', pair[1]),
+            h('button', {
+              class: 'btn small danger',
+              onclick: function () {
+                api('defined-name', { id: book.id, name: pair[0], ref: '' }).then(function (next: any) {
+                  if (next && next.sheets) D.book = next
+                  delete names[pair[0]]
+                  drawList()
+                  render()
+                }).catch(reportError)
+              },
+            }, t('common.delete'))))
+        })
+      }
+      drawList()
+      showModal(t('xls2.names'), h('div', { class: 'wrd-modal' },
+        h('p', { class: 'muted' }, t('xls2.namesHint')),
+        listBox,
+        h('label', { class: 'field' }, h('span', null, t('xls2.name')), nameInput),
+        h('label', { class: 'field' }, h('span', null, t('xls2.reference')), refInput)), [
+        { label: t('common.close'), kind: 'ghost' },
+        {
+          label: t('common.save'), kind: 'primary',
+          onClick: function (close: () => void) {
+            var name = String(nameInput.value || '').trim()
+            var ref = String(refInput.value || '').trim()
+            if (!name || !ref) { toast(t('xls2.namesHint'), 'error'); return }
+            api('defined-name', { id: book.id, name: name, ref: ref }).then(function (next: any) {
+              if (next && next.sheets) D.book = next
+              names[name] = ref
+              nameInput.value = ''
+              refInput.value = ''
+              drawList()
+              render()
+              close()
+            }).catch(reportError)
+          },
+        },
+      ])
     }
 
     /** 设置单元格格式对话框：字体样式、颜色、对齐、数字格式。 */
@@ -867,13 +967,36 @@ if (!(window as any).AwbotdshInsightExcelEditor) (function () {
       var aggregate = h('select', { class: 'xls2-ribbon-select', 'aria-label': t('xls2.pivotAggregate') },
         ['sum', 'count', 'avg', 'max', 'min'].map(function (item: string) { return h('option', { value: item }, item) }))
       var targetCell = h('input', { type: 'text', class: 'xls2-modal-input', value: 'A1', 'aria-label': t('xls2.pivotTarget') })
-      showModal(t('xls2.pivotTitle'), h('div', { class: 'xls2-modal office-modal-grid' },
+      // 已建透视表：给出刷新（源数据变了重算）与删除入口，避免只能建不能管。
+      // 删除后要关掉弹层才能看到重算结果，所以行内按钮用弹层句柄关闭。
+      var sheet = sheetOf()
+      var existing = sheet && Array.isArray(sheet.pivotTables) ? sheet.pivotTables : []
+      var modalHandle: { close: () => void } = { close: function () {} }
+      var removePivot = function (pivotId: string): void {
+        modalHandle.close()
+        act('project/pivot/remove', { sheet: D.sheet, pivotId: pivotId }, function () { toast(t('xls2.pivotRemoved'), 'ok') })
+      }
+      var existingBox = existing.length
+        ? h('div', { class: 'office-pivot-list' },
+          h('strong', null, t('xls2.pivotExisting')),
+          existing.map(function (pivot: any) {
+            return h('div', { class: 'row-between' },
+              h('span', null, String(pivot.name || pivot.id) + ' · ' + String(pivot.sourceRange || '') + ' → ' + String(pivot.targetSheet || '') + '!' + String(pivot.targetCell || '')),
+              h('div', { class: 'toolbar' },
+                h('button', { class: 'btn small', disabled: D.busy, onclick: function () {
+                  act('project/pivot/refresh', { sheet: D.sheet, pivotId: pivot.id }, function () { toast(t('xls2.pivotRefreshed'), 'ok') })
+                } }, t('xls2.pivotRefresh')),
+                h('button', { class: 'btn small danger', disabled: D.busy, 'data-pivot-remove': pivot.id, onclick: function () { removePivot(pivot.id) } }, t('common.delete'))))
+          }))
+        : null
+      modalHandle = showModal(t('xls2.pivotTitle'), h('div', { class: 'xls2-modal office-modal-grid' },
         field(t('xls2.pivotSourceRange'), sourceRange),
         field(t('xls2.pivotRows'), rows),
         field(t('xls2.pivotColumns'), columns),
         field(t('xls2.pivotValueColumn'), valueColumn),
         field(t('xls2.pivotAggregate'), aggregate),
-        field(t('xls2.pivotTarget'), targetCell)), [
+        field(t('xls2.pivotTarget'), targetCell),
+        existingBox), [
         { label: t('common.cancel'), onClick: function (close: () => void) { close() } },
         { label: t('xls2.pivot'), kind: 'primary', onClick: function (close: () => void) {
           var src = String(sourceRange.value || '').trim().toUpperCase()
@@ -975,6 +1098,24 @@ if (!(window as any).AwbotdshInsightExcelEditor) (function () {
           onclick: function () { D.ribbonTab = id; render() },
         }, t('xls2.tab' + id.charAt(0).toUpperCase() + id.slice(1)))
       }))
+    }
+
+    /**
+     * 点击功能区「AI」：把当前工作簿交给宿主的三栏 AI Agent 并预填提示词。
+     * 独立打开面板（没有宿主）时返回 false，调用方退回页内 AI 助手侧栏。
+     */
+    function askHostAi (): boolean {
+      if (!D.book) { toast(t('xls2.noBook'), 'error'); return true }
+      var prompt = t('xls2.aiAgentPrompt', { title: D.book.title || '', id: D.book.id })
+      if (kit.askAiAgent && kit.askAiAgent({ kind: 'daily-excel', title: t('daily.excelTitle'), prompt: prompt, what: 'excel', id: D.book.id })) return true
+      return false
+    }
+
+    /** 切换页内 AI 助手侧栏。 */
+    function toggleLocalAi (): void {
+      D.aiOpen = !D.aiOpen
+      render()
+      if (D.aiOpen) loadRevisions()
     }
 
     function ribbonButton (label: string, title: string, onclick: () => void, opts?: any): any {
@@ -1109,7 +1250,10 @@ if (!(window as any).AwbotdshInsightExcelEditor) (function () {
         ]))
       }
       groups.push(ribbonGroup(t('xls2.ai'), [
-        ribbonButton('', t('xls2.ai'), function () { D.aiOpen = !D.aiOpen; render(); if (D.aiOpen) loadRevisions() }, { active: D.aiOpen, icon: 'spark', iconFallback: '✦' }),
+        ribbonButton(t('xls2.aiButton'), t('xls2.aiAgentHint'), function () {
+          if (!askHostAi()) toggleLocalAi()
+        }, { icon: 'spark', iconFallback: '' }),
+        ribbonButton(t('xls2.ai'), t('xls2.ai'), toggleLocalAi, { active: D.aiOpen, icon: 'spark', iconFallback: '' }),
         ribbonButton(t('xls2.checkBook'), t('xls2.checkBook'), function () { runExcelCheck() }, { icon: 'calculate', iconFallback: '' }),
       ]))
       return h('div', { class: 'xls2-ribbon-box' }, ribbonTabs(), h('div', { class: 'xls2-ribbon' }, groups))
@@ -1150,7 +1294,7 @@ if (!(window as any).AwbotdshInsightExcelEditor) (function () {
       act('project/widths', { widths: widths }, function () { toast(t('xls2.widthSaved'), 'ok') })
     }
 
-    function sortSelection (direction: 'asc' | 'desc'): void {
+    async function sortSelection (direction: 'asc' | 'desc'): Promise<void> {
       if (!D.book || D.sortState) return
       var range = selectionRange()
       if (range.endRow - range.startRow < 1) { toast(t('xls2.sortNeedsRange'), 'error'); return }
@@ -1186,7 +1330,7 @@ if (!(window as any).AwbotdshInsightExcelEditor) (function () {
         })
       })
       if (!queue.length) { toast(t('xls2.sortNoChange'), 'ok'); return }
-      if (!window.confirm(t('xls2.sortConfirm', { range: rangeText(range), count: queue.length }))) return
+      if (!(await confirmDialog(t('xls2.sortConfirm', { range: rangeText(range), count: queue.length }), { confirmLabel: t('common.actionSort') }))) return
       writeSorted(queue, 0)
     }
 
@@ -1227,10 +1371,10 @@ if (!(window as any).AwbotdshInsightExcelEditor) (function () {
       act('project/row/insert', { at: ref.row, count: 1 })
     }
 
-    function removeRow (): void {
+    async function removeRow (): Promise<void> {
       var range = selectionRange()
       var count = range.endRow - range.startRow + 1
-      if (!window.confirm(t('xls2.removeRowConfirm', { count: count }))) return
+      if (!(await confirmDialog(t('xls2.removeRowConfirm', { count: count }), { confirmLabel: t('common.delete') }))) return
       act('project/row/remove', { at: range.startRow, count: count })
     }
 
@@ -1239,10 +1383,10 @@ if (!(window as any).AwbotdshInsightExcelEditor) (function () {
       act('project/column/insert', { at: ref.column, count: 1 })
     }
 
-    function removeColumn (): void {
+    async function removeColumn (): Promise<void> {
       var range = selectionRange()
       var count = range.endColumn - range.startColumn + 1
-      if (!window.confirm(t('xls2.removeColumnConfirm', { count: count }))) return
+      if (!(await confirmDialog(t('xls2.removeColumnConfirm', { count: count }), { confirmLabel: t('common.delete') }))) return
       act('project/column/remove', { at: range.startColumn, count: count })
     }
 
@@ -1853,7 +1997,7 @@ if (!(window as any).AwbotdshInsightExcelEditor) (function () {
      * 后端 project/range 只能把同一个值写满整片区域，所以多值块只能逐格写；
      * 单值块直接整片提交。逐格写的时候用最新工作簿，并在状态栏报告进度。
      */
-    function pasteBlock (text: string): void {
+    async function pasteBlock (text: string): Promise<void> {
       if (!D.book) return
       var block = parseTsv(text)
       if (!block.length) return
@@ -1873,7 +2017,7 @@ if (!(window as any).AwbotdshInsightExcelEditor) (function () {
       var values = flatten(block)
       var single = values.every(function (value: string) { return value === values[0] })
       // 粘贴会覆盖已有内容：目标区域里有非空单元格时先确认，和桌面表格一致。
-      if (rangeHasContent(target) && !window.confirm(t('xls2.pasteConfirm', { range: targetLabel, count: values.length }))) return
+      if (rangeHasContent(target) && !(await confirmDialog(t('xls2.pasteConfirm', { range: targetLabel, count: values.length }), { confirmLabel: t('common.actionPaste') }))) return
       D.anchor = columnName(target.startColumn) + target.startRow
       if (single) {
         act('project/range', { range: targetLabel, value: values[0] })
@@ -1997,14 +2141,14 @@ if (!(window as any).AwbotdshInsightExcelEditor) (function () {
     }
 
     /** 清空选区内的单元格（UI 只提示，逐个写入太慢时按区域提交）。 */
-    function clearSelection (): void {
+    async function clearSelection (): Promise<void> {
       var range = selectionRange()
       var rangeLabel = rangeText(range)
       if (range.startRow === range.endRow && range.startColumn === range.endColumn) {
         act('project/cell', { cell: rangeLabel, value: '' })
         return
       }
-      if (!window.confirm(t('xls2.clearConfirm', { range: rangeLabel }))) return
+      if (!(await confirmDialog(t('xls2.clearConfirm', { range: rangeLabel }), { confirmLabel: t('common.delete') }))) return
       act('project/range', { range: rangeLabel, value: '' })
     }
 
@@ -2217,7 +2361,7 @@ if (!(window as any).AwbotdshInsightExcelEditor) (function () {
 
     function loadRevisions (): void {
       if (!D.book) return
-      apiGet('project/revisions', { id: D.book.id }).then(function (rows) {
+      api('project/revisions', { id: D.book.id }).then(function (rows) {
         D.revisions = Array.isArray(rows) ? rows : []
         render()
       }).catch(reportError)

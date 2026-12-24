@@ -103,6 +103,32 @@ describe('office MCP tools', () => {
     expect(calls).toEqual(['find:7:total', 'compare:7:8', 'ranges:7:1-2', 'md:7', 'tsv:7', 'jsonl:7', 'insert:7:9:1', 'bytext:7:Chapter'])
   })
 
+  it('dispatches PPT style import/list/remove and master theme colors through MCP', async () => {
+    const calls: string[] = []
+    const daily = {
+      ppt: {
+        styles: () => { calls.push('ppt.styles'); return [{ id: 'custom-demo' }] },
+        importStyleFromPptx: async (input: { bytes: Uint8Array; name?: unknown }) => {
+          calls.push(`ppt.importStyle:${Buffer.from(input.bytes).toString('utf8')}:${String(input.name ?? '')}`)
+          return { style: { id: 'custom-demo' } }
+        },
+        removeStyle: async (id: string) => { calls.push(`ppt.removeStyle:${id}`) },
+        updateMaster: async (id: number, patch: Record<string, unknown>) => { calls.push(`ppt.master:${id}:${JSON.stringify(patch)}`); return { id } },
+      },
+    } as never
+    expect(await callOfficeMcpTool(daily, 'office_ppt_style', { action: 'list' })).toEqual([{ id: 'custom-demo' }])
+    await callOfficeMcpTool(daily, 'office_ppt_style', { action: 'import', base64: Buffer.from('zip-bytes').toString('base64'), name: '模板' })
+    await callOfficeMcpTool(daily, 'office_ppt_style', { action: 'remove', id: 'custom-demo' })
+    await callOfficeMcpTool(daily, 'office_ppt_master', { id: 3, primaryColor: '#123456', textColor: '#abcdef' })
+    expect(calls).toEqual([
+      'ppt.styles',
+      'ppt.importStyle:zip-bytes:模板',
+      'ppt.removeStyle:custom-demo',
+      'ppt.master:3:{"primaryColor":"#123456","textColor":"#abcdef"}',
+    ])
+    await expect(callOfficeMcpTool(daily, 'office_ppt_style', { action: 'import' })).rejects.toThrow('base64')
+  })
+
   it('registers a loopback token-protected bridge route for the builtin MCP worker', () => {
     const routes: Array<Record<string, unknown>> = []
     const effects: Array<() => void> = []

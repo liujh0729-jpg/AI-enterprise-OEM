@@ -34,6 +34,18 @@ export interface CollectedProduct {
   elementTags: string[]
   colors: string[]
   listedAt: string
+  category?: string
+  brand?: string
+  style?: string
+  fabric?: string
+  silhouette?: string
+  pattern?: string
+  craft?: string
+  length?: string
+  sizes?: string[]
+  salesAmount?: number | null
+  favorites?: number | null
+  rating?: number | null
 }
 
 export type CollectedRow = CollectedContent | CollectedProduct
@@ -111,6 +123,16 @@ export function parsePrice(value: unknown): number | null {
         ? 1000
         : 1
   return Math.round(base * multiplier * 100) / 100
+}
+
+/** 评分常见 4.8 / 4.8分 / 98%；只取数字，缺失或非数字返回 null，不猜。 */
+export function parseRate(value: unknown): number | null {
+  if (typeof value === 'number') return Number.isFinite(value) && value >= 0 ? Math.round(value * 100) / 100 : null
+  if (typeof value !== 'string') return null
+  const match = value.replace(/[,，\s]/g, '').match(/^(\d+(?:\.\d+)?)/)
+  if (!match) return null
+  const parsed = Number(match[1])
+  return Number.isFinite(parsed) && parsed >= 0 ? Math.round(parsed * 100) / 100 : null
 }
 
 /** 统一成 ISO 时间；无法识别时留空，让分析按采集时间兜底。 */
@@ -206,6 +228,26 @@ const HEADER_ALIASES: Record<string, string> = {
   '颜色': 'colors',
   '色彩': 'colors',
   '上新时间': 'listedAt',
+  '品类': 'category',
+  '类目': 'category',
+  '品牌': 'brand',
+  '风格': 'style',
+  '面料': 'fabric',
+  '材质': 'fabric',
+  '廓形': 'silhouette',
+  '版型': 'silhouette',
+  '图案': 'pattern',
+  '花型': 'pattern',
+  '工艺': 'craft',
+  '细节': 'craft',
+  '长度': 'length',
+  '衣长': 'length',
+  '尺码': 'sizes',
+  '销售额': 'salesAmount',
+  '成交额': 'salesAmount',
+  '收藏': 'favorites',
+  '收藏数': 'favorites',
+  '评分': 'rating',
 }
 
 function normalizeHeader(value: string): string {
@@ -352,6 +394,18 @@ export function normalizeProductRow(
     elementTags: splitList(pick(row, ['elementTags', 'elements', '元素标签', 'tags', '标签'])),
     colors: splitList(pick(row, ['colors', '颜色', '色彩'])),
     listedAt: normalizeDate(pick(row, ['listedAt', '上新时间', 'publishedAt'])),
+    category: textOf(pick(row, ['category', '品类', '类目']), 120),
+    brand: textOf(pick(row, ['brand', '品牌']), 120),
+    style: textOf(pick(row, ['style', '风格']), 120),
+    fabric: textOf(pick(row, ['fabric', '面料', '材质', 'material']), 120),
+    silhouette: textOf(pick(row, ['silhouette', '廓形', '版型', 'fit']), 120),
+    pattern: textOf(pick(row, ['pattern', '图案', '花型']), 120),
+    craft: textOf(pick(row, ['craft', '工艺', '细节', 'details']), 120),
+    length: textOf(pick(row, ['length', '长度', '衣长']), 120),
+    sizes: splitList(pick(row, ['sizes', '尺码', 'size'])),
+    salesAmount: parsePrice(pick(row, ['salesAmount', '销售额', '成交额'])),
+    favorites: parseCount(pick(row, ['favorites', '收藏', '收藏数'])),
+    rating: parseRate(pick(row, ['rating', '评分', 'score'])),
   }
 }
 
@@ -387,9 +441,10 @@ function extractionPrompt(purpose: InsightPurpose, limit: number): { system: str
   return {
     system: [
       '你负责从公开电商页面文本中抽取商品观测条目。只输出 JSON 数组，不要解释。',
-      '每条字段：title, url, platform, shop, price, sales, reviews, imageUrl, elementTags, colors, listedAt。',
+      '每条字段：title, url, platform, shop, price, sales, reviews, imageUrl, elementTags, colors, listedAt, category, brand, style, fabric, silhouette, pattern, craft, length, sizes, salesAmount, favorites, rating。',
       '规则：只写页面里明确出现的信息；价格、销量、评价数保留页面展示值（可含“万”等单位）；没有的字段省略，不要猜；',
-      'elementTags 是品类/风格/材质等 2-6 个标签；colors 只写 #RRGGBB 或页面明确写出的颜色名；listedAt 用页面可见日期。',
+      'elementTags 是品类/风格/材质等 2-6 个标签；colors 只写 #RRGGBB 或页面明确写出的颜色名；listedAt 用页面可见日期；',
+      'category 为品类/类目，brand 为品牌，style 为风格，fabric 为面料/材质，silhouette 为廓形/版型，pattern 为图案/花型，craft 为工艺/细节，length 为衣长/长度，sizes 为尺码数组，salesAmount 为销售额，favorites 为收藏数，rating 为评分；这些字段只在页面明示时填写，缺失就省略，不要推测。',
       `最多 ${limit} 条。`,
     ].join('\n'),
     user: input => input,

@@ -132,7 +132,7 @@ Page({
         if (!res.confirm) return;
         session.clearToken();
         this.setData({ loggedIn: false, me: {}, identities: [], status: {} });
-        wx.showToast({ title: "已退出", icon: "success" });
+        wx.showToast({ title: "已退出", icon: "none" });
       },
     });
   },

@@ -97,7 +97,7 @@
 - 写命令：`POST /projects`、`PATCH|DELETE /projects/{id}`、`PUT /projects/{id}/canvas`、`PUT /projects/{id}/canvas/configs`、`POST /projects/{id}/generation-runs`、`POST /projects/{id}/artifacts/{artifactId}/bind`、`POST /jobs/{id}/cancel`、`POST /jobs/{id}/resume`（按 Step 检查点恢复，见 §1.3）。
 - 未开放（仍只经旧 `/api/drama` 或尚未实现）：`/projects/{id}/source`、`/episodes`、`/beats`、`GET /jobs`、`/models/{ref}/capabilities`、`GET|PATCH /settings`。
 - 写命令的 `confirm`（§1.2）、`bind`（§1.1）与 `resume`（§1.3）规则以本节及上文为准；`Idempotency-Key` 只在已开放的写路径生效（持久化、24h TTL、同 key 串行）。
-- 冒烟 `scripts/smoke.mjs` 覆盖：v1 列表/详情/任务读取、`DELETE` 缺确认 409、`bind` 非法 slot 400、`resume` 无可恢复 Step 409 + `details.implemented=true`；不覆盖需要密钥的媒体调用。
+- 冒烟 `scripts/smoke.mjs` 覆盖：v1 列表/详情/任务读取、`DELETE` 缺确认 409、`bind` 非法 slot 400、`resume` 无可恢复 Step 409 + `details.implemented=true`；不依赖外部模型的 3D 服装设计内置引擎（`creation_garment` 的 `env` / `templates` / `create` / `simulate` / `export` glb 与 dxf、`catalog3d`，未配置 3D 模型时 `generate3d` 返回 `ok:false` 且错误包含「设置 → 模型」）；不覆盖需要密钥的媒体调用，也不发起真实 3D 模型生成调用。
 
 ## 2. Agent 工具分组
 
@@ -111,10 +111,14 @@ creation_generate   生成任务
 creation_job        任务查询/取消/恢复
 creation_library    素材与产物
 creation_models     模型目录与能力
+creation_stage      3D 场景/摄像机/关键帧（Stage：list/get/create/save/镜头与角色/关键帧/时间轴/plan/delete/export/import_blend/blender_status/generate3d）
+creation_garment    3D 服装设计（内置版型 / 试衣 / PBD 布料模拟 / 导出 / 图片生成 3D：env/templates/catalog3d/list/get/create/save/delete/simulate/export/generate3d）
 creation_tools      工具箱/ComfyUI/VectCut
 ```
 
 结果形状为 `ToolResult`：`taskId?`、`artifactIds`、`warnings`、`resolvedModel`。只返回稳定 ID（`projectId`/`jobId`/`artifactId`），不返回整库状态、settings/凭据或内部路径。旧 `drama_*` 仅作兼容别名，不扩展。`creation_job` 当前只提供 `status` / `cancel`；断点恢复只在 HTTP `POST /jobs/{id}/resume` 开放（§1.3），工具面不额外暴露恢复动作。
+
+3D 服装设计与 3D 导演台的 HTTP 动作（旧 `/api/drama` 边界适配器，见 `src/api/garment-routes.ts` / `src/api/stage-routes.ts`，不新增旧接口）：`GET garment-env` / `garment-templates` / `garment-list` / `garment` / `model3d-catalog`；`POST garment-create` / `garment-save` / `garment-delete` / `garment-simulate` / `garment-export` / `garment-generate3d` / `garment-import-model`；`GET stage-list` / `stage` / `stage-blender`；`POST stage-create` / `stage-save` / `stage-delete` / `stage-export` / `stage-import-blend` / `stage-generate3d`。图片生成 3D 的模型选择遵循 DSH 模型网关：调用方显式 model → 创作设置 `model3dModel`（分类键 `threeD`）→ 宿主 `awbotdshModelDefaults` 的 `threeD` 分类默认 → 平台默认 → 明确报错（不猜模型）。
 
 ## 3. 事件与协议
 

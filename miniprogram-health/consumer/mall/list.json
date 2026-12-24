@@ -1,6 +1,6 @@
 {
   "navigationBarTitleText": "医药商城",
   "enablePullDownRefresh": true,
-  "backgroundTextStyle": "dark",
+  "backgroundTextStyle": "@bgTextStyle",
   "usingComponents": {}
 }

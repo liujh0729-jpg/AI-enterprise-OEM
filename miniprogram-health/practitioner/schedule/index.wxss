@@ -9,7 +9,7 @@
   margin: 0 12rpx 12rpx 0;
   padding: 12rpx 8rpx;
   border-radius: 10rpx;
-  background: #eef3ff;
+  background: var(--brand-soft, #eef3ff);
   text-align: center;
 }
 
@@ -19,36 +19,36 @@
 
 .slot-time {
   font-size: 24rpx;
-  color: #2b5bd7;
+  color: var(--brand-emphasis, #2b5bd7);
 }
 
 .slot-state {
   margin-top: 4rpx;
   font-size: 20rpx;
-  color: #6b8fd8;
+  color: var(--brand-muted, #6b8fd8);
 }
 
 .slot.BOOKED,
 .slot.LOCKED {
-  background: #f0f1f5;
+  background: var(--bg-subtle, #f0f1f5);
 }
 
 .slot.BOOKED .slot-time,
 .slot.LOCKED .slot-time {
-  color: #8a8f99;
+  color: var(--text-tertiary, #8a8f99);
 }
 
 .slot.BLOCKED {
-  background: #fdecec;
+  background: var(--danger-soft, #fdecec);
 }
 
 .slot.BLOCKED .slot-time,
 .slot.BLOCKED .slot-state {
-  color: #f5413d;
+  color: var(--danger-text, #e5484d);
 }
 
 .notice {
-  color: #5c6068;
+  color: var(--text-secondary, #5c6068);
   font-size: 24rpx;
   line-height: 1.7;
 }

@@ -79,7 +79,7 @@ Page({
     api
       .readAllNotifications()
       .then(() => {
-        wx.showToast({ title: "已全部标记", icon: "success" });
+        wx.showToast({ title: "已全部标记", icon: "none" });
         this.reload();
       })
       .catch((error) => auth.showError(error));

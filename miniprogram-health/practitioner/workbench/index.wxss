@@ -2,8 +2,8 @@
   margin: 24rpx;
   padding: 32rpx;
   border-radius: 20rpx;
-  background: linear-gradient(135deg, #1a73e8, #3f8efc);
-  color: #fff;
+  background: linear-gradient(135deg, var(--brand, #1a73e8), #3f8efc);
+  color: var(--text-on-brand, #fff);
 }
 
 .hero-name {
@@ -38,28 +38,28 @@
 .stat-value {
   padding: 20rpx 0;
   border-radius: 14rpx;
-  background: #fff;
+  background: var(--bg-card, #fff);
   text-align: center;
   font-size: 34rpx;
   font-weight: 600;
 }
 
 .stat-value.orange {
-  color: #f59a23;
+  color: var(--star, #f59a23);
 }
 
 .stat-value.red {
-  color: #f5413d;
+  color: var(--danger-text, #e5484d);
 }
 
 .stat-value.blue {
-  color: #1a73e8;
+  color: var(--brand-text, #1a73e8);
 }
 
 .stat-label {
   margin-top: 8rpx;
   text-align: center;
-  color: #8a8f99;
+  color: var(--text-tertiary, #8a8f99);
   font-size: 22rpx;
 }
 
@@ -73,19 +73,19 @@
   margin: 6rpx 8rpx 0 0;
   padding: 4rpx 12rpx;
   border-radius: 8rpx;
-  background: #eef3ff;
-  color: #2b5bd7;
+  background: var(--brand-soft, #eef3ff);
+  color: var(--brand-emphasis, #2b5bd7);
   font-size: 22rpx;
 }
 
 .slot.BOOKED {
-  background: #f0f1f5;
-  color: #8a8f99;
+  background: var(--bg-subtle, #f0f1f5);
+  color: var(--text-tertiary, #8a8f99);
 }
 
 .slot.BLOCKED {
-  background: #fdecec;
-  color: #f5413d;
+  background: var(--danger-soft, #fdecec);
+  color: var(--danger-text, #e5484d);
 }
 
 .nav-card {
@@ -98,7 +98,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 24rpx 0;
-  border-bottom: 1rpx solid #f0f1f5;
+  border-bottom: 1rpx solid var(--border-subtle, #f0f1f5);
 }
 
 .nav:last-child {
@@ -115,7 +115,7 @@
 }
 
 .chevron {
-  color: #c0c4cc;
+  color: var(--text-disabled, #c0c4cc);
   font-size: 36rpx;
 }
 

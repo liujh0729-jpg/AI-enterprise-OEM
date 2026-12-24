@@ -21,16 +21,16 @@ afterEach(() => {
 })
 
 describe('StageEditor 项目 id', () => {
-  it('非契约形状的项目 id（宿主自由文本）也能打开导演台并显示新建入口', () => {
+  it('非契约形状的项目 id（宿主自由文本）也能打开 3D 并显示新建入口', () => {
     const html = render('drama-9f8e7d6c')
-    expect(html).toContain('新建导演台')
+    expect(html).toContain('新建 3D')
     expect(html).not.toContain('先在「影视画布」创建或选择项目')
   })
 
   it('空项目 id 显示空态，提示先创建或选择项目', () => {
     const html = render('')
     expect(html).toContain('先在「影视画布」创建或选择项目')
-    expect(html).not.toContain('新建导演台')
+    expect(html).not.toContain('新建 3D')
   })
 })
 

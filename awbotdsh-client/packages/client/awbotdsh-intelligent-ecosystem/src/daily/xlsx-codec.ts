@@ -686,7 +686,13 @@ export function readXlsx(bytes: Uint8Array): XlsxReadResult {
   if (!sheets.length) throw new Error('工作簿里没有可读的工作表')
 
   const meta: XlsxMeta = { sheetCount: sheets.length, sharedStringCount: table.length, hasMacros }
-  return { sheets, meta }
+  const definedNames: Record<string, string> = {}
+  for (const item of workbook.matchAll(/<definedName\b([^>]*)>([\s\S]*?)<\/definedName>/g)) {
+    const name = attribute(item[1] ?? '', 'name')
+    const ref = (item[2] ?? '').trim()
+    if (name && ref && !attribute(item[1] ?? '', 'localSheetId')) definedNames[name] = ref
+  }
+  return { sheets, meta, ...(Object.keys(definedNames).length ? { definedNames } : {}) }
 }
 
 /* ------------------------------ 样式：写 ------------------------------ */
@@ -1077,7 +1083,7 @@ function vmlDrawingXml(sheet: ExcelSheet): string {
   return `<xml xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel"><o:shapelayout v:ext="edit"><o:idmap v:ext="edit" data="1"/></o:shapelayout><v:shapetype id="_x0000_t202" coordsize="21600,21600" o:spt="202" path="m,l,21600r21600,l21600,xe"><v:stroke joinstyle="miter"/><v:path gradientshapeok="t" o:connecttype="rect"/></v:shapetype>${shapes.join('')}</xml>`
 }
 
-export function buildXlsx(sheets: ExcelSheet[]): Uint8Array {
+export function buildXlsx(sheets: ExcelSheet[], definedNames?: Record<string, string>): Uint8Array {
   if (!sheets.length) throw new Error('至少需要一张工作表才能导出')
   const names = new Set<string>()
   for (const sheet of sheets) {
@@ -1132,8 +1138,11 @@ export function buildXlsx(sheets: ExcelSheet[]): Uint8Array {
   const sheetTags = sheets
     .map((sheet, index) => `<sheet name="${escapeXml(sheet.name)}" sheetId="${index + 1}" r:id="rId${index + 1}"/>`)
     .join('')
+  const definedNameTags = Object.entries(definedNames ?? {})
+    .map(([name, ref]) => `<definedName name="${escapeXml(name)}">${escapeXml(ref)}</definedName>`)
+    .join('')
   const workbookXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${sheetTags}</sheets></workbook>`
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${sheetTags}</sheets>${definedNameTags ? `<definedNames>${definedNameTags}</definedNames>` : ''}</workbook>`
   const styleRelId = `rId${sheets.length + 1}`
   const workbookRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets

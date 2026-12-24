@@ -10,8 +10,13 @@ import {
   importDraft,
   inspectDraft,
   listDrafts,
+  listTrashedDrafts,
+  purgeDraft,
   renameDraft,
+  restoreDraft,
+  trashDraft,
 } from '../src/tools/vectcut/library.js'
+import { editorDocumentFromDraft } from '../src/tools/vectcut/editor-persist.js'
 import { addClip, addText, createProject, loadProject } from '../src/tools/vectcut/project.js'
 import {
   applyPreset,
@@ -87,6 +92,53 @@ describe('draft library', () => {
     expect(imported.issues.some(issue => issue.includes('空轨'))).toBe(true)
     expect((await listDrafts()).length).toBe(2)
     expect(draftsRoot()).toContain('drafts')
+  })
+
+  it('soft-deletes into Recently deleted, restores back, and purges permanently', async () => {
+    const { projectId } = await seedProject()
+    const project = await loadProject(projectId)
+    const saved = await saveProjectDraft(project, { name: '回收测试', install: false })
+    expect(saved.durationUs).toBeGreaterThan(0)
+
+    const summary = await inspectDraft('回收测试')
+    expect(summary.sizeBytes).toBeGreaterThan(0)
+
+    await trashDraft('回收测试')
+    expect((await listDrafts()).map(draft => draft.id)).not.toContain('回收测试')
+    expect((await listTrashedDrafts()).map(item => item.id)).toContain('回收测试')
+    expect((await listTrashedDrafts())[0]?.name).toBe('回收测试')
+
+    const restored = await restoreDraft('回收测试')
+    expect(restored.name).toBe('回收测试')
+    expect((await listDrafts()).map(draft => draft.id)).toContain('回收测试')
+    expect((await listTrashedDrafts()).map(item => item.id)).not.toContain('回收测试')
+
+    await trashDraft('回收测试')
+    await purgeDraft('回收测试')
+    expect((await listTrashedDrafts()).map(item => item.id)).not.toContain('回收测试')
+    expect((await listDrafts()).map(draft => draft.id)).not.toContain('回收测试')
+  })
+
+  it('converts a saved Jianying draft into an editable editor document', async () => {
+    const { projectId } = await seedProject()
+    const project = await loadProject(projectId)
+    await saveProjectDraft(project, { name: '转文档', install: false })
+
+    const document = await editorDocumentFromDraft('转文档')
+    expect(document.id).toBe('')
+    expect(document.name).toBe('转文档')
+    expect(document.width).toBe(1080)
+    expect(document.height).toBe(1920)
+    expect(document.tracks.length).toBeGreaterThan(0)
+    expect(document.clips.length).toBeGreaterThan(0)
+    const kinds = document.clips.map(clip => clip.kind)
+    expect(kinds).toContain('image')
+    expect(kinds).toContain('text')
+    expect(document.clips.some(clip => clip.text === '开场标题')).toBe(true)
+    const videoLike = document.clips.find(clip => clip.kind !== 'text')
+    expect(videoLike?.path).not.toBe('')
+    expect(videoLike?.durationUs).toBeGreaterThanOrEqual(100_000)
+    await expect(editorDocumentFromDraft('../escape')).rejects.toThrow(/无效/)
   })
 })
 

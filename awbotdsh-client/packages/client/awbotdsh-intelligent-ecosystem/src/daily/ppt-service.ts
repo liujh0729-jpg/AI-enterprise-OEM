@@ -13,9 +13,9 @@ import { patchZip } from './office/zip-patch.ts'
 import { parseJsonReply, type LlmRunner } from '../llm.ts'
 import { pluginRoot } from '../settings.ts'
 import { JsonDatabase } from '../shared/json-database.ts'
-import { PPT_STYLES, pptStyleOf, type PptStyle } from './ppt-styles.ts'
+import { PPT_STYLES, customStyleOf, pptStyleOf, type PptStyle } from './ppt-styles.ts'
 import { auditPptDeck } from './ppt-audit.ts'
-import { importPptx as parsePptxBytes } from './pptx-import.ts'
+import { importPptx as parsePptxBytes, extractPptxTheme, type ExtractedPptxTheme } from './pptx-import.ts'
 import { extractEntry, readCentralDirectory } from './xlsx-codec.ts'
 import { stripXmlInvalid } from './office/checks.ts'
 import { OFFICE_EDIT_RULES, SLIDE_DESIGN_GUIDE } from './office/prompts.ts'
@@ -97,6 +97,8 @@ interface PptDb {
   decks: PptDeck[]
   /** 每份演示的撤销 / 重做栈（只在内存模型里，落盘随库保存）。 */
   history: Record<string, PptHistoryEntry>
+  /** 用户导入的自定义风格（id 以 custom- 开头）；内置风格仍来自 PPT_STYLES。 */
+  styles?: Record<string, PptStyle>
 }
 
 interface PptHistoryEntry {
@@ -264,11 +266,15 @@ function masterOf(raw: unknown): PptMaster | undefined {
   const master: PptMaster = {
     ...(typeof row.background === 'string' && /^#[0-9a-fA-F]{6}$/.test(row.background) ? { background: row.background.toUpperCase() } : {}),
     ...(typeof row.accentColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(row.accentColor) ? { accentColor: row.accentColor.toUpperCase() } : {}),
+    ...(typeof row.primaryColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(row.primaryColor) ? { primaryColor: row.primaryColor.toUpperCase() } : {}),
+    ...(typeof row.secondaryColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(row.secondaryColor) ? { secondaryColor: row.secondaryColor.toUpperCase() } : {}),
+    ...(typeof row.textColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(row.textColor) ? { textColor: row.textColor.toUpperCase() } : {}),
     ...(typeof row.headingFont === 'string' && row.headingFont.trim() ? { headingFont: textOf(row.headingFont, 80) } : {}),
     ...(typeof row.bodyFont === 'string' && row.bodyFont.trim() ? { bodyFont: textOf(row.bodyFont, 80) } : {}),
-    ...(typeof row.footer === 'string' ? { footer: textOf(row.footer, 200) } : {}),
-    ...(typeof row.showFooter === 'boolean' ? { showFooter: row.showFooter } : {}),
-    ...(typeof row.logoText === 'string' ? { logoText: textOf(row.logoText, 100) } : {}),
+    ...(typeof row.footer === 'string' && row.footer.trim() ? { footer: textOf(row.footer, 200) } : {}),
+    // 显示页脚是默认行为：只有显式关闭才记录，清空母版时可整体移除。
+    ...(row.showFooter === false ? { showFooter: false } : {}),
+    ...(typeof row.logoText === 'string' && row.logoText.trim() ? { logoText: textOf(row.logoText, 100) } : {}),
   }
   return Object.keys(master).length ? master : undefined
 }
@@ -327,7 +333,7 @@ function slideOf(raw: unknown, index: number): PptSlide | null {
   }
 }
 
-function deckOf(raw: unknown): PptDeck | null {
+function deckOf(raw: unknown, customStyles: readonly PptStyle[] = []): PptDeck | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
   const row = raw as Record<string, unknown>
   // v1 记录是 { id, sourceText, slides[{ title, content }] }：没有画布元素的 slides 一律丢掉。
@@ -339,7 +345,7 @@ function deckOf(raw: unknown): PptDeck | null {
   return {
     id,
     title: textOf(row.title, 200) || `演示文稿 ${id}`,
-    styleId: pptStyleOf(row.styleId).id,
+    styleId: pptStyleOf(row.styleId, customStyles).id,
     audience: textOf(row.audience, 200),
     slides: row.slides.map(slideOf).filter((item): item is PptSlide => Boolean(item)).slice(0, MAX_SLIDES),
     ...(master ? { master } : {}),
@@ -362,11 +368,19 @@ function normalizeDb(raw: unknown): PptDb {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return emptyDb()
   const input = raw as Record<string, unknown>
   if (Math.floor(Number(input.version) || 0) !== DB_VERSION) return emptyDb()
+  const styles: Record<string, PptStyle> = {}
+  if (input.styles && typeof input.styles === 'object' && !Array.isArray(input.styles)) {
+    for (const raw of Object.values(input.styles as Record<string, unknown>)) {
+      const style = customStyleOf(raw)
+      if (style) styles[style.id] = style
+    }
+  }
+  const custom = Object.values(styles)
   const decks = Array.isArray(input.decks)
-    ? input.decks.map(deckOf).filter((item): item is PptDeck => Boolean(item))
+    ? input.decks.map(item => deckOf(item, custom)).filter((item): item is PptDeck => Boolean(item))
     : []
   const nextId = Math.max(1, Math.floor(Number(input.nextId) || 1), decks.reduce((max, item) => Math.max(max, item.id), 0) + 1)
-  return { version: DB_VERSION, nextId, decks, history: {} }
+  return { version: DB_VERSION, nextId, decks, history: {}, ...(Object.keys(styles).length ? { styles } : {}) }
 }
 
 /* ---------------------------------- 几何与版式 ---------------------------------- */
@@ -605,7 +619,83 @@ export class PptService {
   }
 
   styles(): PptStyle[] {
-    return [...PPT_STYLES]
+    return [...this.customStyles(), ...PPT_STYLES]
+  }
+
+  /** 用户导入的自定义风格（按 id 排序，稳定展示）。 */
+  private customStyles(): PptStyle[] {
+    const map = this.db.get().styles ?? {}
+    return Object.values(map).sort((a, b) => a.id.localeCompare(b.id))
+  }
+
+  /** 按 id 找风格：自定义风格优先，其次内置；找不到回退默认风格。 */
+  private styleOf(id: unknown): PptStyle {
+    return pptStyleOf(id, this.customStyles())
+  }
+
+  /**
+   * 保存一份导入的自定义风格：id 以 custom- 开头，同 id 覆盖；最多保留 50 份。
+   * @param raw - 名称、配色、字体与气质描述。
+   */
+  async importStyle(raw: Record<string, unknown>): Promise<PptStyle> {
+    const style = customStyleOf(raw)
+    if (!style) throw new Error('自定义风格无效：id 必须以 custom- 开头，颜色须为 #RRGGBB')
+    await this.db.mutate((db) => {
+      const styles = { ...(db.styles ?? {}), [style.id]: style }
+      const ids = Object.keys(styles).sort()
+      while (ids.length > 50) delete styles[ids.shift() as string]
+      db.styles = styles
+    })
+    return style
+  }
+
+  /**
+   * 删除一份自定义风格；内置风格不可删除。
+   * @returns 被删除的风格 id 与删除标记（必须返回可 JSON 序列化的值，工具与路由会直接 JSON 化结果）。
+   */
+  async removeStyle(id: string): Promise<{ id: string; removed: true }> {
+    const key = String(id || '').trim()
+    if (!key.startsWith('custom-')) throw new Error('只能删除导入的自定义风格')
+    await this.db.mutate((db) => {
+      if (!db.styles || !db.styles[key]) throw new Error(`自定义风格「${key}」不存在`)
+      const next = { ...db.styles }
+      delete next[key]
+      if (Object.keys(next).length) db.styles = next
+      else delete db.styles
+    })
+    return { id: key, removed: true }
+  }
+
+  /**
+   * 从一份 PPTX 提取主题（配色与字体）并保存为自定义风格。
+   * @param input.bytes - PPTX 文件字节。
+   * @param input.name - 风格名；缺省用 PPTX 标题或「导入风格」。
+   * @returns 保存后的自定义风格与提取到的主题信息。
+   */
+  async importStyleFromPptx(input: { bytes: Uint8Array; name?: unknown; filename?: unknown }): Promise<{ style: PptStyle; extracted: ExtractedPptxTheme }> {
+    let bytes = input.bytes
+    if (!bytes.length) throw new Error('请选择要提取风格的 .pptx 文件')
+    const filename = typeof input.filename === 'string' ? input.filename.trim() : ''
+    const isZip = bytes[0] === 0x50 && bytes[1] === 0x4b
+    if (/\.ppt$/i.test(filename) || (!isZip && !/\.pptx$/i.test(filename))) {
+      if (!this.deps.office?.convertOffice) throw new Error('不支持旧版 .ppt：请在桌面端启用 LibreOffice 引擎，或另存为 .pptx 后重试')
+      bytes = await this.deps.office.convertOffice(bytes, filename || 'slides.ppt', 'pptx')
+    }
+    const extracted = extractPptxTheme(bytes)
+    const name = (typeof input.name === 'string' ? input.name.trim() : '').slice(0, 80)
+      || extracted.title
+      || (filename ? filename.replace(/\.[^.]+$/, '') : '')
+      || '导入风格'
+    const id = `custom-${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`
+    const style = await this.importStyle({
+      id,
+      name,
+      desc: `从课件导入 · ${extracted.colors.primary} / ${extracted.colors.accent}`,
+      colors: extracted.colors,
+      fonts: extracted.fonts,
+      character: `导入风格：背景 ${extracted.colors.background}，主色 ${extracted.colors.primary}，辅色 ${extracted.colors.secondary}，强调 ${extracted.colors.accent}，标题字体 ${extracted.fonts.heading}，正文字体 ${extracted.fonts.body}。`,
+    })
+    return { style, extracted }
   }
 
   /** 布局检查：越界、重叠、字号过小、低对比度、文本溢出与空页。 */
@@ -623,7 +713,7 @@ export class PptService {
       .map(suggest => suggest as unknown as PptOp)
     if (!suggestions.length) return { deck, fixed: [], issues }
     const preview = structuredClone(deck)
-    const fixed = applyPptOperations(preview, suggestions)
+    const fixed = applyPptOperations(preview, suggestions, undefined, this.customStyles())
     const updated = await this.mutateDeck(id, (draft) => {
       draft.slides = preview.slides
     }, 'AI 修复布局')
@@ -635,7 +725,7 @@ export class PptService {
     return this.db.get().decks
       .map(({ slides, ...rest }) => ({
         ...rest,
-        styleName: pptStyleOf(rest.styleId).name,
+        styleName: this.styleOf(rest.styleId).name,
         slideCount: slides.length,
         elementCount: slides.reduce((sum, slide) => sum + slide.elements.length, 0),
       }))
@@ -679,7 +769,7 @@ export class PptService {
   }
 
   create(input: { title?: unknown; styleId?: unknown; audience?: unknown; sourceText?: unknown }): Promise<PptDeck> {
-    const style = pptStyleOf(input.styleId)
+    const style = this.styleOf(input.styleId)
     const title = textOf(input.title, 200).trim()
     const sourceText = textOf(input.sourceText, MAX_NOTES)
     return this.db.mutate((db) => {
@@ -707,7 +797,7 @@ export class PptService {
   update(id: number, patch: { title?: unknown; styleId?: unknown; audience?: unknown }): Promise<PptDeck> {
     return this.mutateDeck(id, (deck) => {
       if (typeof patch.title === 'string' && patch.title.trim()) deck.title = patch.title.trim().slice(0, 200)
-      if (patch.styleId !== undefined) deck.styleId = pptStyleOf(patch.styleId).id
+      if (patch.styleId !== undefined) deck.styleId = this.styleOf(patch.styleId).id
       if (typeof patch.audience === 'string') deck.audience = patch.audience.trim().slice(0, 200)
     })
   }
@@ -793,7 +883,7 @@ export class PptService {
         if (found < 0) throw new Error('参照页面不存在')
         index = found + 1
       }
-      deck.slides.splice(index, 0, templateSlide(pptStyleOf(deck.styleId), 'content', '', index))
+      deck.slides.splice(index, 0, templateSlide(this.styleOf(deck.styleId), 'content', '', index))
     })
   }
 
@@ -980,7 +1070,7 @@ export class PptService {
     const slideId = typeof input.slideId === 'string' && input.slideId ? input.slideId : undefined
     if (slideId) slideById(deck, slideId)
     const dryRun = input.dryRun === true
-    const style = pptStyleOf(deck.styleId)
+    const style = this.styleOf(deck.styleId)
     const context = [
       `演示标题：${deck.title}`,
       deck.audience ? `目标听众：${deck.audience}` : '',
@@ -1006,12 +1096,12 @@ export class PptService {
     if (!operations.length) throw new Error('模型没有给出可执行的操作，请换一种说法')
     if (dryRun) {
       const preview = structuredClone(deck)
-      const summary = applyPptOperations(preview, operations, slideId)
+      const summary = applyPptOperations(preview, operations, slideId, this.customStyles())
       return { deck, summary, dryRun: true, issues: auditPptDeck(preview).issues }
     }
     let summary: string[] = []
     const updated = await this.mutateDeck(id, (draft) => {
-      summary = applyPptOperations(draft, operations, slideId)
+      summary = applyPptOperations(draft, operations, slideId, this.customStyles())
     }, `AI：${instruction.slice(0, 120)}`)
     return { deck: updated, summary, dryRun: false, issues: auditPptDeck(updated).issues }
   }
@@ -1027,7 +1117,7 @@ export class PptService {
     const topic = textOf(input.topic, 500).trim() || deck.title
     const instruction = textOf(input.instruction, MAX_INSTRUCTION).trim()
     const pageTarget = Math.min(60, Math.max(1, Math.floor(Number(input.pageTarget) || 8)))
-    const style = pptStyleOf(deck.styleId)
+    const style = this.styleOf(deck.styleId)
     const auxiliary = await this.auxiliaryContext(`${topic} ${instruction}`, deck.title)
     const reply = await this.deps.llm.complete({
       system: [PPT_GENERATE_PROMPT, `视觉风格：${style.name}。${style.character}`, auxiliary].filter(Boolean).join('\n\n'),
@@ -1073,7 +1163,7 @@ export class PptService {
     return {
       filename: `${safe}.pptx`,
       type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-      body: buildPptx(deck.slides.map(exportSlideOf), pptStyleOf(deck.styleId), deck.master ? { master: deck.master } : undefined),
+      body: buildPptx(deck.slides.map(exportSlideOf), this.styleOf(deck.styleId), deck.master ? { master: deck.master } : undefined),
     }
   }
 
@@ -1166,7 +1256,7 @@ export class PptService {
     if (typeof raw === 'string') {
       try { parsed = JSON.parse(raw) } catch { throw new Error('不是合法的 JSON 文件') }
     }
-    const source = deckOf({ ...(parsed && typeof parsed === 'object' ? parsed : {}), id: 1 })
+    const source = deckOf({ ...(parsed && typeof parsed === 'object' ? parsed : {}), id: 1 }, this.customStyles())
     if (!source) throw new Error('不是演示文稿 v2 文件')
     return this.db.mutate((db) => {
       const now = new Date().toISOString()
@@ -1390,7 +1480,7 @@ export function parsePptOperations(reply: unknown): PptOp[] {
  * 在草稿上顺序应用操作并返回摘要；任一操作失败即抛出（调用方的事务整体回滚）。
  * @param onlySlideId 限定只改这一页；越界操作报错。
  */
-export function applyPptOperations(deck: PptDeck, operations: PptOp[], onlySlideId?: string): string[] {
+export function applyPptOperations(deck: PptDeck, operations: PptOp[], onlySlideId?: string, customStyles: readonly PptStyle[] = []): string[] {
   const summary: string[] = []
   const resolveSlide = (slideId: string | undefined): PptSlide => {
     const target = slideId ?? onlySlideId ?? deck.slides[0]?.id
@@ -1463,7 +1553,7 @@ export function applyPptOperations(deck: PptDeck, operations: PptOp[], onlySlide
       case 'addSlide': {
         if (deck.slides.length >= MAX_SLIDES) throw new Error(`单个演示文稿最多 ${MAX_SLIDES} 页`)
         const index = operation.afterId ? deck.slides.findIndex(slide => slide.id === operation.afterId) + 1 : deck.slides.length
-        deck.slides.splice(index, 0, templateSlide(pptStyleOf(deck.styleId), operation.kind ?? 'content', textOf(operation.text, 200), index))
+        deck.slides.splice(index, 0, templateSlide(pptStyleOf(deck.styleId, customStyles), operation.kind ?? 'content', textOf(operation.text, 200), index))
         summary.push(`新增第 ${index + 1} 页`)
         break
       }

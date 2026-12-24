@@ -132,9 +132,18 @@ Page({
   },
 
   logout() {
-    session.clear();
-    session.clearStaff();
-    this.setData({ profile: null, staff: null, hasToken: false });
-    wx.showToast({ title: "已退出", icon: "success" });
+    wx.showModal({
+      title: "退出登录？",
+      content: "退出后需要重新登录并重新绑定工作台身份才能继续使用。",
+      confirmText: "退出",
+      cancelText: "取消",
+      success: (res) => {
+        if (!res.confirm) return;
+        session.clear();
+        session.clearStaff();
+        this.setData({ profile: null, staff: null, hasToken: false });
+        wx.showToast({ title: "已退出", icon: "success" });
+      },
+    });
   },
 });

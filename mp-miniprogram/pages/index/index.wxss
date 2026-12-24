@@ -1,7 +1,7 @@
 .search-bar {
   display: flex;
   align-items: center;
-  background: #ffffff;
+  background: var(--bg-card, #ffffff);
   border-radius: 44rpx;
   padding: 8rpx 12rpx 8rpx 28rpx;
   margin-bottom: 20rpx;
@@ -23,5 +23,5 @@
 .back-diy {
   margin-bottom: 16rpx;
   font-size: 26rpx;
-  color: #4e5969;
+  color: var(--text-body, #4e5969);
 }

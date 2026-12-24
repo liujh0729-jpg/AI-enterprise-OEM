@@ -2,6 +2,16 @@ const api = require("./utils/api");
 const auth = require("./utils/auth");
 const session = require("./utils/session");
 
+/** 暗色模式下保留 app.json + theme.json 的暗色变量，不再用品牌色覆盖导航栏。 */
+function isDarkTheme() {
+  try {
+    const info = wx.getAppBaseInfo ? wx.getAppBaseInfo() : wx.getSystemInfoSync();
+    return !!(info && info.theme === "dark");
+  } catch (e) {
+    return false;
+  }
+}
+
 App({
   globalData: {
     bootstrap: null,
@@ -15,6 +25,7 @@ App({
   },
 
   onLaunch(options) {
+    this.bindThemeChange();
     this.applyEntrySite(options);
     this.globalData.ready = this.loadBootstrap();
     this.globalData.ready.then(() => {
@@ -110,9 +121,26 @@ App({
     const themeColor =
       (data && data.themeColor) || session.themeColor || "#1f6feb";
     this.globalData.bootstrap = data || null;
-    wx.setNavigationBarColor({ frontColor: "#ffffff", backgroundColor: themeColor });
+    this.applyChrome(themeColor);
     wx.setNavigationBarTitle({
       title: (data && data.name) || session.appName || "快递寄件",
+    });
+  },
+
+  /** 浅色下用品牌色覆盖导航栏；暗色保留 theme.json 的暗色变量。 */
+  applyChrome(color, forceLight) {
+    if (color) this._chromeColor = color;
+    if (!this._chromeColor) return;
+    if (!forceLight && isDarkTheme()) return;
+    wx.setNavigationBarColor({ frontColor: "#ffffff", backgroundColor: this._chromeColor });
+  },
+
+  /** 系统主题切换时只恢复浅色品牌色；切到暗色交给 theme.json。 */
+  bindThemeChange() {
+    if (this._themeChangeBound || !wx.onThemeChange) return;
+    this._themeChangeBound = true;
+    wx.onThemeChange((res) => {
+      if (res && res.theme === "light") this.applyChrome("", true);
     });
   },
 

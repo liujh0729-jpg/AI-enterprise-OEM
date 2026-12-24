@@ -55,7 +55,7 @@
         <view wx:if="{{bank.settings.aiExplain !== false}}" style="margin-top:16rpx;">
           <button class="mini-btn" bindtap="explain" loading="{{aiLoading}}">AI 解析</button>
         </view>
-        <view wx:if="{{aiText}}" style="margin-top:14rpx;background:#ffffff;border-radius:10rpx;padding:16rpx;">
+        <view wx:if="{{aiText}}" style="margin-top:14rpx;background:var(--bg-card, #ffffff);border-radius:10rpx;padding:16rpx;">
           <view class="muted" style="margin-bottom:6rpx;">AI 助教</view>
           <view>{{aiText}}</view>
         </view>

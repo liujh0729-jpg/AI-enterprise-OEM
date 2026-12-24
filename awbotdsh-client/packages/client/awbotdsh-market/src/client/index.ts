@@ -21,9 +21,9 @@ const CSS = `
 .adm-nav{display:flex;align-items:center;gap:8px;width:100%;border:0;background:transparent;color:var(--dsw-alias-label-secondary,inherit);font:inherit;padding:8px 10px;border-radius:8px;cursor:pointer;text-align:left}
 .adm-nav:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(38,49,72,.06))}
 .adm-nav-ico{font-size:15px;line-height:1}
-.adm-tabs{width:fit-content;min-width:240px;gap:0}.adm-menu{position:absolute;top:40px;right:0;width:320px;max-width:calc(100vw - 48px);padding:4px;border:1px solid var(--dsw-alias-border-l2,#e5e7eb);border-radius:12px;background:var(--dsw-alias-bg-layer-2,#fff);box-shadow:0 12px 32px rgba(15,23,42,.18);z-index:60}.adm-menu-item{display:flex;flex-direction:column;gap:2px;width:100%;height:72px;padding:6px 12px;border:0;border-radius:8px;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}.adm-menu-item:hover{background:var(--dsw-alias-interactive-bg-hover,#f2f3f5)}.adm-menu-title{font-size:13px;font-weight:600}.adm-menu-desc{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary,#6b7280)}
+.adm-tabs{width:fit-content;min-width:240px;gap:0}.adm-menu{position:absolute;top:40px;right:0;width:320px;max-width:calc(100vw - 48px);padding:4px;border:1px solid var(--dsw-alias-border-l2,#e5e7eb);border-radius:12px;background:var(--dsw-alias-bg-layer-2,#fff);box-shadow:0 12px 32px rgba(15,23,42,.18);z-index:60}.adm-menu-item{display:flex;flex-direction:column;gap:2px;width:100%;height:72px;padding:6px 12px;border:0;border-radius:8px;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}.adm-menu-item:hover{background:var(--dsw-alias-interactive-bg-hover,#f2f3f5)}.adm-menu-title{font-size:13px;font-weight:500}.adm-menu-desc{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary,#6b7280)}
 .adm-tab{border:0;background:transparent;font:inherit;font-size:13px;padding:6px 12px;border-radius:999px;cursor:pointer;color:var(--dsw-alias-label-tertiary,#6b7280)}
-.adm-tab.on{background:var(--dsw-alias-interactive-bg-hover,#eef2ff);color:var(--dsw-alias-label-primary,inherit);font-weight:600}
+.adm-tab.on{background:var(--dsw-alias-interactive-bg-hover,#eef2ff);color:var(--dsw-alias-label-primary,inherit);font-weight:500}
 .adm-search{display:flex;gap:8px;padding:12px 18px;border-bottom:1px solid var(--dsw-alias-border-l3,#e5e7eb)}
 .adm-input{flex:1;min-width:0;border:1px solid var(--dsw-alias-border-l2,#d1d5db);border-radius:8px;padding:8px 10px;font:inherit;background:var(--dsw-alias-bg-layer-3,#fff);color:inherit}
 .adm-btn{border:1px solid var(--dsw-alias-border-l2,#d1d5db);background:var(--dsw-alias-bg-layer-3,#fff);border-radius:8px;padding:7px 12px;font:inherit;font-size:13px;cursor:pointer;color:inherit;white-space:nowrap}
@@ -34,26 +34,28 @@ const CSS = `
 @media (max-width:960px){.adm-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:600px){.adm-grid{grid-template-columns:1fr}}
 .adm-card{border:1px solid var(--dsw-alias-border-l3,#e5e7eb);border-radius:var(--dsw-radius-md,10px);padding:12px 14px;display:flex;flex-direction:column;gap:6px;background:var(--dsw-alias-bg-layer-2,#fff);min-width:0;height:168px;box-sizing:border-box;overflow:hidden}
-.adm-name-btn{border:0;background:transparent;padding:0;margin:0;font:inherit;font-size:14px;font-weight:600;color:inherit;text-align:left;cursor:pointer;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.adm-name-btn{border:0;background:transparent;padding:0;margin:0;font:inherit;font-size:14px;font-weight:500;color:inherit;text-align:left;cursor:pointer;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .adm-name-btn:hover{color:var(--dsw-alias-state-info-primary,#2563eb);text-decoration:underline}
 .adm-card .adm-desc{-webkit-line-clamp:3;flex:1}
 .adm-modal-mask{position:fixed;inset:0;background:rgba(15,23,42,.42);display:flex;align-items:center;justify-content:center;z-index:120;padding:24px}
 .adm-modal{width:min(620px,100%);max-height:min(82vh,760px);overflow:auto;background:var(--dsw-alias-bg-layer-2,#fff);color:var(--dsw-alias-label-primary,inherit);border-radius:16px;box-shadow:0 24px 64px rgba(15,23,42,.32);padding:24px 26px;display:flex;flex-direction:column;gap:14px}
 .adm-modal-head{display:flex;align-items:flex-start;gap:12px}
 .adm-modal-ico{width:48px;height:48px;border-radius:12px;background:var(--dsw-alias-bg-module-platform,#f3f4f6);display:flex;align-items:center;justify-content:center;flex:none;color:var(--dsw-alias-state-info-primary,#2563eb)}
-.adm-modal-title{font-size:20px;font-weight:600;line-height:28px;min-width:0;overflow-wrap:anywhere}
+.adm-modal-title{font-size:20px;font-weight:500;line-height:28px;min-width:0;overflow-wrap:anywhere}
 .adm-modal-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .adm-modal-actions .adm-btn.primary{background:var(--dsw-alias-button-primary-fill,#111827);color:var(--dsw-alias-label-primary-inverted,#fff);border-color:transparent}
 .adm-modal-close{margin-left:auto;border:0;background:transparent;font-size:18px;line-height:1;cursor:pointer;color:var(--dsw-alias-label-tertiary,#6b7280);padding:4px}
 .adm-modal-desc{font-size:13px;line-height:22px;color:var(--dsw-alias-label-secondary,#4b5563);white-space:pre-wrap;overflow-wrap:anywhere;max-height:280px;overflow:auto}
 .adm-modal-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:1px solid var(--dsw-alias-border-l3,#e5e7eb);border-bottom:1px solid var(--dsw-alias-border-l3,#e5e7eb);padding:14px 0}
 .adm-stat{display:flex;flex-direction:column;align-items:center;gap:2px;min-width:0;padding:0 6px}
-.adm-stat-value{font-size:15px;font-weight:600;display:flex;align-items:center;gap:4px;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.adm-stat-value{font-size:15px;font-weight:500;display:flex;align-items:center;gap:4px;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .adm-stat-label{font-size:12px;color:var(--dsw-alias-label-tertiary,#9ca3af)}
 .adm-modal-more{font-size:12px;color:var(--dsw-alias-label-tertiary,#9ca3af);display:flex;flex-direction:column;gap:6px}
 .adm-modal-more code{display:block;background:var(--dsw-alias-bg-module-platform,#f3f4f6);border-radius:8px;padding:8px 12px;font-size:12px;color:var(--dsw-alias-label-secondary,#4b5563);overflow-wrap:anywhere}
+.adm-modal-error{font-size:12px;line-height:18px;color:var(--dsw-alias-state-error-primary,#b91c1c);background:var(--dsw-alias-state-error-tertiary,#fef2f2);border-radius:8px;padding:8px 12px;white-space:pre-wrap;overflow-wrap:anywhere}
+.adm-modal-notice{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary,#4b5563);background:var(--dsw-alias-bg-module-platform,#f3f4f6);border-radius:8px;padding:8px 12px;white-space:pre-wrap;overflow-wrap:anywhere}
 .adm-row{display:flex;align-items:center;gap:8px;min-width:0}
-.adm-name{font-size:14px;font-weight:600;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.adm-name{font-size:14px;font-weight:500;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .adm-badge{font-size:11px;padding:1px 7px;border-radius:999px;background:var(--dsw-alias-state-success-tertiary,#ecfdf5);color:var(--dsw-alias-state-success-primary,#047857);flex:none}
 .adm-badge.plain{background:var(--dsw-alias-bg-module-platform,#f3f4f6);color:var(--dsw-alias-label-tertiary,#6b7280)}
 .adm-desc{font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary,#6b7280);display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden;min-height:0}
@@ -73,7 +75,7 @@ const CSS = `
 .adm-btn.danger{color:var(--dsw-alias-state-error-primary,#b91c1c);border-color:var(--dsw-alias-state-error-primary,#b91c1c)}
 .bs-tabs{display:flex;gap:6px;flex-wrap:wrap}
 .bs-tab{border:0;background:transparent;font:inherit;font-size:13px;padding:6px 12px;border-radius:999px;cursor:pointer;color:var(--dsw-alias-label-tertiary,#6b7280)}
-.bs-tab.on{background:var(--dsw-alias-interactive-bg-hover,#eef2ff);color:var(--dsw-alias-label-primary,inherit);font-weight:600}
+.bs-tab.on{background:var(--dsw-alias-interactive-bg-hover,#eef2ff);color:var(--dsw-alias-label-primary,inherit);font-weight:500}
 `
 
 /** 与 Web 端技能中心一致：默认推荐关键词。 */
@@ -160,9 +162,26 @@ function tryInAgent(item: Card): void {
   else void navigator.clipboard.writeText(prompt)
 }
 
+/** 打开时按 Esc 关闭弹层。 */
+function useEscape(onClose: () => void): void {
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => { if (event.key === 'Escape') onClose() }
+    document.addEventListener('keydown', onKey)
+    return () => { document.removeEventListener('keydown', onKey) }
+  }, [onClose])
+}
+
 /** 技能详情弹层：标题、操作（安装 / 去试试 / 详细）、描述、统计与来源信息。 */
-function SkillDetail(props: { item: Card; busy: boolean; onInstall: () => void; onClose: () => void }): ReturnType<typeof h> {
+function SkillDetail(props: {
+  item: Card
+  busy: boolean
+  error: string
+  notice: string
+  onInstall: () => void
+  onClose: () => void
+}): ReturnType<typeof h> {
   const { item, busy } = props
+  useEscape(props.onClose)
   const stats: Array<[string, string]> = [
     ['版本', item.version ? `v${item.version}` : '—'],
     ['下载量', String(item.downloads || 0)],
@@ -193,6 +212,11 @@ function SkillDetail(props: { item: Card; busy: boolean; onInstall: () => void; 
           : h('button', { className: 'adm-btn primary', disabled: busy, onClick: props.onInstall }, busy ? '安装中…' : '安装'),
         item.pageUrl ? h('button', { className: 'adm-btn', onClick: () => { openExternal(String(item.pageUrl)) } }, '详细') : null,
       ),
+      props.error
+        ? h('div', { className: 'adm-modal-error', role: 'alert' }, props.error)
+        : props.notice
+          ? h('div', { className: 'adm-modal-notice', role: 'status' }, props.notice)
+          : null,
       h('div', { className: 'adm-modal-desc' }, item.description || '暂无描述'),
       h('div', { className: 'adm-modal-stats' },
         ...stats.map(([label, value]) => h('div', { className: 'adm-stat', key: label },
@@ -244,6 +268,9 @@ function SkillsPanel(): ReturnType<typeof h> {
   const [busy, setBusy] = useState('')
   const [status, setStatus] = useState('')
   const [detail, setDetail] = useState<Card | null>(null)
+  /** 弹层里的安装结果：错误与提示必须显示在弹层内，否则会被遮罩挡住。 */
+  const [detailError, setDetailError] = useState('')
+  const [detailNotice, setDetailNotice] = useState('')
 
   const load = async (next: string = query): Promise<void> => {
     setLoading(true)
@@ -268,17 +295,34 @@ function SkillsPanel(): ReturnType<typeof h> {
 
   const install = async (item: Card): Promise<void> => {
     setBusy(String(item.slug))
+    setDetailError('')
+    setDetailNotice(`正在安装 ${String(item.slug)}…`)
     setStatus(`正在安装 ${String(item.slug)}…`)
     try {
       const data = await api('skills.install', { slug: item.slug, version: item.version || undefined })
-      setStatus(`已安装：${String(data.name ?? item.slug)}`)
+      const warnings = Array.isArray(data.warnings) ? data.warnings.map(String) : []
+      const message = `已安装：${String(data.name ?? item.slug)}`
+      const notice = warnings.length === 0
+        ? message
+        : `${message}\n安全检查提示：命中「${warnings.join('」「')}」，已照常安装；请确认该技能会执行这些命令。`
+      setStatus(notice)
+      setDetailNotice(notice)
       setDetail(current => current && current.slug === item.slug ? { ...current, installed: true } : current)
       await load(query)
     } catch (err) {
-      setStatus(err instanceof Error ? err.message : String(err))
+      const message = err instanceof Error ? err.message : String(err)
+      setStatus(message)
+      setDetailNotice('')
+      setDetailError(message)
     } finally {
       setBusy('')
     }
+  }
+
+  const openDetail = (item: Card): void => {
+    setDetailError('')
+    setDetailNotice('')
+    setDetail(item)
   }
 
   return h(
@@ -299,20 +343,22 @@ function SkillsPanel(): ReturnType<typeof h> {
       h('button', { className: 'adm-btn', onClick: () => { setQuery(DEFAULT_SKILL_KEYWORD); void load(DEFAULT_SKILL_KEYWORD) } }, '重置'),
     ),
     loading
-      ? h('div', { className: 'adm-empty' }, '加载中…')
+      ? h(CardSkeletonGrid, { label: '加载技能中' })
       : items.length === 0
         ? h('div', { className: 'adm-empty' }, status || '没有内容')
         : h(
           'div',
           { className: 'adm-grid' },
-          ...items.map(item => h(SkillCard, { key: item.slug, item, busy: busy === item.slug, onOpen: () => { setDetail(item) } })),
+          ...items.map(item => h(SkillCard, { key: item.slug, item, busy: busy === item.slug, onOpen: () => { openDetail(item) } })),
         ),
     detail
       ? h(SkillDetail, {
         item: detail,
         busy: busy === detail.slug,
+        error: detailError,
+        notice: busy === detail.slug ? detailNotice : (detailError ? '' : detailNotice),
         onInstall: () => void install(detail),
-        onClose: () => { setDetail(null) },
+        onClose: () => { setDetail(null); setDetailError(''); setDetailNotice('') },
       })
       : null,
     h('div', { className: 'adm-status', style: { borderTop: 0, padding: '0 2px' } }, status || '技能安装到 $DSH_HOME/skills'),
@@ -361,7 +407,7 @@ function InstalledSkills(): ReturnType<typeof h> {
     }
   }
 
-  if (loading) return h('div', { className: 'adm-empty' }, '加载中…')
+  if (loading) return h(CardSkeletonGrid, { label: '加载已安装技能中' })
   if (items.length === 0) {
     return h('div', { className: 'adm-empty' }, status || '还没有安装技能，去「技能广场」挑一个')
   }
@@ -394,6 +440,8 @@ function InstalledSkills(): ReturnType<typeof h> {
       ? h(SkillDetail, {
         item: { ...detail, installed: true },
         busy: busy === detail.slug,
+        error: '',
+        notice: '',
         onInstall: () => undefined,
         onClose: () => { setDetail(null) },
       })
@@ -547,10 +595,10 @@ function PluginCardSkeleton({ index }: { index: number }): ReturnType<typeof h> 
 }
 
 /** 骨架网格：整行 3 列，行数与真实卡片一致。 */
-function MarketSkeleton(): ReturnType<typeof h> {
+function CardSkeletonGrid({ label = '加载中' }: { label?: string }): ReturnType<typeof h> {
   return h(
     'div',
-    { className: 'adm-grid', role: 'status', 'aria-label': '加载中', 'aria-busy': true },
+    { className: 'adm-grid', role: 'status', 'aria-label': label, 'aria-busy': true },
     ...Array.from({ length: SKELETON_CARDS }, (_, index) => h(PluginCardSkeleton, { key: index, index })),
   )
 }
@@ -680,7 +728,7 @@ function MarketPanel({ openPackage }: { openPackage?: (name: string) => void }):
       h('button', { className: 'adm-btn', onClick: () => { setQuery(''); void load('') } }, '重置'),
     ),
     loading && items.length === 0
-      ? h(MarketSkeleton)
+      ? h(CardSkeletonGrid)
       : items.length === 0
         ? h('div', { className: 'adm-empty' }, status || '没有内容')
         : h(

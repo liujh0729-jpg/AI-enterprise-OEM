@@ -894,6 +894,41 @@ describe('Modal', () => {
     expect(onClose).toHaveBeenCalledTimes(2)
   })
 
+  it('labels the dialog from its heading and describes it from the description when present', () => {
+    const view = render(
+      <Modal open onClose={() => {}} title="Confirm change" closeLabel="Close" description="This cannot be undone.">Body</Modal>)
+    const dialog = screen.getByRole('dialog', { name: 'Confirm change' })
+    const heading = screen.getByRole('heading', { name: 'Confirm change' })
+    const description = screen.getByText('This cannot be undone.')
+    expect(dialog.getAttribute('aria-label')).toBeNull()
+    expect(dialog.getAttribute('aria-labelledby')).toBe(heading.id)
+    expect(heading.id).not.toBe('')
+    expect(dialog.getAttribute('aria-describedby')).toBe(description.id)
+    expect(description.id).not.toBe('')
+    view.rerender(<Modal open onClose={() => {}} title="Confirm change" closeLabel="Close">Body</Modal>)
+    expect(screen.getByRole('dialog', { name: 'Confirm change' }).getAttribute('aria-describedby')).toBeNull()
+    view.rerender(<Modal open headless onClose={() => {}} title="Custom surface">Body</Modal>)
+    const headless = screen.getByRole('dialog', { name: 'Custom surface' })
+    expect(headless.getAttribute('aria-label')).toBe('Custom surface')
+    expect(headless.getAttribute('aria-labelledby')).toBeNull()
+    expect(headless.getAttribute('aria-describedby')).toBeNull()
+  })
+
+  it('keeps heading and description ids unique across open dialogs', () => {
+    render(<>
+      <Modal open onClose={() => {}} title="First" closeLabel="Close first" description="One.">Body</Modal>
+      <Modal open onClose={() => {}} title="Second" closeLabel="Close second" description="Two.">Body</Modal>
+    </>)
+    const headings = screen.getAllByRole('heading')
+    const descriptions = [screen.getByText('One.'), screen.getByText('Two.')]
+    expect(new Set(headings.map(heading => heading.id)).size).toBe(2)
+    expect(new Set(descriptions.map(description => description.id)).size).toBe(2)
+    expect(screen.getByRole('dialog', { name: 'First' }).getAttribute('aria-labelledby')).toBe(headings[0]!.id)
+    expect(screen.getByRole('dialog', { name: 'First' }).getAttribute('aria-describedby')).toBe(descriptions[0]!.id)
+    expect(screen.getByRole('dialog', { name: 'Second' }).getAttribute('aria-labelledby')).toBe(headings[1]!.id)
+    expect(screen.getByRole('dialog', { name: 'Second' }).getAttribute('aria-describedby')).toBe(descriptions[1]!.id)
+  })
+
   it('places a decorative warning icon in the title only for warning dialogs', () => {
     const view = render(<Modal open tone="warning" title="Confirm change" closeLabel="Close" onClose={() => {}}>
       <p>Review the consequences.</p>

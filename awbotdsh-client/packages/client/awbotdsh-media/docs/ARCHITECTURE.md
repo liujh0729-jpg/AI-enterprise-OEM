@@ -49,11 +49,12 @@ adapters   文件、SQLite、HTTP、AIPDD、火山、ComfyUI、VectCut、ffmpeg
 | Canvas | 画布图、节点位置、节点配置、选择与版本 | CanvasGraph、NodeConfig |
 | Generation | 规划、图片、视频、音频、合成、增强的用例编排 | GenerationRun、GenerationStep |
 | Library | 用户素材与生成产物、引用、外链、像素/时长元数据 | Asset、Artifact、ArtifactVersion、ArtifactGroup |
-| Models | 模型目录、能力、渠道、限额、计价、默认解析 | ModelCatalog、Capability、ModelRef |
+| Models | 模型目录、能力、渠道、限额、计价、默认解析；3D 生成（图片 → 3D）走 DSH 模型网关的 `threeD` 分类 | ModelCatalog、Capability、ModelRef、Generate3dResult |
 | Jobs | 任务生命周期、进度、取消、恢复、事件 | Job、JobStep、JobEvent、Checkpoint |
 | Tools | 本地工具箱、ComfyUI、VectCut 的定义与执行 | ToolDefinition、ToolRun、Draft |
 | Editor | 图片编辑 bounded context | Document、Layer、Mask、Export |
-| Stage | 3D 导演台：场景、骨骼、镜头、关键帧、渲染导出 | StageDocument、StageShot、KeyframeTrack、StageRender |
+| Stage | 3D（基础设施）：场景、骨骼、镜头、关键帧、渲染导出，结果可供画布、图像创作等使用 | StageDocument、StageShot、KeyframeTrack、StageRender |
+| Garment | 3D 服装设计（专业服务，内置引擎）：版型 / 缝合 / 面料 / 人体试衣 / PBD 布料模拟 / 导出，产物回流画布与图像创作 | GarmentDocument、GarmentPatternPiece、GarmentFabric、GarmentArtifact、GarmentEnvReport |
 | Settings | 用户设置与密钥引用 | Settings、SecretRef |
 | Research | 选题与公开内容检索 | ResearchQuery、ResearchResult |
 
@@ -70,6 +71,7 @@ Research   → Models, Tools
 Editor     → Library
 Stage      → Project, Library, Jobs, Models, Settings
 Stage      → Canvas（只读引用 Beat/分镜）
+Garment    → Project, Library, Models, Settings
 Generation → Stage（Stage 渲染产物作为参考视频输入）
 Presentation（UI）→ contract only
 ```
@@ -158,13 +160,15 @@ JobStep
 ```text
 ModelRef { provider, model }
 Capability {
-  kind: text | image | video | audio | music | asr | vision | embedding | enhance
+  kind: text | image | video | audio | music | asr | vision | embedding | enhance | threeD
   options: { ratio?, size?, quality?, resolution?, duration?, mode?, maxReferences? }
   channel, pricing?, limits?
 }
 ```
 
 能力元数据只来自宿主模型目录；插件不得内置模型清单或静默默认。缺省必须显式报错并给出设置入口。
+
+图片生成 3D（`Generate3dResult`，见 `src/contract/model3d.ts`）走 DSH 模型网关的 `threeD` 分类，模型选择顺序固定为：调用方显式 model → 创作设置 `model3dModel` → 宿主 `awbotdshModelDefaults` 的 `threeD` 分类默认 → 平台默认 → 明确报错（不猜模型，不取目录首项）。未配置时返回 `ok: false` 与可操作错误，指向「设置 → 模型 → 各分类默认模型 → 3D 模型」。
 
 ## 5. 契约
 
@@ -228,6 +232,8 @@ creation_generate  生成任务
 creation_job       任务查询/取消/恢复
 creation_library   素材与产物
 creation_models    模型目录与能力
+creation_stage     3D 场景/摄像机/关键帧（Stage）
+creation_garment   3D 服装设计（内置版型 / 试衣 / PBD 布料模拟 / 导出 / 图片生成 3D）
 creation_tools     工具箱/ComfyUI/VectCut
 ```
 

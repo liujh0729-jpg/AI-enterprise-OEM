@@ -1,6 +1,6 @@
 {
   "navigationBarTitleText": "随访任务",
   "enablePullDownRefresh": true,
-  "backgroundTextStyle": "dark",
+  "backgroundTextStyle": "@bgTextStyle",
   "usingComponents": {}
 }

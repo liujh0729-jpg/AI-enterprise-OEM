@@ -21,6 +21,8 @@ import {
 import { autoLayout, renderViewerHtml } from './layout/adapter.ts'
 import { isNativeDiagramType, renderNativeDiagram } from './layout/native.ts'
 import { applyFlowTemplate } from './templates.ts'
+import { compileStructured, type StructuredInput } from './structured.ts'
+import { checkSvgText, type SvgCheckReport } from './svg-check.ts'
 import { cloneFlowDoc, flowNodeIndex, newFlowDoc, normalizeFlowDoc } from './validate.ts'
 
 const ID = /^[a-zA-Z0-9_-]{1,80}$/u
@@ -177,6 +179,16 @@ export class FlowchartService {
     return this.enqueue(async () => {
       const doc = newFlowDoc(title)
       applyFlowTemplate(doc, template)
+      await this.writeDoc(doc)
+      return doc
+    })
+  }
+
+  /** 用结构化描述（泳道 / 分层 / 矩阵）新建流程图：纯本地布局，不调用外部服务。 */
+  createStructured (input: StructuredInput): Promise<FlowDoc> {
+    return this.enqueue(async () => {
+      const doc = newFlowDoc(input.title || '架构图')
+      Object.assign(doc, compileStructured(input, doc))
       await this.writeDoc(doc)
       return doc
     })
@@ -401,6 +413,13 @@ export class FlowchartService {
     const info = await stat(path).catch(() => null)
     if (!info || !info.isFile()) throw new FlowError('not_found', '资源不存在', 'asset')
     return { path, type: 'image/svg+xml' }
+  }
+
+  /** 检查 SVG 文字排版（出框 / 未居中 / 越界 / 行间重叠），供导出前自检。 */
+  async checkText(id: string): Promise<SvgCheckReport> {
+    const doc = await this.get(id)
+    const rendered = renderFlowSvg(doc, { background: 'white' })
+    return checkSvgText(rendered.svg)
   }
 
   async export(id: string, format: FlowExportFormat, options: { background?: 'white' | 'transparent'; scale?: number; interactive?: boolean; selected?: string[]; selectedEdge?: string } = {}): Promise<{ filename: string; type: string; body: string | Uint8Array }> {

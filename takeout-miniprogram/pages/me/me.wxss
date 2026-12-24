@@ -59,16 +59,16 @@
 .stats {
   display: flex;
   margin-top: 20rpx;
-  background: #ffffff;
+  background: var(--bg-card, #ffffff);
   border-radius: 22rpx;
   padding: 24rpx 0;
-  box-shadow: 0 8rpx 22rpx rgba(44, 38, 34, 0.05);
+  box-shadow: var(--shadow-card, 0 8rpx 22rpx rgba(44, 38, 34, 0.05));
 }
 
 .stat {
   flex: 1;
   text-align: center;
-  border-right: 1rpx solid #f3eeea;
+  border-right: 1rpx solid var(--border, #f3eeea);
 }
 
 .stat:last-child {
@@ -78,13 +78,13 @@
 .stat-value {
   font-size: 32rpx;
   font-weight: 700;
-  color: #c73b36;
+  color: var(--brand-text, #c73b36);
 }
 
 .stat-label {
   margin-top: 6rpx;
   font-size: 22rpx;
-  color: #948b84;
+  color: var(--text-muted, #948b84);
 }
 
 .card {
@@ -108,7 +108,7 @@
   flex: 1;
   text-align: center;
   font-size: 24rpx;
-  color: #5e534c;
+  color: var(--text-secondary, #5e534c);
 }
 
 .order-icon {
@@ -116,8 +116,8 @@
   height: 72rpx;
   margin: 0 auto 10rpx;
   border-radius: 22rpx;
-  background: #fdf0ed;
-  color: #d0453f;
+  background: var(--brand-soft, #fdf0ed);
+  color: var(--brand-text, #d0453f);
   font-size: 28rpx;
   font-weight: 700;
   display: flex;
@@ -134,7 +134,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 26rpx 0;
-  border-bottom: 1rpx solid #f3eeea;
+  border-bottom: 1rpx solid var(--border, #f3eeea);
   font-size: 27rpx;
 }
 
@@ -152,7 +152,7 @@
   display: flex;
   align-items: center;
   padding: 14rpx 0;
-  border-bottom: 1rpx solid #f6f1ed;
+  border-bottom: 1rpx solid var(--border-light, #f6f1ed);
 }
 
 .points-row:last-child {
@@ -164,11 +164,11 @@
 }
 
 .points-plus {
-  color: #4c8c5a;
+  color: var(--success-text, #4c8c5a);
   font-weight: 700;
 }
 
 .minus {
-  color: #d0453f;
+  color: var(--brand-text, #d0453f);
   font-weight: 700;
 }

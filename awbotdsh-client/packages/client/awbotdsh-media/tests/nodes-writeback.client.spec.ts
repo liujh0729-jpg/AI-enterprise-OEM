@@ -125,16 +125,19 @@ describe('shot-split 保存顺序', () => {
       }
       return {}
     })
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
     try {
       const body = dp().NODE_BODIES['shot-split']!
       body(project, dp().NODE_MAP['shot-split']!)
       await flush()
       dp().NODE_ACTIONS['shot-split']!.remove!(button(1))
-      expect(confirm).toHaveBeenCalled()
+      // 确认框是自定义模态框（DP.confirm）：点击危险按钮确认。
+      const confirmButton = document.querySelector('#dp-confirm-modal .btn.danger') as HTMLButtonElement | null
+      expect(confirmButton).not.toBeNull()
+      confirmButton!.click()
+      await flush()
       await dp().NODE_ACTIONS['shot-split']!.save!()
     } finally {
-      confirm.mockRestore()
+      document.getElementById('dp-confirm-modal')?.remove()
     }
     expect(panelCall(calls, '/beats/reorder')?.body).toEqual({ projectId: 'sp2', episode: 1, order: [1, 3], removed: [2] })
     // 保存成功后重新读取项目（最后一次 /project 调用发生在 reorder 之后）。

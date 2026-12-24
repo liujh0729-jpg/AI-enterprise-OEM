@@ -12,7 +12,7 @@
  * above the composer.
  */
 import { MenuGroup, MenuSurface, observeStickyMenuGroups } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { Fragment, useCallback, useEffect, useMemo, useRef } from 'react'
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef } from 'react'
 import { useSyncExternalStore } from 'react'
 import clsx from 'clsx'
 import { IconCheckOutlineRegular, isMobileDevice, RiskConfirmation, useAnchoredMaxHeight } from '@deepseek-ai/dsh-client-ui-primitives/client'
@@ -48,6 +48,9 @@ export function PopupSelectView({ popup, t }: PopupSelectViewProps) {
   const cardRef = useRef<HTMLDivElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
   const viewportRef = useRef<HTMLDivElement>(null)
+  const id = useId()
+  const listboxId = `${id}-listbox`
+  const optionId = (index: number): string => `${id}-option-${index}`
   const rows = useMemo(() => filterOptions(state.options, state.search),
     [state.options, state.search])
   const groups = useMemo(() => groupOptions(rows), [rows])
@@ -139,6 +142,7 @@ export function PopupSelectView({ popup, t }: PopupSelectViewProps) {
   const renderOption = (option: SelectOption, index: number) => (
     <div
       key={option.id}
+      id={optionId(index)}
       role="option"
       aria-selected={index === state.active}
       aria-label={option.badge === undefined ? undefined : `${option.label} ${option.badge}`}
@@ -169,8 +173,16 @@ export function PopupSelectView({ popup, t }: PopupSelectViewProps) {
             ref={searchRef}
             className={css.search}
             type="text"
+            role="combobox"
             placeholder={state.searchLabels?.placeholder ?? t('search.placeholder')}
             aria-label={t('search.aria')}
+            aria-controls={state.status === 'ready' ? listboxId : undefined}
+            aria-expanded={state.status === 'ready'}
+            aria-activedescendant={
+              state.status === 'ready' && state.active !== null && state.active >= 0 && state.active < rows.length
+                ? optionId(state.active)
+                : undefined
+            }
             value={state.search}
             readOnly={state.submitting}
             onChange={(ev) => { popup.setSearch(ev.currentTarget.value) }}
@@ -183,11 +195,11 @@ export function PopupSelectView({ popup, t }: PopupSelectViewProps) {
               )}
             </div>
           )}
-          {state.status === 'pending' && <div className={css.status}>{t('status.loading')}</div>}
-          {state.submitting && <div className={css.status}>{t('status.applying')}</div>}
-          {state.status === 'ready' && rows.length === 0 && <div className={css.status}>{emptyLabel}</div>}
+          {state.status === 'pending' && <div className={css.status} role="status">{t('status.loading')}</div>}
+          {state.submitting && <div className={css.status} role="status">{t('status.applying')}</div>}
+          {state.status === 'ready' && rows.length === 0 && <div className={css.status} role="status">{emptyLabel}</div>}
           {state.status === 'ready' && (
-            <div ref={viewportRef} role="listbox" aria-label={t('listbox.aria', { command: String(state.command) })} className={css.viewport}>
+            <div ref={viewportRef} id={listboxId} role="listbox" aria-label={t('listbox.aria', { command: String(state.command) })} className={css.viewport}>
               {groups.map(({ group, rows: groupRows }) => group === undefined
                 ? <Fragment key="ungrouped">{groupRows.map(option => renderOption(option, optionIndex++))}</Fragment>
                 : <MenuGroup key={`group:${group.name}`} label={group.label}>

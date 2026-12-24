@@ -48,6 +48,12 @@ function rowsOf(value: unknown): TenderRow[] {
   return value.filter((item): item is TenderRow => Boolean(item) && typeof item === 'object' && typeof (item as TenderRow).projectName === 'string')
 }
 
+/** 导出结果的 JSON 化：文本直接返回；二进制（docx）转 base64，避免 JSON 值带不可序列化的 Uint8Array。 */
+function exportValue(result: { filename: string; type: string; body: string | Uint8Array }): Record<string, unknown> {
+  const body = typeof result.body === 'string' ? result.body : Buffer.from(result.body).toString('base64')
+  return { filename: result.filename, type: result.type, encoding: typeof result.body === 'string' ? 'text' : 'base64', body }
+}
+
 const FILTER_OPS: readonly FilterOp[] = ['is', 'is-not', 'is-empty', 'is-not-empty', 'contains', 'not-contains', 'gt', 'gte', 'lt', 'lte', 'before', 'after']
 const AGGREGATE_OPS: readonly AggregateOp[] = ['count', 'count-values', 'sum', 'avg', 'min', 'max']
 
@@ -207,6 +213,133 @@ export function dailyTools(service: DailyService, ctx?: Context): ToolDefinition
       output,
       deferLoading: true,
       execute: async (args: Record<string, unknown>, exec) => jsonValue(await longRun(exec, 'insight.bid', '生成标书全部章节', () => service.bid.generateAll(idOf(args.id)))),
+    }),
+    defineTool({
+      name: 'daily_tender_match',
+      description: '按企业信息给已检索到的招标行打契合度分（业务/地区/金额/资质），返回排序后的行与命中理由。中文：先 daily_tender_search 再匹配；纯规则可解释。英文：Score retrieved tender rows against a company profile and rank them.',
+      parameters: {
+        rows: { type: 'array' as const, items: { type: 'object', additionalProperties: true } as const, required: true, description: 'daily_tender_search 返回的 rows。' },
+        name: { type: 'string' as const, description: '企业名称。' },
+        business: { type: 'string' as const, description: '主营业务 / 擅长领域，空格分隔。' },
+        region: { type: 'string' as const, description: '所在地区，如「江苏」。' },
+        minBudget: { type: 'number' as const, description: '项目金额下限（万元）。' },
+        maxBudget: { type: 'number' as const, description: '项目金额上限（万元）。' },
+        qualifications: { type: 'string' as const, description: '资质或关键词，空格分隔。' },
+      },
+      output,
+      deferLoading: true,
+      execute: async (args: Record<string, unknown>) => jsonValue(service.matchRows(args)),
+    }),
+    defineTool({
+      name: 'daily_tender_review_create',
+      description: '新建招标解析审查项目：粘贴招标文件原文。中文：返回 id 后调用 daily_tender_review_analyze。英文：Create a tender review project from the tender text.',
+      parameters: {
+        title: { type: 'string' as const, description: '项目标题。' },
+        tenderText: { type: 'string' as const, required: true, description: '招标文件原文。' },
+      },
+      output,
+      deferLoading: true,
+      execute: async (args: Record<string, unknown>) => jsonValue(await service.tenderReview.create(args)),
+    }),
+    defineTool({
+      name: 'daily_tender_review_analyze',
+      description: '解析并审查招标文件：抽取要求清单、评分办法、时间节点，并检查合规性、歧视性/排他性、评分办法、完整性与前后矛盾。中文：结果可用 daily_tender_review_export 导出报告。英文：Parse and audit a tender document into requirements and findings.',
+      parameters: {
+        id: { type: 'number' as const, required: true, description: '招标解析项目 id。' },
+      },
+      output,
+      deferLoading: true,
+      execute: async (args: Record<string, unknown>, exec) => jsonValue(await longRun(exec, 'insight.bid', '解析审查招标文件', () => service.tenderReview.analyze(idOf(args.id)))),
+    }),
+    defineTool({
+      name: 'daily_tender_review_export',
+      description: '导出招标文件审查报告（Markdown 或 Word 字节）。中文：format=word 返回 docx 的 base64 与文件名。英文：Export the tender review report as Markdown or Word.',
+      parameters: {
+        id: { type: 'number' as const, required: true, description: '招标解析项目 id。' },
+        format: { type: 'string' as const, description: 'markdown（缺省）或 word。' },
+      },
+      output,
+      deferLoading: true,
+      execute: async (args: Record<string, unknown>) => jsonValue(exportValue(service.tenderReview.export(idOf(args.id), text(args.format) || 'markdown'))),
+    }),
+    defineTool({
+      name: 'daily_tender_profile_infer',
+      description: '由企业历史中标/项目记录推断画像（业务、地区、金额区间），纯规则可解释。中文：records 每项含 projectName，可选 category/region/amount。英文：Infer a company profile from historical award records.',
+      parameters: {
+        name: { type: 'string' as const, description: '企业名称。' },
+        records: { type: 'array' as const, items: { type: 'object', additionalProperties: true } as const, required: true, description: '历史记录数组。' },
+      },
+      output,
+      deferLoading: true,
+      execute: async (args: Record<string, unknown>) => jsonValue(service.inferCompanyProfile(args)),
+    }),
+    defineTool({
+      name: 'daily_tender_company_overview',
+      description: '企业中标画像：按企业名过滤检索行，出年份/地区/行业/金额段分布。中文：先 daily_tender_search。英文：Summarize a company award profile by year, region, industry and amount band.',
+      parameters: {
+        company: { type: 'string' as const, required: true, description: '企业名称。' },
+        rows: { type: 'array' as const, items: { type: 'object', additionalProperties: true } as const, required: true, description: 'daily_tender_search 返回的 rows。' },
+      },
+      output,
+      deferLoading: true,
+      execute: async (args: Record<string, unknown>) => jsonValue(service.awardOverview(args)),
+    }),
+    defineTool({
+      name: 'daily_tender_subscription',
+      description: '标讯订阅与商机日报：action=save 保存条件、list 列出、run 生成一页式清单、remove 删除、schedule 挂定时任务。中文：run 会按条件重新检索并去重。英文：Manage tender subscriptions and generate opportunity briefings.',
+      parameters: {
+        action: { type: 'string' as const, enum: ['save', 'list', 'run', 'remove', 'schedule'], required: true, description: '要执行的动作。' },
+        id: { type: 'number' as const, description: '订阅 id（run/remove/schedule 用）。' },
+        name: { type: 'string' as const, description: '订阅名称（save 用）。' },
+        keyword: { type: 'string' as const, description: '关键词（save 必填）。' },
+        region: { type: 'string' as const, description: '地区。' },
+        days: { type: 'number' as const, description: '只看最近 N 天。' },
+        minBudget: { type: 'number' as const, description: '金额下限（万元）。' },
+        cron: { type: 'string' as const, description: '定时 cron（5 段），如 0 9 * * *。' },
+        sources: { type: 'array' as const, items: { type: 'string' }, description: '数据源 key 数组。' },
+      },
+      output,
+      deferLoading: true,
+      execute: async (args: Record<string, unknown>) => {
+        const action = text(args.action)
+        if (action === 'save') return jsonValue(await service.tenderSubscriptions.save(args))
+        if (action === 'list') return jsonValue(service.tenderSubscriptions.list())
+        if (action === 'run') return jsonValue(await service.tenderSubscriptions.run(idOf(args.id)))
+        if (action === 'remove') return jsonValue(await service.tenderSubscriptions.remove(idOf(args.id)))
+        if (action === 'schedule') return jsonValue(await service.tenderSubscriptions.schedule(idOf(args.id)))
+        throw new Error('未知动作：' + action)
+      },
+    }),
+    defineTool({
+      name: 'daily_tender_review_diff',
+      description: '招标解析项目重新解析后，对比与上一版的要求清单、审查发现、评分办法和时间节点变化。英文：Show clause changes between the latest and previous tender review.',
+      parameters: {
+        id: { type: 'number' as const, required: true, description: '招标解析项目 id。' },
+      },
+      output,
+      deferLoading: true,
+      execute: async (args: Record<string, unknown>) => jsonValue(service.tenderReview.diff(idOf(args.id))),
+    }),
+    defineTool({
+      name: 'daily_bid_review',
+      description: '标书质量审查：对照招标文件检查已生成的投标文件的合规性、查重、核对与一致性，返回得分、维度与问题清单。中文：需已有章节正文。英文：Audit a generated bid document for compliance, duplication, cross-check and consistency.',
+      parameters: {
+        id: { type: 'number' as const, required: true, description: '标书项目 id。' },
+      },
+      output,
+      deferLoading: true,
+      execute: async (args: Record<string, unknown>, exec) => jsonValue(await longRun(exec, 'insight.bid', '标书质量审查', () => service.bid.review(idOf(args.id)))),
+    }),
+    defineTool({
+      name: 'daily_bid_review_export',
+      description: '导出标书质量审查报告（Markdown 或 Word 字节）。英文：Export the bid quality review report as Markdown or Word.',
+      parameters: {
+        id: { type: 'number' as const, required: true, description: '标书项目 id。' },
+        format: { type: 'string' as const, description: 'markdown（缺省）或 word。' },
+      },
+      output,
+      deferLoading: true,
+      execute: async (args: Record<string, unknown>) => jsonValue(exportValue(service.bid.exportReview(idOf(args.id), text(args.format) || 'markdown'))),
     }),
     defineTool({
       name: 'daily_word_project_create',
@@ -585,6 +718,155 @@ export function dailyTools(service: DailyService, ctx?: Context): ToolDefinition
       )),
     }),
     defineTool({
+      name: 'daily_novel',
+      description: '小说创作工作流：6 问定位、章节规划、写章提示词、章节体检（字数/对话/长段/AI味）与导入 Word。' +
+        '中文：action=plan 规划；prompt 生成写章提示词；check 体检 markdown；import 把设定或章节写进 Word（需 wordId）。' +
+        '英文：Plan, prompt, check and import a serialized novel into Word.',
+      parameters: {
+        action: { type: 'string' as const, enum: ['plan', 'prompt', 'check', 'import'], required: true, description: '操作。' },
+        emotion: { type: 'string' as const, description: '情绪标签：打脸爽文/极致虐恋/爆笑反套路/悬疑惊悚/治愈甜宠/脑洞大开。' },
+        genre: { type: 'string' as const, description: '题材：悬疑推理/现代言情/古代言情/奇幻玄幻/科幻未来/武侠仙侠/历史架空/都市现实。' },
+        lead: { type: 'string' as const, description: '主角结构：男主独角戏/女主独角戏/双主角/群像。' },
+        twist: { type: 'string' as const, description: '核心反差点，如扮猪吃虎、马甲掉落。' },
+        conflict: { type: 'string' as const, description: '核心冲突，如查明真相、复仇雪恨。' },
+        targetWords: { type: 'number' as const, description: '目标总字数。' },
+        chapter: { type: 'number' as const, description: 'prompt 时的章节序号（1 起）。' },
+        outline: { type: 'string' as const, description: 'prompt 时的本章细纲。' },
+        previousTail: { type: 'string' as const, description: 'prompt 时的上一章结尾。' },
+        markdown: { type: 'string' as const, description: 'check/import 的小说 Markdown。' },
+        title: { type: 'string' as const, description: 'import 时的文档标题。' },
+        wordId: { type: 'number' as const, description: 'import 的目标 Word 文档 id。' },
+        preset: { type: 'string' as const, enum: ['male', 'female'], description: 'check 的字数档：male 2500-3000，默认 2200-2500。' },
+      },
+      output,
+      deferLoading: true,
+      execute: async (args: Record<string, unknown>) => jsonValue(await service.novel({
+        action: args.action === 'plan' ? 'plan' : args.action === 'prompt' ? 'prompt' : args.action === 'import' ? 'import' : 'check',
+        gene: {
+          emotion: text(args.emotion), genre: text(args.genre), lead: text(args.lead),
+          twist: text(args.twist), conflict: text(args.conflict), targetWords: idOf(args.targetWords),
+        },
+        chapter: idOf(args.chapter),
+        outline: text(args.outline),
+        previousTail: text(args.previousTail),
+        markdown: text(args.markdown),
+        title: text(args.title),
+        wordId: idOf(args.wordId),
+        preset: text(args.preset),
+      })),
+    }),
+    defineTool({
+      name: 'daily_writer',
+      description: '写作工具：小说故事圣经/卷规划/九维审查、公众号长文审查与提示词、法律起诉状、论文图表。' +
+        '中文：action=novel-bible|novel-volume|novel-review|article-review|article-prompt|legal-templates|legal-draft|academic-figure。' +
+        '英文：Writing toolkit for novels, WeChat-style articles, legal complaints and academic figures.',
+      parameters: {
+        action: {
+          type: 'string' as const, required: true,
+          enum: ['novel-bible', 'novel-volume', 'novel-review', 'article-review', 'article-prompt', 'legal-templates', 'legal-draft', 'academic-figure'],
+          description: '要执行的动作。',
+        },
+        title: { type: 'string' as const, description: '小说/文章标题。' },
+        volume: { type: 'number' as const, description: '卷号。' },
+        from: { type: 'number' as const, description: '起始章。' },
+        to: { type: 'number' as const, description: '结束章。' },
+        markdown: { type: 'string' as const, description: '章节正文或故事圣经 Markdown。' },
+        outline: { type: 'string' as const, description: 'novel-review 的章节 Markdown。' },
+        preset: { type: 'string' as const, enum: ['male', 'female'], description: '字数档。' },
+        body: { type: 'string' as const, description: 'article-review 的正文。' },
+        topic: { type: 'string' as const, description: 'article-prompt 的选题。' },
+        angle: { type: 'string' as const, description: 'article-prompt 的角度。' },
+        details: { type: 'object' as const, additionalProperties: true, description: 'legal-draft 的要素名 → 值。' },
+        cause: { type: 'string' as const, description: 'legal-draft 的案由。' },
+        description: { type: 'string' as const, description: 'legal-draft 的案件描述（识别案由）。' },
+        figure: { type: 'object' as const, additionalProperties: true, description: 'academic-figure 的输入（type/categories/series/journal 等）。' },
+      },
+      output,
+      deferLoading: true,
+      execute: async (args: Record<string, unknown>) => {
+        const action = text(args.action)
+        if (action === 'novel-bible') return jsonValue(service.novel({ action: 'bible', title: text(args.title) }))
+        if (action === 'novel-volume') {
+          return jsonValue(service.novel({
+            action: 'volume', volume: idOf(args.volume) || 1, from: idOf(args.from) || 1, to: idOf(args.to) || 10,
+          }))
+        }
+        if (action === 'novel-review') {
+          return jsonValue(service.novel({
+            action: 'review', outline: text(args.outline), markdown: text(args.markdown),
+            ...(text(args.preset) === 'male' ? { preset: 'male' } : {}),
+          }))
+        }
+        if (action === 'article-review') return jsonValue(service.reviewArticleDraft(text(args.title), text(args.body)))
+        if (action === 'article-prompt') return jsonValue(service.articleWritingPrompt(text(args.topic), text(args.angle)))
+        if (action === 'legal-templates') return jsonValue(service.lawsuit({ action: 'templates' }))
+        if (action === 'legal-draft') {
+          return jsonValue(service.lawsuit({
+            action: 'draft', details: recordOf(args.details), cause: text(args.cause), description: text(args.description),
+          }))
+        }
+        return jsonValue(service.academicFigure(recordOf(args.figure) as never))
+      },
+    }),
+    defineTool({
+      name: 'daily_gongwen_layout',
+      description: '按 GB/T 9704-2012 识别 AI Word 公文的段落角色（标题/主送/正文/落款/附件/附注）并给出字号字体版式建议。中文：返回文种与每段版式。英文：Classify and lay out a Chinese official document per GB/T 9704-2012.',
+      parameters: {
+        id: { type: 'number' as const, required: true, description: 'Word 文档 id。' },
+      },
+      output,
+      deferLoading: true,
+      execute: async (args: Record<string, unknown>) => jsonValue(service.gongwenLayout(idOf(args.id))),
+    }),
+    defineTool({
+      name: 'daily_gongwen_apply',
+      description: '把 GB/T 9704-2012 公文格式直接应用到 AI Word 文档：标题小标宋二号居中，正文仿宋三号两端对齐首行缩进两字，一级标题黑体、二级楷体，落款与日期右对齐，并设置公文版心。中文：一键成文并返回排版结果。英文：Apply the Chinese official-document layout to a Word file in place.',
+      parameters: {
+        id: { type: 'number' as const, required: true, description: 'Word 文档 id。' },
+      },
+      output,
+      deferLoading: true,
+      execute: async (args: Record<string, unknown>) => jsonValue(await service.applyGongwen(idOf(args.id))),
+    }),
+    defineTool({
+      name: 'daily_sensitive_preview',
+      description: '预览文本中的敏感信息（身份证、手机号、银行卡、邮箱）并生成打码后的文本，不写回任何文档。中文：返回命中清单、分类计数与脱敏样例。英文：Preview PII matches and a masked copy without touching any document.',
+      parameters: {
+        text: { type: 'string' as const, required: true, description: '要检查的文本。' },
+      },
+      output,
+      deferLoading: true,
+      execute: async (args: Record<string, unknown>) => jsonValue(service.sensitivePreview(text(args.text))),
+    }),
+    defineTool({
+      name: 'daily_summarize',
+      description: '用宿主模型总结长文：自动识别格式（要点/TL;DR/关键结论/待办/高管摘要/会议/邮件/对话/章节/ELI5/递进），支持指定字数、语言与重点。' +
+        '中文：plan=true 只返回分块与提示词，不调用模型。英文：Summarize long content with the host model in many formats, with optional length, language and focus.',
+      parameters: {
+        text: { type: 'string' as const, required: true, description: '要摘要的原文。' },
+        format: { type: 'string' as const, enum: ['bullets', 'tldr', 'takeaways', 'action-items', 'executive', 'meeting', 'email', 'thread', 'chapter', 'eli5', 'progressive'], description: '摘要格式；省略自动识别。' },
+        length: { type: 'number' as const, description: '目标字数；省略按格式默认。' },
+        language: { type: 'string' as const, description: '输出语言，默认中文。' },
+        focus: { type: 'string' as const, description: '重点关注的内容，如“风险与数字”。' },
+        plan: { type: 'boolean' as const, description: 'true 时只规划，不调用模型。' },
+        parserSelection: { type: 'object' as const, additionalProperties: true, description: '本次使用的模型 { provider, model }；省略用默认模型。' },
+      },
+      output,
+      deferLoading: true,
+      execute: async (args: Record<string, unknown>, exec) => {
+        const request = {
+          text: text(args.text),
+          ...(text(args.format) ? { format: text(args.format) as never } : {}),
+          ...(idOf(args.length) ? { length: idOf(args.length) } : {}),
+          ...(text(args.language) ? { language: text(args.language) } : {}),
+          ...(text(args.focus) ? { focus: text(args.focus) } : {}),
+        }
+        if (args.plan === true) return jsonValue(service.summaryPlan(request))
+        return jsonValue(await longRun(exec, 'insight.summary', '生成摘要', () =>
+          service.summarize(request, recordOf(args.parserSelection) as never)))
+      },
+    }),
+    defineTool({
       name: 'daily_pdf_fill_form',
       description: '填写 AI PDF 的表单字段：按字段名写入值，可再扁平化。中文：先用 pdf/fields 查看可用字段；字段不存在会报错并列出可用字段。英文：Fill AcroForm fields of a PDF by name, optionally flattening afterwards.',
       parameters: {
@@ -650,6 +932,22 @@ export function dailyTools(service: DailyService, ctx?: Context): ToolDefinition
         text: args.text,
         index: args.index,
       })),
+    }),
+    defineTool({
+      name: 'daily_pdf_edit_text',
+      description: '在 AI PDF 的页内文字层里查找并替换文字（区分大小写，可限定页码）。中文：替换为空串即删除；扫描件需先 OCR。英文：Find and replace text inside PDF page content streams, optionally limited to pages.',
+      parameters: {
+        id: { type: 'number' as const, required: true, description: 'PDF 文档 id。' },
+        find: { type: 'string' as const, required: true, description: '要查找的文字。' },
+        replace: { type: 'string' as const, required: true, description: '替换成的文字；空串表示删除。' },
+        pages: { type: 'array' as const, items: { type: 'number' }, description: '限定页码（1 起）；省略处理全部页。' },
+      },
+      output,
+      deferLoading: true,
+      execute: async (args: Record<string, unknown>) => jsonValue(await service.pdf.editText(
+        idOf(args.id), text(args.find), text(args.replace),
+        { pages: Array.isArray(args.pages) ? args.pages.map(idOf).filter(page => page > 0) : [] },
+      )),
     }),
     defineTool({
       name: 'daily_office_merge',
@@ -960,11 +1258,14 @@ export function dailyTools(service: DailyService, ctx?: Context): ToolDefinition
     }),
     defineTool({
       name: 'daily_ppt_master',
-      description: '编辑演示文稿母版：默认背景色、强调色、标题/正文字体、页脚、标识文字。中文：修改后应用到所有页面与 PPTX 主题/母版部件。英文：Edit presentation master settings (background, accent, fonts, footer, logo) applied to slides and exported PPTX theme.',
+      description: '编辑演示文稿母版：默认背景色、主题配色（主色/辅色/强调色/正文色）、标题/正文字体、页脚、标识文字。中文：修改后应用到所有页面与 PPTX 主题/母版部件。英文：Edit presentation master settings (background, theme colors, fonts, footer, logo) applied to slides and exported PPTX theme.',
       parameters: {
         id: { type: 'number' as const, required: true, description: 'PPT 项目 id。' },
         background: { type: 'string' as const, description: '默认背景色 #RRGGBB。' },
         accentColor: { type: 'string' as const, description: '强调色 #RRGGBB。' },
+        primaryColor: { type: 'string' as const, description: '主题主色 #RRGGBB。' },
+        secondaryColor: { type: 'string' as const, description: '主题辅色 #RRGGBB。' },
+        textColor: { type: 'string' as const, description: '正文色 #RRGGBB。' },
         headingFont: { type: 'string' as const, description: '标题字体。' },
         bodyFont: { type: 'string' as const, description: '正文字体。' },
         footer: { type: 'string' as const, description: '母版页脚文字。' },
@@ -1023,6 +1324,29 @@ export function dailyTools(service: DailyService, ctx?: Context): ToolDefinition
           return jsonValue(await service.ppt.reorderAnimations(id, text(args.slideId), text(args.animationId), text(args.direction)))
         }
         return jsonValue(await service.ppt.setAnimations(id, text(args.slideId), args.animations))
+      },
+    }),
+    defineTool({
+      name: 'daily_ppt_style_import',
+      description: '从一份 PPTX 自动提取配色与字体并保存为自定义风格（PPT 风格栏可选用），或删除已导入的自定义风格。中文：action=import（base64 为 .pptx）/ remove（id 为 custom- 开头的风格 id）。英文：Import a custom PPT style from a PPTX theme, or remove an imported style.',
+      parameters: {
+        action: { type: 'string' as const, enum: ['import', 'remove'], required: true, description: 'import 从 PPTX 导入；remove 删除自定义风格。' },
+        base64: { type: 'string' as const, description: 'import：.pptx 文件的 base64 内容。' },
+        name: { type: 'string' as const, description: 'import：风格名；省略用 PPTX 标题。' },
+        filename: { type: 'string' as const, description: 'import：原始文件名（.ppt 需要桌面端 Office 引擎转换）。' },
+        id: { type: 'string' as const, description: 'remove：自定义风格 id。' },
+      },
+      output,
+      deferLoading: true,
+      execute: async (args: Record<string, unknown>) => {
+        if (args.action === 'remove') return jsonValue(await service.ppt.removeStyle(text(args.id)))
+        const base64 = text(args.base64)
+        if (!base64) throw new Error('导入风格需要 base64 编码的 .pptx 内容')
+        return jsonValue(await service.ppt.importStyleFromPptx({
+          bytes: new Uint8Array(Buffer.from(base64, 'base64')),
+          name: args.name,
+          ...(typeof args.filename === 'string' ? { filename: args.filename } : {}),
+        }))
       },
     }),
     defineTool({

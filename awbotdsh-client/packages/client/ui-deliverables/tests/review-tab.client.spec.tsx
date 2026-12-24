@@ -2,7 +2,7 @@
 /** The review tab type: its addresses, its store, the row pairing of the split view, and the states its body draws. */
 import { renderFileActions } from './file-actions.tsx'
 import { useSyncExternalStore } from 'react'
-import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { TabId } from '@deepseek-ai/dsh-client-ui-dockkit/client'
@@ -22,7 +22,7 @@ import {
 } from '../src/client/ReviewTab.tsx'
 import { hunkRows, MAX_RENDERED_LINES, renderedHunks, splitRows } from '../src/client/FileDiff.tsx'
 import { changesReviewDefinition } from '../src/client/review-definition.ts'
-import { annotationsOf, createReviewStore } from '../src/client/review-store.ts'
+import { annotationLabel, annotationRange, annotationsOf, createReviewStore } from '../src/client/review-store.ts'
 import { en, zh } from '../src/client/locales.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 
@@ -84,18 +84,18 @@ describe('review addresses', () => {
 })
 
 describe('review store', () => {
-  it('seeds a tab on its first navigation, applies later ones, toggles views, and forgets', () => {
+  it('seeds a review on its first navigation, applies later ones, toggles views, and rejects unknown keys', () => {
     const store = createReviewStore().create()
     store.actions.navigated(TAB, 1, 2)
-    expect(store.getSnapshot().byTab[TAB]).toEqual({ index: 2, split: true, wrap: false, navigated: 1, annotations: {}, resolved: {} })
+    expect(store.getSnapshot().byReview[TAB]).toEqual({ index: 2, split: true, wrap: false, navigated: 1, annotations: {}, resolved: {} })
     store.actions.toggledSplit(TAB)
     store.actions.toggledWrap(TAB)
     store.actions.selected(TAB, 0)
     store.actions.navigated(TAB, 2, 1)
-    expect(store.getSnapshot().byTab[TAB]).toEqual({ index: 1, split: false, wrap: true, navigated: 2, annotations: {}, resolved: {} })
-    store.actions.forget(TAB)
-    expect(store.getSnapshot().byTab[TAB]).toBeUndefined()
-    expect(() => { store.actions.selected(TAB, 0) }).toThrow('no review state')
+    expect(store.getSnapshot().byReview[TAB]).toEqual({ index: 1, split: false, wrap: true, navigated: 2, annotations: {}, resolved: {} })
+    store.actions.detached(TAB)
+    expect(store.getSnapshot().byReview[TAB]).toMatchObject({ navigated: -1, index: 1, split: false, wrap: true })
+    expect(() => { store.actions.selected('missing', 0) }).toThrow('no review state')
   })
 
   it('pins, replaces, resolves and removes line annotations per file', () => {
@@ -103,17 +103,35 @@ describe('review store', () => {
     store.actions.navigated(TAB, 1, 0)
     store.actions.annotated(TAB, 0, { side: 'new', line: 12, text: 'rename this' })
     store.actions.annotated(TAB, 0, { side: 'old', line: 3, text: 'drop this' })
-    expect(annotationsOf(store.getSnapshot().byTab[TAB]!, 0).map(note => note.text)).toEqual(['drop this', 'rename this'])
+    expect(annotationsOf(store.getSnapshot().byReview[TAB]!, 0).map(note => note.text)).toEqual(['drop this', 'rename this'])
     // 同一行再次批注是替换而不是追加。
     store.actions.annotated(TAB, 0, { side: 'new', line: 12, text: 'rename it properly' })
-    expect(annotationsOf(store.getSnapshot().byTab[TAB]!, 0)).toHaveLength(2)
+    expect(annotationsOf(store.getSnapshot().byReview[TAB]!, 0)).toHaveLength(2)
     store.actions.batchSent(TAB, 0)
-    expect(Object.keys(store.getSnapshot().byTab[TAB]!.resolved)).toHaveLength(2)
+    expect(Object.keys(store.getSnapshot().byReview[TAB]!.resolved)).toHaveLength(2)
     // 已发送后再次编辑会重新展开该条。
     store.actions.annotated(TAB, 0, { side: 'new', line: 12, text: 'still wrong' })
-    expect(store.getSnapshot().byTab[TAB]!.resolved['0:new:12']).toBeUndefined()
+    expect(store.getSnapshot().byReview[TAB]!.resolved['0:new:12']).toBeUndefined()
     store.actions.unannotated(TAB, 0, 'old', 3)
-    expect(annotationsOf(store.getSnapshot().byTab[TAB]!, 0).map(note => note.text)).toEqual(['still wrong'])
+    expect(annotationsOf(store.getSnapshot().byReview[TAB]!, 0).map(note => note.text)).toEqual(['still wrong'])
+  })
+
+  it('stores multi-line ranges under the start line while keeping single-line notes unchanged', () => {
+    const store = createReviewStore().create()
+    store.actions.navigated(TAB, 1, 0)
+    store.actions.annotated(TAB, 0, { side: 'new', line: 2, endLine: 4, text: 'block' })
+    expect(store.getSnapshot().byReview[TAB]!.annotations[0]!['new:2']).toEqual({ side: 'new', line: 2, endLine: 4, text: 'block' })
+    // 反向区间归一化；单行批注（含起止相同的区间）不写 endLine，保持旧快照形状。
+    store.actions.annotated(TAB, 0, { side: 'old', line: 9, endLine: 7, text: 'single' })
+    expect(store.getSnapshot().byReview[TAB]!.annotations[0]!['old:9']).toEqual({ side: 'old', line: 9, text: 'single' })
+    expect(annotationRange({ side: 'new', line: 2, endLine: 4, text: '' })).toEqual({ start: 2, end: 4 })
+    expect(annotationLabel({ side: 'new', line: 2, endLine: 4, text: '' })).toBe('+2..4')
+    expect(annotationLabel({ side: 'old', line: 3, text: '' })).toBe('-3')
+    store.actions.batchSent(TAB, 0)
+    expect(store.getSnapshot().byReview[TAB]!.resolved['0:new:2']).toBe(true)
+    expect(store.getSnapshot().byReview[TAB]!.resolved['0:old:9']).toBe(true)
+    store.actions.unannotated(TAB, 0, 'new', 2)
+    expect(annotationsOf(store.getSnapshot().byReview[TAB]!, 0).map(note => note.text)).toEqual(['single'])
   })
 })
 
@@ -164,16 +182,28 @@ describe('ReviewTab', () => {
     revision?: number
     address?: string
     cwd?: string | undefined
+    store?: ReturnType<ReturnType<typeof createReviewStore>['create']>
   } = {}) {
     const summaries = options.summaries ?? new ChangesSummaryStore()
     const diffs = options.diffs ?? new ChangesDiffStore()
     const controller = options.controller ?? new PresentedOpenController()
-    const store = createReviewStore().create()
+    const store = options.store ?? createReviewStore().create()
     const aborter = new AbortController()
     const tabActions = {
       openResource: vi.fn<SidebarRightTabActions['openResource']>(),
       openTab: vi.fn<SidebarRightTabActions['openTab']>(),
       close: vi.fn<SidebarRightTabActions['close']>(),
+    }
+    const inputActions = {
+      insertQuote: vi.fn(() => false),
+      captureInsertion: vi.fn(() => ({ start: 0, end: 0, draftRev: 0 })),
+      insertText: vi.fn(() => true),
+      setDraft: vi.fn(),
+      persistDraft: vi.fn(),
+      addAttachments: vi.fn(() => false),
+      removeAttachment: vi.fn(),
+      pruneAttachments: vi.fn(),
+      submit: vi.fn(),
     }
     const injected = {
       loadChangesSummary: vi.fn<ReviewInjected['loadChangesSummary']>(() => Promise.resolve()),
@@ -203,11 +233,12 @@ describe('ReviewTab', () => {
       usePresentedOpen: hookOf(controller.state),
       usePresentedHost: hookOf(controller.host),
       t: makeTranslate(options.locale ?? en),
+      inputActions,
       ...injected,
-    } as ReviewTabProps
+    } as unknown as ReviewTabProps
     const view = render(<ReviewTab {...runtime} />)
     return {
-      view, injected, tabActions, store, aborter, summaries, diffs, controller,
+      view, injected, tabActions, store, aborter, summaries, diffs, controller, inputActions,
       rerender: () => { view.rerender(<ReviewTab {...runtime} />) },
     }
   }
@@ -221,7 +252,7 @@ describe('ReviewTab', () => {
     expect(view.container.querySelector('[data-changes-review]')?.getAttribute('data-review-state')).toBe('loading')
     expect(view.getByText('Review · turn 2')).toBeTruthy()
     act(() => { summaries.state.set({ [SUMMARY_URL]: summary }) })
-    expect(store.getSnapshot().byTab[TAB]).toMatchObject({ index: 2, navigated: 1 })
+    expect(store.getSnapshot().byReview[ADDRESS]).toMatchObject({ index: 2, navigated: 1 })
     const selector = view.getByRole('button', { name: en['review.selectFile'] })
     expect(selector.getAttribute('data-review-file')).toBe('notes.txt')
     expect(injected.loadChangesDiff).toHaveBeenLastCalledWith('viewed', 5, 2)
@@ -237,7 +268,7 @@ describe('ReviewTab', () => {
       'src/app/main.ts+3-1', '~/out/big.bin' + en['changes.oversized'], 'notes.txt+1-1', 'logo.png' + en['changes.binary'],
     ])
     fireEvent.click(items[0]!)
-    expect(store.getSnapshot().byTab[TAB]?.index).toBe(0)
+    expect(store.getSnapshot().byReview[ADDRESS]?.index).toBe(0)
     expect(view.getByRole('button', { name: en['review.selectFile'] }).getAttribute('data-review-file')).toBe('src/app/main.ts')
     expect(injected.loadChangesDiff).toHaveBeenLastCalledWith('viewed', 5, 0)
     act(() => { diffs.state.set({ [changesDiffUrl(SESSION, 5, 0)]: text }) })
@@ -256,8 +287,8 @@ describe('ReviewTab', () => {
     const diffs = new ChangesDiffStore()
     diffs.state.set({ [changesDiffUrl(SESSION, 5, 0)]: text })
     const { view, store } = mount({ summaries, diffs })
-    expect(store.getSnapshot().byTab[TAB]?.index).toBe(0)
-    expect(store.getSnapshot().byTab[TAB]?.split).toBe(true)
+    expect(store.getSnapshot().byReview[ADDRESS]?.index).toBe(0)
+    expect(store.getSnapshot().byReview[ADDRESS]?.split).toBe(true)
     const body = view.container.querySelector('[data-review-view]')
     expect(body?.getAttribute('data-review-view')).toBe('split')
     expect(body?.hasAttribute('data-review-wrap')).toBe(false)
@@ -294,7 +325,7 @@ describe('ReviewTab', () => {
     expect(rows[1]?.textContent).toBe('2b2B')
     expect(rows[2]?.textContent).toBe('3c')
     expect(rows[5]?.textContent).toBe('20z')
-    expect(store.getSnapshot().byTab[TAB]).toMatchObject({ split: true, wrap: true })
+    expect(store.getSnapshot().byReview[ADDRESS]).toMatchObject({ split: true, wrap: true })
 
     const oneSidedHunks: WorkspaceDiffHunk[] = [
       { oldStart: 0, oldLines: 0, newStart: 1, newLines: 1, lines: ['+new'] },
@@ -309,7 +340,7 @@ describe('ReviewTab', () => {
         expect(view.container.querySelector('[data-review-view]')?.getAttribute('data-review-view')).toBe('unified')
         expect(view.container.querySelectorAll('[data-diff-line]')).toHaveLength(hunk.lines.length)
         expect(view.getByRole('button', { name: en['review.splitAria'] }).getAttribute('aria-pressed')).toBe('true')
-        expect(store.getSnapshot().byTab[TAB]).toMatchObject({ split: true, wrap })
+        expect(store.getSnapshot().byReview[ADDRESS]).toMatchObject({ split: true, wrap })
       }
       act(() => { diffs.state.set({ [changesDiffUrl(SESSION, 5, 0)]: { ...text, hunks: oneSidedHunks } }) })
       expect(view.container.querySelector('[data-review-view]')?.getAttribute('data-review-view')).toBe('split')
@@ -428,15 +459,115 @@ describe('ReviewTab', () => {
     expect(view.container.querySelector('[data-diff-truncated]')?.textContent).toBe(`只显示前 ${MAX_RENDERED_LINES} 行`)
   })
 
-  it('falls back to the first file for an index the summary does not list, and forgets its state with the tab', () => {
+  it('falls back to the first file for an index the summary does not list, and keeps its notes when the tab closes', () => {
     const summaries = new ChangesSummaryStore()
     summaries.state.set({ [SUMMARY_URL]: summary })
     const { view, store, aborter, injected } = mount({ summaries, params: { index: 9 } })
     expect(view.getByRole('button', { name: en['review.selectFile'] }).getAttribute('data-review-file')).toBe('src/app/main.ts')
     expect(injected.loadChangesDiff).toHaveBeenLastCalledWith('viewed', 5, 0)
-    expect(store.getSnapshot().byTab[TAB]).toBeDefined()
+    expect(store.getSnapshot().byReview[ADDRESS]).toBeDefined()
+    store.actions.annotated(ADDRESS, 0, { side: 'new', line: 2, text: 'keep me' })
     aborter.abort()
-    expect(store.getSnapshot().byTab[TAB]).toBeUndefined()
+    expect(store.getSnapshot().byReview[ADDRESS]).toMatchObject({ navigated: -1, index: 9 })
+    expect(annotationsOf(store.getSnapshot().byReview[ADDRESS]!, 0).map(note => note.text)).toEqual(['keep me'])
+  })
+
+  it('restores unsent notes and a fresh navigation index when the review reopens in the same Session store', () => {
+    const summaries = new ChangesSummaryStore()
+    summaries.state.set({ [SUMMARY_URL]: summary })
+    const diffs = new ChangesDiffStore()
+    diffs.state.set({ [changesDiffUrl(SESSION, 5, 0)]: text })
+    const store = createReviewStore().create()
+    const first = mount({ summaries, diffs, store })
+    act(() => { store.actions.annotated(ADDRESS, 0, { side: 'new', line: 2, text: 'keep me' }) })
+    first.aborter.abort()
+    first.view.unmount()
+    const second = mount({ summaries, diffs, store, params: { index: 0 } })
+    expect(second.store.getSnapshot().byReview[ADDRESS]).toMatchObject({ index: 0, navigated: 1 })
+    fireEvent.click(second.view.getByRole('button', { name: en['review.splitAria'] }))
+    expect(second.view.getByText('keep me')).toBeTruthy()
+  })
+
+  it('offers an undo banner after removing an inline note', () => {
+    const summaries = new ChangesSummaryStore()
+    summaries.state.set({ [SUMMARY_URL]: summary })
+    const diffs = new ChangesDiffStore()
+    diffs.state.set({ [changesDiffUrl(SESSION, 5, 0)]: text })
+    const { view, store } = mount({ summaries, diffs })
+    act(() => { store.actions.annotated(ADDRESS, 0, { side: 'new', line: 2, text: 'remove me' }) })
+    fireEvent.click(view.getByRole('button', { name: en['review.splitAria'] }))
+    expect(view.getByText('remove me')).toBeTruthy()
+    fireEvent.click(view.getByRole('button', { name: en['review.noteRemove'] }))
+    expect(view.queryByText('remove me')).toBeNull()
+    const toast = screen.getByRole('alert')
+    expect(toast.textContent).toContain(en['review.noteRemoved'])
+    fireEvent.click(screen.getByRole('button', { name: en['review.noteUndo'] }))
+    expect(view.getByText('remove me')).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('selects a line range by click and keyboard, creates one range note, edits it, and sends it', () => {
+    const summaries = new ChangesSummaryStore()
+    summaries.state.set({ [SUMMARY_URL]: summary })
+    const diffs = new ChangesDiffStore()
+    diffs.state.set({ [changesDiffUrl(SESSION, 5, 0)]: text })
+    const { view, store, inputActions } = mount({ summaries, diffs })
+    fireEvent.click(view.getByRole('button', { name: en['review.splitAria'] }))
+    const lineButton = (key: string): HTMLButtonElement => view.container.querySelector(`[data-review-line-select="${key}"]`) as HTMLButtonElement
+    const add2 = lineButton('new:2')
+    expect(add2.getAttribute('aria-pressed')).toBe('false')
+    expect(add2.getAttribute('title')).toBe(en['review.selectLineHint'])
+    fireEvent.click(add2)
+    expect(add2.getAttribute('aria-pressed')).toBe('true')
+    // 键盘 Shift+Enter 扩展选区到下一行。
+    fireEvent.keyDown(lineButton('new:3'), { key: 'Enter', shiftKey: true })
+    expect(lineButton('new:3').getAttribute('aria-pressed')).toBe('true')
+    expect(view.container.querySelector('[data-review-selection-bar]')?.textContent).toContain('2 lines selected')
+    fireEvent.click(view.container.querySelector('[data-review-annotate-selection]')!)
+    const editor = view.container.querySelector('[data-review-range-editor="new:2-3"]')
+    expect(editor?.querySelector('[data-review-range-badge]')?.textContent).toBe('+2..3')
+    const input = editor!.querySelector('textarea')!
+    fireEvent.change(input, { target: { value: 'cover both lines' } })
+    fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true })
+    expect(view.container.querySelector('[data-review-selection-bar]')).toBeNull()
+    expect(view.container.querySelector('[data-review-range-editor]')).toBeNull()
+    expect(store.getSnapshot().byReview[ADDRESS]!.annotations[0]!['new:2']).toEqual({ side: 'new', line: 2, endLine: 3, text: 'cover both lines' })
+    const note = view.container.querySelector('[data-review-note="new:2"]')
+    expect(note?.textContent).toContain('+2..3')
+    expect(note?.textContent).toContain('cover both lines')
+    // 发送批注提示词带区间标签，并折叠为已发送。
+    fireEvent.click(view.getByRole('button', { name: 'Send 1 line notes to the agent' }))
+    const prompt = (inputActions.insertText as ReturnType<typeof vi.fn>).mock.calls[0]![0]
+    expect(prompt).toContain('- src/app/main.ts:+2..3 cover both lines')
+    expect(store.getSnapshot().byReview[ADDRESS]!.resolved['0:new:2']).toBe(true)
+    // 编辑已有区间批注复用了编辑态并保留范围。
+    fireEvent.click(view.getByRole('button', { name: en['review.noteEdit'] }))
+    const edit = view.container.querySelector('[data-review-note-editor="new:2"] textarea')!
+    expect((edit as HTMLTextAreaElement).value).toBe('cover both lines')
+    fireEvent.change(edit, { target: { value: 'cover both lines v2' } })
+    fireEvent.click(view.getByRole('button', { name: en['review.noteSave'] }))
+    expect(store.getSnapshot().byReview[ADDRESS]!.annotations[0]!['new:2']).toEqual({ side: 'new', line: 2, endLine: 3, text: 'cover both lines v2' })
+    // 删除后撤销恢复同一区间。
+    fireEvent.click(view.getByRole('button', { name: en['review.noteRemove'] }))
+    expect(view.container.querySelector('[data-review-note="new:2"]')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: en['review.noteUndo'] }))
+    expect(view.container.querySelector('[data-review-note="new:2"]')?.textContent).toContain('+2..3')
+  })
+
+  it('composes the send-notes prompt from the active locale dictionary', () => {
+    const summaries = new ChangesSummaryStore()
+    summaries.state.set({ [SUMMARY_URL]: summary })
+    const diffs = new ChangesDiffStore()
+    diffs.state.set({ [changesDiffUrl(SESSION, 5, 0)]: text })
+    const { view, store, inputActions } = mount({ summaries, diffs })
+    act(() => { store.actions.annotated(ADDRESS, 0, { side: 'new', line: 2, text: 'rename this' }) })
+    fireEvent.click(view.getByRole('button', { name: 'Send 1 line notes to the agent' }))
+    expect(inputActions.insertText).toHaveBeenCalledOnce()
+    const prompt = (inputActions.insertText as ReturnType<typeof vi.fn>).mock.calls[0]![0]
+    expect(prompt).toContain('Update src/app/main.ts according to the inline notes below')
+    expect(prompt).toContain('After the changes, explain the outcome for each note')
+    expect(prompt).not.toContain('请按下面')
+    expect(store.getSnapshot().byReview[ADDRESS]!.resolved['0:new:2']).toBe(true)
   })
 
   it('refuses an address it did not mint', () => {

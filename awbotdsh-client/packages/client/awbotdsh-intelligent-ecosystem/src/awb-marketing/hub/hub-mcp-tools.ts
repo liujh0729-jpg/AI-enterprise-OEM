@@ -60,6 +60,22 @@ export const HUB_MCP_TOOLS: HubMcpTool[] = ([
   ['hub.publish.records', 'List publish records (drafts, queued, running, done, failed) with status and platform.', { status: { type: 'string' }, platform: { type: 'string' } }],
   ['hub.risk.status', 'Report risk-control configuration, per-account status and today\'s event count.', {}],
   ['hub.credentials.health', 'Report platform credential health (active, expiring, expired, revoked) without exposing tokens.', {}],
+  ['hub.leads.list', 'List the shared lead pool ranked by score, optionally filtered by grade, status, industry or keyword.', { grade: { type: 'string', enum: ['A', 'B', 'C'] }, status: { type: 'string' }, industry: { type: 'string' }, keyword: { type: 'string' } }],
+  ['hub.compliance.scan', 'Scan marketing copy for forbidden absolute claims and industry risk words. Returns matches with context, HARD/SOFT counts and a PASS/REVIEW/REJECT verdict.', { text: { type: 'string', description: 'Copy to check' } }, ['text']],
+  ['hub.growth.funnel', 'Compute funnel conversion rates and the weakest stage from stage counts (impression, click, engage, follow, inquiry, deal).', { counts: { type: 'object', description: 'Stage key to count' } }, ['counts']],
+  ['hub.projectSales.score', 'Score a project opportunity out of 100 (need 35, stage 20, timeliness 15, amount 10, region 10, contact 10) and return a grade with per-dimension reasons.', { opportunity: { type: 'object', description: 'Opportunity fields' } }, ['opportunity']],
+  ['hub.videoPackage.compose', 'Compose a short-video production package (fact sheet, material ledger, consistency lock, storyboard, full generation prompt, handoff) from business facts and materials. Nothing is generated or published.', { subject: { type: 'string' }, city: { type: 'string' }, business: { type: 'string' }, audience: { type: 'string' }, goal: { type: 'string' }, materials: { type: 'array', items: { type: 'string' } }, verified: { type: 'array', items: { type: 'string' } }, action: { type: 'string' }, duration: { type: 'number', enum: [15, 30, 60] } }, ['subject', 'audience']],
+  ['hub.videoPackage.check', 'Validate a video prompt: continuous timeline equal to the duration, six shot fields, light ratio, camera quantification, spoken-word limit, forbidden promises, CTA, material mapping, BGM BPM.', { text: { type: 'string' }, duration: { type: 'number' } }, ['text']],
+  ['hub.videoBrief.route', 'Decide the video route (generate, animate, interpolate, references, edit, extend, compose) from the request features and return a clarification when first and last frames conflict.', { hasExistingClip: { type: 'boolean' }, extendOneClip: { type: 'boolean' }, joinClips: { type: 'boolean' }, hasLastImage: { type: 'boolean' }, hasOpeningImage: { type: 'boolean' }, hasOrderedReferences: { type: 'boolean' }, promptOnly: { type: 'boolean' } }],
+  ['hub.productionCard.build', 'Build a six-field production card: work, per-call lines with a stable request id, arithmetic total from caller-supplied unit costs, call count, if-stop and if-balance-short notes.', { work: { type: 'string' }, calls: { type: 'array', items: { type: 'object' } } }, ['work', 'calls']],
+  ['hub.oneFile.plan', 'Plan a one-file delivery: announcement, join as its own card line, batches over the clip cap, muted clips, narration and subtitle checks, and SRT shift rule.', { clips: { type: 'array', items: { type: 'object' } }, maxClips: { type: 'number' }, maxTotalSec: { type: 'number' }, narrationSec: { type: 'number' } }, ['clips']],
+  ['hub.article.archive', 'Turn an already-fetched article page (WeChat MP and similar) into Markdown with metadata and an ordered unique image list. Fetching is done by the host web capability, not this tool.', { html: { type: 'string' }, url: { type: 'string' } }, ['html', 'url']],
+  ['hub.localGeo.plan', 'Plan a local-business AI-search strategy: keyword groups (local, intent, customer-style), map verification queries and AI test questions from a merchant profile.', { profile: { type: 'object', description: 'name, address, phone, business, keywords[]' } }, ['profile']],
+  ['hub.localGeo.week', 'Build a 7-day local media content plan (angle, title, outline, 500-word floor) for a merchant profile.', { profile: { type: 'object' } }, ['profile']],
+  ['hub.localGeo.media', 'Recommend provincial, city and local self-media channels for an industry and city, with a warning when the industry does not match.', { industry: { type: 'string' }, city: { type: 'string' } }, ['industry']],
+  ['hub.localGeo.check', 'Check an article: 500+ chars, consistent name, address and phone, no unverifiable promises, at least one industry keyword.', { text: { type: 'string' }, profile: { type: 'object' } }, ['text', 'profile']],
+  ['hub.collect.inspect', 'Inspect a social link: platform, kind (work/profile/search/short), id, and issues such as a missing xsec_token.', { url: { type: 'string' } }, ['url']],
+  ['hub.collect.quote', 'Quote a collection run: billing unit, estimate and precharge from intent and count/pages.', { intent: { type: 'string' }, count: { type: 'number' }, pages: { type: 'number' }, expandReplies: { type: 'number' } }, ['intent']],
 ] satisfies Row[]).map(([name, description, properties, required = []]) => ({
   name,
   description,
@@ -129,6 +145,22 @@ export async function callHubMcpTool (handlers: HubMcpHandlers, name: string, ar
     case 'hub.publish.records': return handlers.invoke('publish', { view: 'records', ...args })
     case 'hub.risk.status': return handlers.invoke('risk', args)
     case 'hub.credentials.health': return handlers.invoke('credentials/health', args)
+    case 'hub.leads.list': return handlers.invoke('leads', args)
+    case 'hub.compliance.scan': return handlers.invoke('compliance/scan', args)
+    case 'hub.growth.funnel': return handlers.invoke('growth-playbook/funnel', args)
+    case 'hub.projectSales.score': return handlers.invoke('project-sales/score', args)
+    case 'hub.videoPackage.compose': return handlers.invoke('video-package/compose', args)
+    case 'hub.videoPackage.check': return handlers.invoke('video-package/check', args)
+    case 'hub.videoBrief.route': return handlers.invoke('video-brief/route', args)
+    case 'hub.productionCard.build': return handlers.invoke('production-card/build', args)
+    case 'hub.oneFile.plan': return handlers.invoke('production-card/one-file', args)
+    case 'hub.article.archive': return handlers.invoke('video-brief/article', args)
+    case 'hub.localGeo.plan': return handlers.invoke('local-geo/plan', args)
+    case 'hub.localGeo.week': return handlers.invoke('local-geo/seven-day', args)
+    case 'hub.localGeo.media': return handlers.invoke('local-geo/media', args)
+    case 'hub.localGeo.check': return handlers.invoke('local-geo/article-check', args)
+    case 'hub.collect.inspect': return handlers.invoke('collection-brief/inspect', args)
+    case 'hub.collect.quote': return handlers.invoke('collection-brief/quote', args)
     default: throw new Error(`未知工具：${name}`)
   }
 }

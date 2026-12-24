@@ -171,6 +171,51 @@ const skillsState = {
     runCount: 0,
     createdAt: '',
     updatedAt: '',
+  }, {
+    id: -2,
+    key: 'ads-copy',
+    name: '广告投放文案 A/B',
+    category: 'ADS',
+    description: '产出 3 组广告标题与描述，给出差异化假设。',
+    channel: '信息流 / 搜索',
+    promptTemplate: '围绕「{{sellingPoint}}」输出 3 组 A/B 文案。',
+    inputs: [],
+    outputFormat: 'MARKDOWN',
+    builtin: true,
+    enabled: true,
+    runCount: 0,
+    createdAt: '',
+    updatedAt: '',
+  }, {
+    id: -3,
+    key: 'market-research',
+    name: '竞品调研提纲',
+    category: 'RESEARCH',
+    description: '围绕竞品与目标客群生成调研提纲与访谈问题。',
+    channel: '调研',
+    promptTemplate: '研究主题「{{topic}}」，输出调研提纲。',
+    inputs: [],
+    outputFormat: 'BRIEF',
+    builtin: true,
+    enabled: true,
+    runCount: 0,
+    createdAt: '',
+    updatedAt: '',
+  }, {
+    id: -4,
+    key: 'seo-brief',
+    name: 'SEO 落地页简报',
+    category: 'SEO',
+    description: '根据关键词生成落地页 brief：搜索意图、结构、标题与内链建议。',
+    channel: '官网',
+    promptTemplate: '目标关键词「{{keyword}}」，页面类型「{{pageType}}」。',
+    inputs: [],
+    outputFormat: 'BRIEF',
+    builtin: true,
+    enabled: true,
+    runCount: 0,
+    createdAt: '',
+    updatedAt: '',
   }],
   categories: [{ key: 'CONTENT', label: '内容' }],
   outputFormats: [{ value: 'MARKDOWN', label: 'Markdown' }],
@@ -421,11 +466,26 @@ async function backToOverview (): Promise<void> {
 }
 
 const HUB_MODULES = [
-  'hub-views-overview.js', 'hub-views-ai.js', 'hub-views-media.js', 'hub-views-accounts.js',
-  'hub-views-feed.js', 'hub-views-monitor.js', 'hub-views-hub.js', 'hub-views-growth.js',
+  'hub-views-overview.js', 'hub-views-media.js', 'hub-views-accounts.js',
+  'hub-views-hub.js', 'hub-views-growth.js',
   'hub-views-publish.js', 'hub-views-queue.js', 'hub-views-download.js', 'hub-views-risk.js',
-  'hub-views-notify.js', 'hub-views-settings.js', 'hub-views-talent.js',
+  'hub-views-notify.js', 'hub-views-settings.js', 'hub-views-talent.js', 'hub-views-leads.js', 'hub-views-video-package.js', 'hub-views-production-plan.js', 'hub-views-local-geo.js', 'hub-views-drafts.js', 'hub-views-resource.js', 'hub-views-report.js', 'hub-leads-acq.js', 'hub-views-playbooks.js',
 ]
+
+async function mountPanel (): Promise<void> {
+  const panelDir = [resolve(process.cwd(), 'panel'), resolve(process.cwd(), 'packages/client/awbotdsh-intelligent-ecosystem/panel')]
+    .find(candidate => existsSync(join(candidate, 'marketing-app.js')))
+  if (!panelDir) throw new Error('panel directory not found for the panel suite')
+  const locales = await readFile(join(panelDir, 'marketing-locales.js'), 'utf8')
+  // 每个用例独立装载：清掉上一个用例的 hub 注册表，避免视图重复注册。
+  Reflect.deleteProperty(window, '__AWBHUB__')
+  const hubFiles = ['hub-core.js', ...HUB_MODULES, 'marketing-app.js']
+  const hubScripts: string[] = []
+  for (const name of hubFiles) hubScripts.push(await readFile(join(panelDir, name), 'utf8'))
+  window.eval(locales)
+  window.eval(hubScripts.join('\n;\n'))
+  await flush()
+}
 
 async function openTool (name: string): Promise<void> {  await backToOverview()
   const card = Array.from(document.querySelectorAll('article.feature-card'))
@@ -523,6 +583,23 @@ describe('marketing panel', () => {
     await flush()
     expect(document.body.textContent).toContain('自动采集')
 
+    // 原「SEO 落地页简报」技能卡已融合进 GEO：新增「落地页简报」页签，表单与空态正确渲染。
+    const briefTab = Array.from(document.querySelectorAll('button')).find(button => button.textContent === '落地页简报')
+    if (!briefTab) throw new Error('landing brief tab is missing')
+    briefTab.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await flush()
+    expect(document.body.textContent).toContain('生成简报')
+    expect(document.body.textContent).toContain('目标关键词')
+    expect(document.body.textContent).toContain('页面类型')
+    const briefKeyword = document.querySelector('#geo-brief-keyword') as HTMLInputElement | null
+    expect(briefKeyword).toBeTruthy()
+    // 未选模型时点击生成给出可行动提示，不会发起请求。
+    const briefGenerate = Array.from(document.querySelectorAll('button')).find(button => button.textContent === '生成简报')
+    if (!briefGenerate) throw new Error('generate brief button is missing')
+    briefGenerate.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await flush()
+    expect(document.getElementById('toast-root')?.textContent ?? '').toContain('请先填写目标关键词')
+
     // 设置是独立页：从顶栏「设置」进入，不再藏在 GEO 页签里。
     const settings = Array.from(document.querySelectorAll('button')).find(button => button.textContent === '设置')
     if (!settings) throw new Error('settings button is missing')
@@ -558,14 +635,23 @@ describe('marketing panel', () => {
     appearance!.dispatchEvent(new Event('change', { bubbles: true }))
     expect(document.documentElement.dataset.theme).toBe('dark')
 
-    // 技能已平铺到主页：技能库周边入口（内容资产 / 品牌上下文 / 渠道连接 / 定时任务）都在主页；
-    // 长文创作与社媒多平台帖文已迁入 AI Word 编辑器，不再作为技能卡出现。
+    // 技能已平铺到主页：长文创作与社媒多平台帖文已迁入 AI Word 编辑器；
+    // 内容资产 / 品牌上下文 / 广告投放文案 A/B 的业务价值已迁入本地知识库，定时任务使用本 DSH 自带能力：
+    // 这四张卡片不再出现在营销工具首页，渠道连接仍保留。
     await backToOverview()
     const overviewText = document.body.textContent ?? ''
     expect(overviewText).not.toContain('长文创作')
     expect(overviewText).not.toContain('社媒多平台帖文')
-    await openTool('内容资产')
-    expect(document.body.textContent).toContain('每次运行成功都会写入内容资产')
+    const homeCards = Array.from(document.querySelectorAll('article.feature-card h3')).map(node => node.textContent)
+    expect(homeCards).not.toContain('内容资产')
+    expect(homeCards).not.toContain('品牌上下文')
+    expect(homeCards).not.toContain('定时任务')
+    expect(homeCards).not.toContain('广告投放文案 A/B')
+    expect(homeCards).not.toContain('竞品调研提纲')
+    expect(homeCards).not.toContain('SEO 落地页简报')
+    expect(homeCards).toContain('渠道连接')
+    await openTool('渠道连接')
+    expect(document.body.textContent).toContain('把营销渠道账号连接到本插件')
 
     // 文章工作台已迁往创作工作台（Word 编辑器）：面板里只保留迁移提示。
     window.dispatchEvent(new MessageEvent('message', {
@@ -610,15 +696,390 @@ describe('marketing panel', () => {
     // 新媒体矩阵运营：进入后左侧导航齐全，并逐页切换渲染各视图。
     await openTool('新媒体矩阵运营')
     expect(document.body.textContent).toContain('指挥概览')
+    // 平台芯片在支持平台筛选的视图显示。
+    expect(Array.from(document.querySelectorAll('.pill')).some(node => (node.textContent || '').indexOf('全平台 · 11') >= 0)).toBe(true)
     const nav = (key: string): void => {
       const button = Array.from(document.querySelectorAll('.hub-nav button')).find(node => (node.textContent || '').indexOf(key) >= 0)
       if (!button) throw new Error(`hub nav item is missing: ${key}`)
       button.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     }
-    for (const key of ['AI 助手', '汇总预览库', '账号矩阵', '首页推荐流', '矩阵数据与私信', '增长监控', '矩阵群发', '任务队列', '链接下载', '达人建联']) {
+    for (const key of ['汇总预览库', '账号矩阵', '矩阵数据与私信', '增长监控', '矩阵群发', '任务队列', '链接下载', '达人建联', 'GEO 内容引擎', '合规扫描', '增长方法', '外贸线索', '项目商机']) {
       nav(key)
       await flush()
     }
+    // 工具类视图不适用平台筛选：芯片隐藏，避免无效按钮。
+    nav('链接下载')
+    await flush()
+    expect(Array.from(document.querySelectorAll('.pill')).some(node => (node.textContent || '').indexOf('全平台 · 11') >= 0)).toBe(false)
+    // 顶部平台芯片只在「指挥概览」显示；账号矩阵先引导用户新建矩阵组（演示数据里没有组）。
+    nav('账号矩阵')
+    await flush()
+    expect(Array.from(document.querySelectorAll('.pill')).some(node => (node.textContent || '').indexOf('全平台 · 11') >= 0)).toBe(false)
+    expect(document.body.textContent).toContain('第 1 步：先新建矩阵组')
     expect(document.body.textContent).not.toContain('该视图正在建设中')
+    // 对话式 AI 助手不再在矩阵页内单独实现：统一走宿主 DSH 的 AI Agent 右栏。
+    expect(Array.from(document.querySelectorAll('.hub-nav button')).some(node => (node.textContent || '').indexOf('AI 助手') >= 0)).toBe(false)
+    expect(document.querySelector('[data-ai-surface-toggle="marketing-creator-hub"]')).toBeTruthy()
+  }, 25_000)
+
+  it('keeps hub navigation accessible and remembers the current view', async () => {
+    window.localStorage.clear()
+    await mountPanel()
+    await openTool('新媒体矩阵运营')
+
+    // 1) 导航不再出现写死的假角标数字「11」。
+    const navRoot = document.querySelector('.hub-nav')
+    expect(navRoot).toBeTruthy()
+    expect(navRoot!.textContent || '').not.toContain('11')
+
+    // 2) 当前项带 aria-current="page"，且每个导航按钮有 title 为自身 label。
+    const currentButtons = () => Array.from(document.querySelectorAll('.hub-nav button[aria-current="page"]'))
+    expect(currentButtons()).toHaveLength(1)
+    expect(currentButtons()[0]!.textContent).toContain('指挥概览')
+    const allNavButtons = Array.from(document.querySelectorAll('.hub-nav button'))
+    expect(allNavButtons.length).toBeGreaterThan(20)
+    for (const button of allNavButtons) expect(button.getAttribute('title')).toBeTruthy()
+    expect(Array.from(document.querySelectorAll('.hub-nav button')).find(node => (node.textContent || '').indexOf('草稿箱') >= 0)!.getAttribute('title')).toBe('草稿箱')
+
+    // 3) 子分组标题可见：「运营与分发」拆成多个逻辑子组。
+    // 「采集与监控」已迁到「智慧分析 → 数据采集」，营销面板导航里不再出现。
+    const subheaders = Array.from(document.querySelectorAll('.hub-nav .hub-nav-subheader')).map(node => node.textContent)
+    expect(subheaders).toContain('发布与分发')
+    expect(subheaders).toContain('下载与资源')
+    expect(subheaders).toContain('数据与增长')
+    expect(subheaders).not.toContain('采集')
+    expect(subheaders).not.toContain('监控')
+    expect(document.querySelector('.hub-nav')?.textContent || '').not.toContain('采集与监控')
+    // 导航不再有首页推荐流 / 关键词采集 / 主页作品监控 / 评论监控 / 弹幕监控 / 采集方案。
+    for (const moved of ['首页推荐流', '关键词采集', '采集方案', '主页作品监控', '评论监控', '弹幕监控']) {
+      expect(Array.from(document.querySelectorAll('.hub-nav button')).some(node => (node.textContent || '').indexOf(moved) >= 0)).toBe(false)
+    }
+    // 营销面板的系统设置里提供「采集设置」按钮，点击后通知宿主跳到数据采集页。
+    const settingsNav = Array.from(document.querySelectorAll('.hub-nav button')).find(node => (node.textContent || '').indexOf('系统设置') >= 0)
+    if (!settingsNav) throw new Error('hub nav item is missing: 系统设置')
+    settingsNav.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await flush()
+    const posted: Array<Record<string, unknown>> = []
+    const postSpy = vi.spyOn(window.parent, 'postMessage').mockImplementation((message: unknown) => { posted.push(message as Record<string, unknown>) })
+    const settingsButton = Array.from(document.querySelectorAll('button')).find(node => node.textContent === '采集设置')
+    if (!settingsButton) throw new Error('collection settings button missing')
+    settingsButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    expect(posted.some(message => message.type === 'awbotdsh-intelligent-work:open-collection')).toBe(true)
+    postSpy.mockRestore()
+
+    // 4) 进入「草稿箱」：当前项切换、面包屑包含子组/分组名与视图名，并写入 localStorage。
+    const drafts = Array.from(document.querySelectorAll('.hub-nav button')).find(node => (node.textContent || '').indexOf('草稿箱') >= 0)
+    if (!drafts) throw new Error('hub nav item is missing: 草稿箱')
+    drafts.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await flush()
+    expect(currentButtons()).toHaveLength(1)
+    expect(currentButtons()[0]!.textContent).toContain('草稿箱')
+    const breadcrumb = document.querySelector('.hub-breadcrumb')
+    expect(breadcrumb).toBeTruthy()
+    expect(breadcrumb!.textContent).toContain('运营与分发')
+    expect(breadcrumb!.textContent).toContain('草稿箱')
+    expect(breadcrumb!.textContent).toContain('›')
+    expect(window.localStorage.getItem('marketing.hub.nav')).toBe('drafts')
+
+    // 5) 重新装载面板并进入矩阵后恢复上次视图（草稿箱），而不是回到指挥概览。
+    await mountPanel()
+    await openTool('新媒体矩阵运营')
+    expect((Array.from(document.querySelectorAll('.hub-nav button[aria-current="page"]'))[0]?.textContent) || '').toContain('草稿箱')
+    expect(document.querySelector('.hub-breadcrumb')?.textContent).toContain('草稿箱')
+
+    // 6) 无效的记住值会回落默认，不会停在空白页。
+    window.localStorage.setItem('marketing.hub.nav', 'not-a-real-view')
+    await mountPanel()
+    await openTool('新媒体矩阵运营')
+    expect((Array.from(document.querySelectorAll('.hub-nav button[aria-current="page"]'))[0]?.textContent) || '').toContain('指挥概览')
+    expect(window.localStorage.getItem('marketing.hub.nav')).toBeNull()
+  }, 25_000)
+
+  it('appends backend guidance to api error messages', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+      if (input.startsWith('/api/marketing/state')) return json(state)
+      if (input.startsWith('/api/marketing/guidance-fail')) return { ok: false, status: 400, json: async () => ({ error: '额度不足', guidance: '请先在设置中配置模型或升级套餐' }) }
+      return json({ error: 'not found' })
+    }))
+    await mountPanel()
+    const core = (window as unknown as { __AWBHUB__: { core: { api: (action: string, body?: unknown, options?: unknown) => Promise<unknown> } } }).__AWBHUB__.core
+    let caught: Error | null = null
+    try {
+      await core.api('guidance-fail', {})
+    } catch (error) {
+      caught = error as Error
+    }
+    expect(caught).toBeTruthy()
+    expect(caught!.message).toContain('额度不足')
+    expect(caught!.message).toContain('请先在设置中配置模型或升级套餐')
+  }, 25_000)
+
+  it('runs confirmDanger onConfirm only after the user confirms', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+      if (input.startsWith('/api/marketing/state')) return json(state)
+      return json({ error: 'not found' })
+    }))
+    await mountPanel()
+    const core = (window as unknown as { __AWBHUB__: { core: { confirmDanger: (options: unknown) => Promise<unknown> } } }).__AWBHUB__.core
+    let calls = 0
+    const pending = core.confirmDanger({
+      title: '确认清除',
+      message: '确定清除全部缓存？',
+      confirmLabel: '清除',
+      onConfirm: async () => { calls += 1; return 'done' }
+    })
+    await flush()
+    // 弹窗打开但未点击确认：不执行 onConfirm。
+    expect(document.querySelector('#modal-root .modal')).toBeTruthy()
+    expect(calls).toBe(0)
+    // 按 Esc 取消：不执行 onConfirm。
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await flush()
+    expect(document.querySelector('#modal-root .modal')).toBeFalsy()
+    expect(await pending).toBe(false)
+    expect(calls).toBe(0)
+    // 再次打开并点击确认按钮：执行 onConfirm 并透传结果。
+    const second = core.confirmDanger({
+      title: '确认清除',
+      message: '确定清除全部缓存？',
+      confirmLabel: '清除',
+      onConfirm: async () => { calls += 1; return 'done' }
+    })
+    await flush()
+    const ok = Array.from(document.querySelectorAll('#modal-root button')).find(node => node.textContent === '清除')
+    expect(ok).toBeTruthy()
+    ok!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await flush()
+    expect(await second).toBe('done')
+    expect(calls).toBe(1)
+  }, 25_000)
+
+  it('keeps form input values and label associations after a failed submit', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+      if (input.startsWith('/api/marketing/state')) return json(state)
+      if (input.startsWith('/api/marketing/hub/accounts')) return json({ accounts: [], groups: [], roles: [], platforms: {}, health: {} })
+      if (input.startsWith('/api/marketing/hub/overview')) return json({ online: 1, totalAccounts: 1, fans: 1280, fansDelta: 6, published: 2, captured: 5, downloaded: 3, todayCaptured: 1, runningMonitors: 1, comments: 10, activeTasks: 1, unreadDm: 2, platforms: [] })
+      if (input.startsWith('/api/marketing/hub')) return json({ items: [], total: 0, tasks: [], conversations: [], messages: [] })
+      return json({ error: 'not found' })
+    }))
+    await mountPanel()
+    const core = (window as unknown as { __AWBHUB__: { core: { openForm: (options: unknown) => void } } }).__AWBHUB__.core
+    core.openForm({
+      title: '新建测试项',
+      submitText: '提交',
+      fields: [
+        { name: 'title', label: '标题', value: '', required: true },
+        { name: 'note', label: '备注', type: 'textarea', value: '' }
+      ],
+      onSubmit: async () => { throw new Error('保存失败：标题重复') }
+    })
+    await flush()
+    const titleInput = Array.from(document.querySelectorAll('input')).find(node => node.id.indexOf('field-title-') === 0) as HTMLInputElement | undefined
+    expect(titleInput).toBeTruthy()
+    const noteInput = Array.from(document.querySelectorAll('textarea')).find(node => node.id.indexOf('field-note-') === 0) as HTMLTextAreaElement | undefined
+    expect(noteInput).toBeTruthy()
+    // label 的 for 指向控件的生成 id。
+    const titleLabel = titleInput!.closest('.field')?.querySelector('label')
+    expect(titleLabel?.getAttribute('for')).toBe(titleInput!.id)
+    const noteLabel = noteInput!.closest('.field')?.querySelector('label')
+    expect(noteLabel?.getAttribute('for')).toBe(noteInput!.id)
+    // 输入内容并触发 input 事件写回字段值。
+    titleInput!.value = '保留的标题'
+    titleInput!.dispatchEvent(new Event('input', { bubbles: true }))
+    noteInput!.value = '保留的备注'
+    noteInput!.dispatchEvent(new Event('input', { bubbles: true }))
+    // 点击提交：onSubmit 抛错 → 重绘并显示错误。
+    const submit = Array.from(document.querySelectorAll('.panel button')).find(node => node.textContent === '提交')
+    expect(submit).toBeTruthy()
+    submit!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await flush()
+    expect(document.body.textContent).toContain('保存失败：标题重复')
+    const titleAfter = Array.from(document.querySelectorAll('input')).find(node => node.id.indexOf('field-title-') === 0) as HTMLInputElement | undefined
+    const noteAfter = Array.from(document.querySelectorAll('textarea')).find(node => node.id.indexOf('field-note-') === 0) as HTMLTextAreaElement | undefined
+    expect(titleAfter?.value).toBe('保留的标题')
+    expect(noteAfter?.value).toBe('保留的备注')
+    // 重绘后 id 保持稳定，label/for 仍对应控件 id。
+    expect(titleAfter?.id).toBe(titleInput!.id)
+    expect(titleAfter?.closest('.field')?.querySelector('label')?.getAttribute('for')).toBe(titleAfter!.id)
+    expect(noteAfter?.id).toBe(noteInput!.id)
+    expect(noteAfter?.closest('.field')?.querySelector('label')?.getAttribute('for')).toBe(noteAfter!.id)
+  }, 25_000)
+
+  it('switches hub views to English through the locale protocol', async () => {
+    window.localStorage.clear()
+    const baseFetch = globalThis.fetch as unknown as (input: string, init?: RequestInit) => Promise<unknown>
+    vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
+      // 草稿箱：工作区列表与草稿分页数据。
+      if (input.startsWith('/api/marketing/hub/drafts/groups')) {
+        return json({ groups: [{ id: 1, name: 'Default workspace', draftCount: 0 }] })
+      }
+      if (input.startsWith('/api/marketing/hub/drafts?')) {
+        return json({
+          rows: [{
+            id: 1, type: 'draft', title: 'Launch checklist', desc: 'A sample draft for the English locale test.',
+            topics: ['launch'], kinds: ['draft'], groupId: 1, useCount: 0, updatedAt: '2026-12-06T00:00:00.000Z'
+          }],
+          total: 1, counts: {}, hasMore: false
+        })
+      }
+      if (input.startsWith('/api/marketing/hub/content-engine/meta')) {
+        return json({
+          formats: [{ format: 'guide', label: '指南' }, { format: 'faq', label: '问答' }],
+          rules: [], limits: {}
+        })
+      }
+      return baseFetch(input, init)
+    }))
+    await mountPanel()
+    await openTool('新媒体矩阵运营')
+
+    // 通过 postMessage 协议切到英文（与 marketing-app.js 的 message 监听一致）。
+    window.dispatchEvent(new MessageEvent('message', {
+      data: { type: 'awbotdsh-marketing:locale', locale: 'en' },
+      origin: window.location.origin,
+      source: window
+    }))
+    await flush()
+    expect(document.querySelector('h1')?.textContent).toBe('Marketing tools')
+
+    const nav = (key: string): void => {
+      const button = Array.from(document.querySelectorAll('.hub-nav button')).find(node => (node.textContent || '').indexOf(key) >= 0)
+      if (!button) throw new Error(`hub nav item is missing: ${key}`)
+      button.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    }
+    // 导航与视图文案都随 locale 切换为英文。
+    nav('Draft box')
+    await flush()
+
+    const text = document.body.textContent ?? ''
+    expect(text).toContain('Draft box')
+    expect(text).toContain('All workspaces')
+    expect(text).toContain('New workspace')
+    expect(text).toContain('New draft')
+    expect(text).toContain('Launch checklist')
+    expect(text).not.toContain('新建工作区')
+    expect(text).not.toContain('新建草稿')
+    expect(text).not.toContain('全部工作区')
+
+    // 导航里不再出现中文导航项，当前项仍带 aria-current="page" 且 title 为英文。
+    expect(document.querySelector('.hub-nav')?.textContent ?? '').not.toContain('草稿箱')
+    const current = Array.from(document.querySelectorAll('.hub-nav button[aria-current="page"]'))
+    expect(current).toHaveLength(1)
+    expect(current[0]!.textContent).toContain('Draft box')
+    expect(current[0]!.getAttribute('title')).toBe('Draft box')
+    expect(document.querySelector('.hub-breadcrumb')?.textContent ?? '').toContain('Draft box')
+
+    // GEO 内容引擎（playbooks 视图）在英文下导航与按钮均为英文，不再是「组装」。
+    nav('GEO content engine')
+    await flush()
+    const playbookText = document.body.textContent ?? ''
+    expect(playbookText).toContain('GEO content engine')
+    expect(playbookText).toContain('Compose')
+    expect(playbookText).not.toContain('组装')
+  }, 25_000)
+
+  it('keeps Chinese labels by default and supports form label association', async () => {
+    window.localStorage.clear()
+    await mountPanel()
+    await openTool('新媒体矩阵运营')
+
+    expect(document.querySelector('h1')?.textContent).toBe('营销工具')
+
+    const nav = (key: string): void => {
+      const button = Array.from(document.querySelectorAll('.hub-nav button')).find(node => (node.textContent || '').indexOf(key) >= 0)
+      if (!button) throw new Error(`hub nav item is missing: ${key}`)
+      button.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    }
+    nav('草稿箱')
+    await flush()
+
+    const text = document.body.textContent ?? ''
+    expect(text).toContain('草稿箱')
+    expect(text).toContain('全部工作区')
+    expect(text).toContain('新建工作区')
+    expect(text).toContain('新建草稿')
+    expect(text).not.toContain('New workspace')
+
+    // 点击「新建工作区」打开整页表单（openForm → detailShell）。
+    const newGroup = Array.from(document.querySelectorAll('.hub-view button')).find(node => node.textContent === '新建工作区')
+    if (!newGroup) throw new Error('new group button is missing')
+    newGroup.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await flush()
+
+    expect(document.body.textContent).toContain('工作区名称')
+    const labels = Array.from(document.querySelectorAll('label[for]'))
+    expect(labels.length).toBeGreaterThan(0)
+    for (const label of labels) {
+      const target = label.getAttribute('for') || ''
+      const control = document.getElementById(target)
+      expect(control).toBeTruthy()
+      expect(control!.id).toBe(target)
+    }
+    const nameInput = document.querySelector('input[id^="field-name-"]') as HTMLInputElement | null
+    expect(nameInput).toBeTruthy()
+    expect(nameInput!.closest('.field')?.querySelector('label')?.getAttribute('for')).toBe(nameInput!.id)
+
+    // 取消关闭表单，回到草稿箱列表。
+    const cancel = Array.from(document.querySelectorAll('.panel button')).find(node => node.textContent === '取消')
+    if (!cancel) throw new Error('cancel button is missing')
+    cancel.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await flush()
+    expect(document.querySelector('input[id^="field-name-"]')).toBeFalsy()
+    expect(document.body.textContent).toContain('新建草稿')
+  }, 25_000)
+
+  it('opens accessible modals with core.openModal and copies text through core.copyText', async () => {
+    window.localStorage.clear()
+    await mountPanel()
+    await openTool('新媒体矩阵运营')
+
+    const core = (window as unknown as { __AWBHUB__: { core: Record<string, any> } }).__AWBHUB__.core
+    expect(typeof core.openModal).toBe('function')
+    expect(typeof core.copyText).toBe('function')
+
+    // 触发焦点元素，用来验证关闭弹层后焦点恢复。
+    const trigger = document.createElement('button')
+    trigger.id = 'open-modal-trigger'
+    trigger.textContent = 'trigger'
+    document.body.appendChild(trigger)
+    trigger.focus()
+    expect(document.activeElement).toBe(trigger)
+
+    // core.openModal 渲染带 dialog 语义的弹层，关闭后移除并恢复焦点。
+    const modal = core.openModal({ content: document.createTextNode('弹层内容'), width: 'min(400px, 90vw)' })
+    const dialog = document.querySelector('#modal-root .modal') as HTMLElement | null
+    expect(dialog).toBeTruthy()
+    expect(dialog!.getAttribute('role')).toBe('dialog')
+    expect(dialog!.getAttribute('aria-modal')).toBe('true')
+    expect(dialog!.textContent).toContain('弹层内容')
+
+    // 按 Esc 关闭。
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await flush()
+    expect(document.querySelector('#modal-root .modal')).toBeFalsy()
+    expect(document.activeElement).toBe(trigger)
+    trigger.remove()
+
+    // 点击遮罩关闭。
+    const modal2 = core.openModal({ content: document.createTextNode('第二个弹层') })
+    const backdrop = document.querySelector('#modal-root .modal-backdrop') as HTMLElement
+    backdrop.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await flush()
+    expect(document.querySelector('#modal-root .modal')).toBeFalsy()
+    modal2.close()
+
+    // core.copyText 统一反馈「已复制」；剪贴板不可用时给出错误。
+    const writeText = vi.fn(async () => undefined)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    core.copyText('hello')
+    await flush()
+    expect(writeText).toHaveBeenCalledWith('hello')
+    expect(document.getElementById('toast-root')?.textContent ?? '').toContain('已复制')
+
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: vi.fn(async () => { throw new Error('denied') }) }, configurable: true })
+    core.copyText('world')
+    await flush()
+    expect(document.getElementById('toast-root')?.textContent ?? '').toContain('复制失败')
+    modal.close()
   }, 25_000)
 })

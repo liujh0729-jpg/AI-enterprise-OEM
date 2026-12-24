@@ -38,7 +38,12 @@
     </view>
   </view>
 
-  <view class="empty" wx:if="{{!loading && !posts.length}}">圈子里还没有帖子</view>
+  <view class="card" wx:if="{{!loading && error}}">
+    <view class="empty" style="padding: 0 0 16rpx;">加载失败</view>
+    <view class="muted" style="text-align:center" wx:if="{{error !== '加载失败'}}">{{error}}</view>
+    <view class="btn" style="margin-top:24rpx;text-align:center" bindtap="retry">重试</view>
+  </view>
+  <view class="empty" wx:if="{{!loading && !error && !posts.length}}">圈子里还没有帖子</view>
   <view class="empty" wx:if="{{loading}}">正在加载…</view>
 </view>
 

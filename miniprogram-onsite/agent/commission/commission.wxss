@@ -34,8 +34,8 @@
   margin: 24rpx;
   padding: 16rpx 24rpx;
   border-radius: 12rpx;
-  background: #fdecec;
-  color: #d93026;
+  background: var(--danger-soft, #fdecec);
+  color: var(--danger, #e5484d);
   font-size: 26rpx;
   line-height: 1.6;
 }

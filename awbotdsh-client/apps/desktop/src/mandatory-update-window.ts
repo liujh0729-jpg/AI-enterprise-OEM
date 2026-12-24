@@ -277,7 +277,8 @@ export class DesktopMandatoryUpdateWindow {
       const destination = desktopPolicyPage(policy.page, this.options.allowedPageOrigins)
       const actions: readonly ('page' | 'quit')[] = destination === undefined ? ['quit'] : ['page', 'quit']
       const labels = { page: messages.mandatoryViewDownload, quit: messages.quit }
-      const detail = [policy.detail ?? messages.mandatoryDetail,
+      const detail = [policy.detail === undefined ? messages.mandatoryDetail
+        : `${policy.detail}\n\n${messages.mandatoryReason}`,
         ...('version' in update ? [messages.mandatoryVersion.replace('{version}', update.version)] : []),
         ...(this.navigation?.page === 'failed' ? [messages.mandatoryViewPageFailed] : [])].join('\n\n')
       void dialog.showMessageBox(parent, { type: 'error', title: messages.mandatoryTitle,
@@ -346,7 +347,11 @@ export class DesktopMandatoryUpdateWindow {
       ? { ...this.options.locale, messages: { ...this.options.locale.messages,
         mandatoryReadyDetail: this.options.locale.messages.updateDownloadedDetailWindows } }
       : this.options.locale
-    return { locale, policy: this.options.policy(), update: this.options.update(),
+    const policy = this.options.policy()
+    const explained = policy.blocking && policy.detail !== undefined
+      ? { ...policy, detail: `${policy.detail}\n\n${locale.messages.mandatoryReason}` }
+      : policy
+    return { locale, policy: explained, update: this.options.update(),
       deferred: this.deferred,
       ...(this.confirmation === undefined ? {}
         : { confirmation: { version: this.confirmation.version, active: this.confirmation.active, revision: this.confirmation.revision } }),

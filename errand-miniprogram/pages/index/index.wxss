@@ -34,8 +34,8 @@
 }
 .notice {
   font-size: 26rpx;
-  color: #8a5a00;
-  background: #fff8e6;
+  color: var(--warning-text, #8a5a00);
+  background: var(--warning-bg, #fff8e6);
 }
 .service-row {
   display: flex;
@@ -43,7 +43,7 @@
 }
 .service-item {
   flex: 1;
-  border: 1rpx solid #eef0f3;
+  border: 1rpx solid var(--border, #eef0f3);
   border-radius: 18rpx;
   padding: 24rpx;
   text-align: center;
@@ -53,8 +53,8 @@
   height: 88rpx;
   line-height: 88rpx;
   border-radius: 50%;
-  background: #eef4ff;
-  color: #1f6feb;
+  background: var(--brand-soft, #eef4ff);
+  color: var(--brand, #1f6feb);
   font-size: 36rpx;
   font-weight: 700;
   margin: 0 auto 12rpx;
@@ -69,7 +69,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 24rpx 0;
-  border-bottom: 1rpx solid #f2f3f5;
+  border-bottom: 1rpx solid var(--border-light, #f2f3f5);
 }
 .menu-row:last-child {
   border-bottom: none;

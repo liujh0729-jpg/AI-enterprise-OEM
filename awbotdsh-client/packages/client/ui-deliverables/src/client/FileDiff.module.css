@@ -31,6 +31,16 @@
 
 /* ---- 行级批注（仅 review 标签）：悬停行尾出现 +，批注钉在行下 ---- */
 .annotatedRow { position: relative; }
+.annotatedRow.selected { box-shadow: inset 2px 0 0 var(--dsw-alias-button-primary-fill); }
+.numberSelect { width: 100%; margin: 0; padding: 0 8px 0 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: right; cursor: pointer; }
+.numberSelect[aria-pressed='true'] { background: color-mix(in srgb, var(--dsw-alias-button-primary-fill) 22%, transparent); }
+.numberSelect:focus-visible { outline: 1px solid var(--dsw-alias-button-primary-fill); outline-offset: -1px; }
+.selectionBar { position: sticky; top: 0; z-index: 1; display: flex; gap: 8px; align-items: center; box-sizing: border-box; margin: 0 0 6px; padding: 4px 16px; border-bottom: 0.5px solid var(--dsw-alias-border-l3); background: var(--dsw-alias-bg-module-platform); font: var(--dsw-font-xs-13); }
+.selectionCount { margin-right: auto; color: var(--dsw-alias-label-secondary); }
+.selectionAction { flex: none; padding: 0 4px; border: 0; background: transparent; color: var(--dsw-alias-label-primary); font: inherit; font-size: 12px; cursor: pointer; }
+@media (hover: hover) {
+  .selectionAction:hover { text-decoration: underline; }
+}
 .annotateButton { position: absolute; top: 0; right: 4px; display: none; align-items: center; justify-content: center; width: 18px; height: 18px; margin-top: 2px; padding: 0; border: 0.5px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-sm); background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary); font: inherit; font-size: 12px; line-height: 1; cursor: pointer; }
 @media (hover: hover) {
   .annotatedRow:hover .annotateButton { display: inline-flex; }

@@ -10,10 +10,11 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { Context } from '@deepseek-ai/cordis'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { apply, inject, name } from '../src/compose.ts'
 import { ModelChannelSync } from '../src/models/channels.ts'
-import { modelDefaultsOf } from '../src/models/types.ts'
+import { MODEL_DEFAULT_KINDS, modelDefaultsOf } from '../src/models/types.ts'
 
 let home = ''
 let previousHome: string | undefined
@@ -170,7 +171,54 @@ describe('model details', () => {
 })
 
 describe('model defaults', () => {
-  it('只保留十个合法分类键中的已设置值', () => {
-    expect(modelDefaultsOf({ text: 'a', vision: 'b', other: 'x', asr: ' ' })).toEqual({ text: 'a', vision: 'b' })
+  it('只保留平台分类键中的已设置值（忽略 other / threeD 等非平台键）', () => {
+    expect(modelDefaultsOf({ text: 'a', vision: 'b', other: 'x', threeD: 'hy3d-2.1', asr: ' ' })).toEqual({ text: 'a', vision: 'b' })
+  })
+
+  it('分类默认键包含 threeD，且排在最末', () => {
+    expect(MODEL_DEFAULT_KINDS).toContain('threeD')
+    expect(MODEL_DEFAULT_KINDS[MODEL_DEFAULT_KINDS.length - 1]).toBe('threeD')
+  })
+
+  it('compose 提供的 awbotdshModelDefaults 能读到设置里的 modelDefaults.threeD，并忽略非法键', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ ok: true, code: 0, data: {} }), { status: 200 })))
+    const ctx = new Context()
+    ctx.provide('webServer', { register: () => () => {} } as never)
+    // compose 的 readModelDefaults 从 settings.describe() 里按入口 id 读命名空间值。
+    ctx.provide('settings', {
+      describe: () => [{
+        ns: 'awbotdsh-api-link',
+        value: {
+          modelDefaults: {
+            text: { provider: 'doubao', model: 'doubao-pro' },
+            threeD: { provider: 'dsh', model: 'hy3d-2.1' },
+            other: { provider: 'someone', model: 'something' },
+          },
+        },
+      }],
+      mutate: async () => undefined,
+    } as never)
+    ctx.provide('credentials', {
+      resolve: async () => undefined, describe: async () => ({ configured: false, writable: true }), unset: async () => undefined,
+    } as never)
+    await ctx.plugin({ name, inject, apply }).await()
+    try {
+      const service = ctx.get('awbotdshModelDefaults') as {
+        get(kind: string): { provider: string; model: string } | null
+        describe(): Record<string, { provider: string; model: string }>
+      } | undefined
+      expect(service).toBeDefined()
+      expect(service?.get('threeD')).toEqual({ provider: 'dsh', model: 'hy3d-2.1' })
+      expect(service?.get('text')).toEqual({ provider: 'doubao', model: 'doubao-pro' })
+      expect(service?.get('other')).toBeNull()
+      expect(service?.get('bogus')).toBeNull()
+      expect(service?.describe()).toEqual({
+        text: { provider: 'doubao', model: 'doubao-pro' },
+        threeD: { provider: 'dsh', model: 'hy3d-2.1' },
+      })
+    } finally {
+      await ctx.fiber.dispose()
+      vi.unstubAllGlobals()
+    }
   })
 })

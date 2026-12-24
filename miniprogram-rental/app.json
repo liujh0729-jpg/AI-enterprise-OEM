@@ -15,18 +15,18 @@
     "pages/staff/customers/customers"
   ],
   "window": {
-    "navigationBarBackgroundColor": "#3370ff",
+    "navigationBarBackgroundColor": "@navBgColor",
     "navigationBarTitleText": "租赁管理",
-    "navigationBarTextStyle": "white",
-    "backgroundColor": "#f5f6f8",
-    "backgroundTextStyle": "dark",
+    "navigationBarTextStyle": "@navTxtStyle",
+    "backgroundColor": "@bgColor",
+    "backgroundTextStyle": "@bgTxtStyle",
     "enablePullDownRefresh": false
   },
   "tabBar": {
-    "color": "#8a8f99",
-    "selectedColor": "#3370ff",
-    "backgroundColor": "#ffffff",
-    "borderStyle": "black",
+    "color": "@tabColor",
+    "selectedColor": "@tabSelectedColor",
+    "backgroundColor": "@tabBgColor",
+    "borderStyle": "@tabBorderStyle",
     "list": [
       { "pagePath": "pages/index/index", "text": "首页" },
       { "pagePath": "pages/order-list/order-list", "text": "租单" },
@@ -34,6 +34,8 @@
     ]
   },
   "style": "v2",
+  "darkmode": true,
+  "themeLocation": "theme.json",
   "sitemapLocation": "sitemap.json",
   "lazyCodeLoading": "requiredComponents"
 }

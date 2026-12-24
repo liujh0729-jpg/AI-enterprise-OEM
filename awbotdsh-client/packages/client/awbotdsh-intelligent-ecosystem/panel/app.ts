@@ -28,8 +28,13 @@
     scope: 'hotspot',
     tab: { hotspot: 'board', trend: 'board', intel: 'feed', prospect: 'mine' },
     days: { hotspot: 7, trend: 30 },
+    // 数据采集页内的子视图：insight-content / insight-product 与 hub 视图 key
+    // （feed / collect / collection-brief / monitor / comments / danmaku / settings）。
+    collectTab: 'insight-content',
     settingsSection: 'general',
     reportModel: null,
+    // 顶栏统一搜索：查询、类型过滤、最近搜索、结果、问答答案与忙碌标记。
+    quickSearch: { open: false, query: '', kinds: [], recent: [], busy: false, result: null, answer: null, summary: null, error: '' },
     state: null,
     loading: true,
     busy: false,
@@ -72,28 +77,47 @@
       creatorPage: 1,
       creatorSort: 'quality',
     },
+    // 时尚趋势分析的 7 个 AI 研判页签：输入、最近一次结果与运行状态，切走再回来仍保留。
+    trendAi: {
+      research: { topic: '', notes: '', markdown: '', busy: false, error: '', degraded: false, reason: '', sources: [] },
+      vision: { description: '', imageUrl: '', productId: '', targetId: '', markdown: '', busy: false, error: '', degraded: false, reason: '', dimensions: null, searchPhrases: [] },
+      brand: { brand: '', shop: '', brandUrl: '', markdown: '', busy: false, error: '', degraded: false, reason: '', stats: null },
+      reportAnalysis: { text: '', markdown: '', busy: false, error: '', category: '', dimensions: [] },
+      reportCompare: { text: '', markdown: '', busy: false, error: '', shared: null, productOnly: null, reportOnly: null },
+      derive: { productId: '', mode: 'color', referenceText: '', note: '', markdown: '', busy: false, error: '', degraded: false, reason: '', prompt: '', images: [] },
+      display: { theme: '', categories: '', markdown: '', busy: false, error: '', degraded: false, reason: '', prompt: '', images: [] },
+    },
   }
 
   var TABS = {
+    // 热点分析的数据采集统一由「数据采集 → 内容采集」承载：这里只保留分析类页签。
     hotspot: [
       ['board', 'tab.board'],
       ['list', 'tab.list'],
-      ['sources', 'tab.sources'],
-      ['subscriptions', 'tab.subscriptions'],
-      ['runs', 'tab.runs'],
-      ['items', 'tab.items'],
       ['report', 'tab.report'],
     ],
+    // 时尚趋势分析的采集统一由「数据采集 → 商品采集」承载：这里只保留分析类页签。
+    // 顺序固定：趋势看板（只读已采数据）→ AI 研判（用户主动发起）→ AI 快报。
     trend: [
       ['board', 'tab.board'],
       ['elements', 'tab.elements'],
       ['colors', 'tab.colors'],
       ['commercial', 'tab.commercial'],
       ['quadrant', 'tab.quadrant'],
-      ['sources', 'tab.sources'],
-      ['subscriptions', 'tab.subscriptions'],
-      ['runs', 'tab.runs'],
-      ['items', 'tab.items'],
+      ['categories', 'tab.categories'],
+      ['attributes', 'tab.attributes'],
+      ['cross', 'tab.cross'],
+      ['priceTrend', 'tab.priceTrend'],
+      ['hotWords', 'tab.hotWords'],
+      ['competitors', 'tab.competitors'],
+      ['ranking', 'tab.ranking'],
+      ['research', 'tab.research'],
+      ['vision', 'tab.vision'],
+      ['brand', 'tab.brand'],
+      ['reportAnalysis', 'tab.reportAnalysis'],
+      ['reportCompare', 'tab.reportCompare'],
+      ['derive', 'tab.derive'],
+      ['display', 'tab.display'],
       ['report', 'tab.report'],
     ],
     intel: [
@@ -276,13 +300,26 @@
     }
   }
 
-  function showModal (title: any, body: any, actions?: any, wide?: any) {
+  var activeModalClose: (() => void) | null = null
+  function showModal (title: any, body: any, actions?: any, wide?: any, options?: any) {
     var root = document.getElementById('modal-root') as HTMLElement
     var previous = document.activeElement as HTMLElement | null
     var titleId = 'modal-title-' + Date.now()
+    // 新弹窗顶替旧弹窗时先走旧弹窗的关闭回调，避免确认框的 Promise 永远悬空。
+    if (activeModalClose) {
+      var previousClose = activeModalClose
+      activeModalClose = null
+      previousClose()
+    }
     clear(root)
+    var closed = false
+    var onClose = options && typeof options.onClose === 'function' ? options.onClose : null
     var close = function () {
+      if (closed) return
+      closed = true
+      if (activeModalClose === close) activeModalClose = null
       clear(root)
+      if (onClose) onClose()
       if (previous && typeof previous.focus === 'function') previous.focus()
     }
     var actionNodes = (actions || []).map(function (action) {
@@ -302,7 +339,9 @@
       'aria-labelledby': titleId,
       tabindex: '-1',
     },
-    h('h3', { id: titleId }, title),
+    h('div', { class: 'modal-head' },
+      h('h3', { id: titleId }, title),
+      h('button', { class: 'btn small ghost modal-close', 'aria-label': t('common.close'), onclick: close }, '×')),
     body,
     h('div', { class: 'modal-actions' }, actionNodes.length ? actionNodes : h('button', { class: 'btn', onclick: close }, t('common.close'))))
     var backdrop = h('div', {
@@ -316,7 +355,28 @@
     root.appendChild(backdrop)
     var focusable = modal.querySelector(FOCUSABLE) as HTMLElement | null
     ;(focusable || modal).focus()
+    activeModalClose = close
     return { close: close }
+  }
+
+  /**
+   * 统一样式确认框：复用 showModal 的遮罩 / Esc / 焦点恢复。
+   * 危险动作确认键默认用危险色；用户点 ×、遮罩或 Esc 视为取消。
+   */
+  function confirmDialog (message: any, options?: any): Promise<boolean> {
+    var opts = options || {}
+    return new Promise(function (resolve) {
+      var settled = false
+      var finish = function (value: boolean) {
+        if (settled) return
+        settled = true
+        resolve(value)
+      }
+      showModal(opts.title || t('common.confirm'), h('div', { class: 'confirm-body' }, message), [
+        { label: opts.cancelLabel || t('common.cancel'), kind: 'ghost', onClick: function (close) { finish(false); close() } },
+        { label: opts.confirmLabel || t('common.confirm'), kind: opts.danger === false ? 'primary' : 'danger', onClick: function (close) { finish(true); close() } },
+      ], false, { onClose: function () { finish(false) } })
+    })
   }
 
   function formatTime (value: any) {
@@ -459,7 +519,11 @@
         h('div', { class: 'logo', 'aria-hidden': 'true' }, 'AI'),
         h('div', null, h('h1', null, heading), h('p', null, subheading))),
       h('div', { class: 'topnav' },
-        // 右上角按钮统一顺序：AI Agent、返回工具、设置。
+        // 右上角按钮统一顺序：全局搜索、AI Agent、返回工具、设置。
+        h('button', {
+          class: 'btn small', title: t('search.openHint'),
+          onclick: function () { S.quickSearch.open = true; render() },
+        }, '⌕ ' + t('search.open')),
         aiAgentButton(),
         back,
         IS_DAILY
@@ -534,6 +598,194 @@
     }, '✦ AI Agent')
   }
 
+  /**
+   * 把提示词交给宿主的三栏 AI Agent：宿主打开当前功能页的 AI 处理面（左对话 / 右功能页），
+   * 并把提示词写进对话输入框；有文档时同时把该文档打开到右栏。
+   * 本身已经在右栏 AI 处理面里（aiSurface=side）或没有父窗口时返回 false，调用方退回页内 AI 侧栏。
+   * @returns 是否成功投递给宿主。
+   */
+  function askAiAgent (input: { kind: string; title?: string; prompt: string; what?: string; id?: number }): boolean {
+    if (AI_SURFACE_SIDE) return false
+    try {
+      if (!window.parent || window.parent === window) return false
+      window.parent.postMessage({
+        type: 'awbotdsh-intelligent-work:ask-ai',
+        kind: String(input.kind || ''),
+        title: String(input.title || ''),
+        prompt: String(input.prompt || ''),
+        what: input.what ? String(input.what) : '',
+        id: Number(input.id) || 0,
+      }, window.location.origin)
+      return true
+    } catch (error) {
+      return false
+    }
+  }
+
+  /** 全局搜索：跨 Word / Excel / PPT / PDF 检索，并可让宿主模型基于命中片段回答。 */
+  function quickSearchPage () {
+    var Q = S.quickSearch
+    var SEARCH_KINDS = ['word', 'excel', 'ppt', 'pdf']
+    var kindParam = function (): Record<string, string> {
+      return Q.kinds && Q.kinds.length ? { kinds: Q.kinds.join(',') } : {}
+    }
+    /** 记一次最近搜索：去重、最多 8 条，只存在面板状态里。 */
+    var remember = function (): void {
+      var query = String(Q.query || '').trim()
+      if (!query) return
+      Q.recent = [query].concat((Q.recent || []).filter(function (item: string) { return item !== query })).slice(0, 8)
+    }
+    var runSearch = function (): void {
+      if (Q.busy) return
+      Q.busy = true
+      Q.error = ''
+      Q.answer = null
+      remember()
+      render()
+      apiGet('daily/office/search', Object.assign({ q: Q.query, limit: 30 }, kindParam())).then(function (result) {
+        Q.result = result
+      }).catch(function (error) {
+        Q.error = error && error.message ? error.message : String(error)
+      }).then(function () {
+        Q.busy = false
+        render()
+        var input: any = document.getElementById('quick-search-input')
+        if (input) input.focus()
+      })
+    }
+    var askAi = function (): void {
+      if (Q.busy) return
+      Q.busy = true
+      Q.error = ''
+      remember()
+      render()
+      apiGet('daily/office/ask', Object.assign({ q: Q.query, limit: 12 }, kindParam())).then(function (result) {
+        Q.answer = result
+      }).catch(function (error) {
+        Q.error = error && error.message ? error.message : String(error)
+      }).then(function () {
+        Q.busy = false
+        render()
+        var input: any = document.getElementById('quick-search-input')
+        if (input) input.focus()
+      })
+    }
+    var crossSummary = function (): void {
+      if (Q.busy) return
+      Q.busy = true
+      Q.error = ''
+      Q.answer = null
+      Q.summary = null
+      remember()
+      render()
+      api('daily/office/cross-summary', Object.assign({ query: Q.query, maxDocs: 5 }, Q.kinds && Q.kinds.length ? { kinds: Q.kinds } : {})).then(function (result) {
+        Q.summary = result
+      }).catch(function (error) {
+        Q.error = error && error.message ? error.message : String(error)
+      }).then(function () {
+        Q.busy = false
+        render()
+      })
+    }
+    var openHit = function (hit: any): void {
+      Q.open = false
+      var dailyTool = hit.kind === 'word' ? 'word' : hit.kind === 'excel' ? 'excel' : hit.kind === 'ppt' ? 'ppt' : 'pdf'
+      openTool(dailyTool)
+      if (dailyViews && dailyViews.openDocument) dailyViews.openDocument(hit.kind, hit.id)
+    }
+    /** 命中摘要里把查询词包成 mark，避免长片段里找不到重点。 */
+    var highlight = function (value: any): any {
+      var text = String(value || '')
+      var query = String(Q.query || '').trim()
+      if (!query) return text
+      var terms = query.split(/\s+/).filter(Boolean).map(function (term: string) { return term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') })
+      if (!terms.length) return text
+      var pattern = new RegExp('(' + terms.join('|') + ')', 'gi')
+      var parts = text.split(pattern)
+      return parts.map(function (part: string, index: number) {
+        return index % 2 === 1 ? h('mark', null, part) : part
+      })
+    }
+    var result = Q.result
+    var answer = Q.answer
+    var summary = Q.summary
+    return h('div', { class: 'page' },
+      h('div', { class: 'panel quick-search' },
+        h('div', { class: 'toolbar' },
+          h('h2', null, t('search.title')),
+          h('span', { class: 'spacer' }),
+          h('button', { class: 'btn small', onclick: function () { S.quickSearch = { open: false, query: '', kinds: [], recent: [], busy: false, result: null, answer: null, summary: null, error: '' }; render() } }, t('common.close'))),
+        h('div', { class: 'toolbar' },
+          h('input', {
+            id: 'quick-search-input', class: 'input-field', type: 'search', value: Q.query,
+            placeholder: t('search.placeholder'), 'aria-label': t('search.title'),
+            oninput: function (event: any) { Q.query = event.target.value },
+            onkeydown: function (event: any) { if (event.key === 'Enter') runSearch() },
+          }),
+          h('button', { class: 'btn primary', disabled: Q.busy || !Q.query.trim(), onclick: runSearch }, Q.busy ? t('common.loading') : t('search.run')),
+          h('button', { class: 'btn', disabled: Q.busy || !Q.query.trim(), onclick: askAi }, t('search.ask')),
+          h('button', { class: 'btn', disabled: Q.busy || !Q.query.trim(), onclick: crossSummary }, t('search.crossSummary'))),
+        h('div', { class: 'toolbar' },
+          h('span', { class: 'muted' }, t('search.kinds')),
+          SEARCH_KINDS.map(function (kind: string) {
+            var active = (Q.kinds || []).indexOf(kind) >= 0
+            return h('button', {
+              class: 'chip' + (active ? ' active' : ''),
+              onclick: function () {
+                Q.kinds = active ? Q.kinds.filter(function (item: string) { return item !== kind }) : (Q.kinds || []).concat(kind)
+                render()
+              },
+            }, t('search.kind.' + kind))
+          }),
+          (Q.kinds || []).length
+            ? h('button', { class: 'btn small ghost', onclick: function () { Q.kinds = []; render() } }, t('search.kindsClear'))
+            : null),
+        !Q.query.trim() && (Q.recent || []).length
+          ? h('div', { class: 'toolbar' },
+            h('span', { class: 'muted' }, t('search.recent')),
+            Q.recent.map(function (item: string) {
+              return h('button', { class: 'chip', onclick: function () { Q.query = item; runSearch() } }, item)
+            }))
+          : null,
+        Q.error ? h('div', { class: 'notice error' }, Q.error) : null,
+        answer
+          ? h('div', { class: 'panel' },
+            h('h3', null, t('search.answer')),
+            h('div', null, String(answer.answer || '')),
+            (answer.citations || []).length
+              ? h('div', { class: 'stack' }, (answer.citations || []).map(function (item: any) {
+                return h('button', {
+                  class: 'office-change-row', type: 'button',
+                  onclick: function () { openHit({ kind: item.kind, id: item.id }) },
+                },
+                h('span', { class: 'office-change-ref' }, '[' + item.ref + '] ' + item.kind + ' #' + item.id + ' · ' + (item.location || '')),
+                h('span', { class: 'office-change-diff' }, String(item.title || '')))
+              }))
+              : null)
+          : null,
+        summary
+          ? h('div', { class: 'panel' },
+            h('h3', null, t('search.summaryTitle', { total: summary.matched || 0 })),
+            h('p', null, String(summary.overall || '')),
+            h('div', { class: 'stack' }, (summary.documents || []).map(function (item: any) {
+              return h('div', { class: 'office-change-row' },
+                h('span', { class: 'office-change-ref' }, item.kind + ' #' + item.id),
+                h('span', { class: 'office-change-diff' }, String(item.title || '') + '：' + String(item.summary || '')))
+            })))
+          : null,
+        result
+          ? h('div', null,
+            h('div', { class: 'muted' }, t('search.found', { total: result.total || 0, scanned: result.scanned || 0 })),
+            result.items && result.items.length
+              ? h('div', { class: 'stack' }, result.items.map(function (hit: any) {
+                return h('button', { class: 'office-change-row', type: 'button', onclick: function () { openHit(hit) } },
+                  h('span', { class: 'office-change-ref' }, hit.kind + ' #' + hit.id + ' · ' + (hit.location || '')),
+                  h('span', { class: 'office-change-diff' }, (hit.title || '') + '：', highlight(hit.snippet || '')))
+              }))
+              : h('div', { class: 'muted' }, t('search.none')))
+          : h('div', { class: 'muted' }, t('search.hint'))))
+  }
+
   function openTool (tool) {
     S.view = 'tool'
     S.tool = tool
@@ -561,6 +813,11 @@
       S.error = ''
       if (S.state) render()
       else loadState(false)
+      return
+    }
+    if (tool === 'collect') {
+      // 数据采集页由 collect-views.ts 渲染，不依赖洞察状态接口。
+      render()
       return
     }
     if (S.scope !== tool) {
@@ -721,7 +978,21 @@
   /** 单个卡片的分区：采集类给采集设置，模型类给模型设置，其余只说明无需设置。 */
   function sectionPanel (section, cards, settings, meta) {
     var card = cards.filter(function (item) { return item.id === section })[0] || { title: section, desc: '', id: section }
-    if (section === 'hotspot' || section === 'trend' || section === 'intel') return h('div', { class: 'settings-masonry' }, sectionHead(card), collectionPanel(settings, meta))
+    if (section === 'hotspot' || section === 'trend' || section === 'intel') {
+      // 采集已统一到「数据采集」：这里只指向数据采集页，不再单独配置采集参数。
+      return h('div', { class: 'settings-masonry' }, sectionHead(card),
+        h('div', { class: 'panel' },
+          h('p', { class: 'muted' }, t('settings.collectionMoved')),
+          h('div', { class: 'toolbar' },
+            h('button', { class: 'btn primary', onclick: function () { openCollect('insight-content') } }, t('collect.goCollect')))))
+    }
+    if (section === 'collect') {
+      return h('div', { class: 'settings-masonry' }, sectionHead(card),
+        h('div', { class: 'panel' },
+          h('p', { class: 'muted' }, t('settings.collectionMoved')),
+          h('div', { class: 'toolbar' },
+            h('button', { class: 'btn primary', onclick: function () { openCollect('settings') } }, t('collect.goCollect')))))
+    }
     if (section === 'fde' || section === 'consulting') return h('div', { class: 'settings-masonry' }, sectionHead(card), modelPanel(settings, S.state.modelCatalog || { providers: [], defaultSelection: null }))
     return h('div', { class: 'panel' }, h('p', { class: 'muted' }, t('settings.toolNoSettings')))
   }
@@ -859,8 +1130,8 @@
           !source.builtin
             ? h('button', {
               class: 'btn small danger',
-              onclick: function () {
-                if (!window.confirm(t('daily.removeSourceConfirm', { name: source.name }))) return
+              onclick: async function () {
+                if (!(await confirmDialog(t('daily.removeSourceConfirm', { name: source.name }), { confirmLabel: t('common.delete') }))) return
                 api('tender/source/remove', { key: source.key }).then(loadDailySources).catch(reportError)
               },
             }, t('common.delete'))
@@ -935,26 +1206,15 @@
       h('div', { class: 'notice warn' }, t('intel.emptyHint')),
       h('div', { class: 'toolbar' },
         h('button', { class: 'btn primary', onclick: goIntelCollect }, t('intel.goCollect')),
-        h('button', { class: 'btn', onclick: goIntelImport }, t('intel.goImport')),
         shared ? h('button', { class: 'btn', disabled: S.busy, onclick: function () { void syncIntelCorpus() } }, t('intel.syncShared')) : null))
   }
 
   function goIntelCollect () {
-    S.view = 'tool'
-    S.tool = 'hotspot'
-    S.scope = 'hotspot'
-    S.tab.hotspot = 'sources'
-    S.items = null
-    void loadState(false)
+    openCollect('insight-content')
   }
 
   function goIntelImport () {
-    S.view = 'tool'
-    S.tool = 'hotspot'
-    S.scope = 'hotspot'
-    S.tab.hotspot = 'items'
-    S.items = null
-    void loadState(false)
+    openCollect('insight-content')
   }
 
   function syncIntelCorpus () {
@@ -1226,7 +1486,7 @@
   }
 
   var DAILY_VIEWS = ['word', 'ppt', 'excel', 'tables', 'code', 'prototype', 'mindmap', 'flowchart', 'meeting', 'bid-suite', 'tender', 'bid', 'research']
-  var INSIGHT_VIEWS = ['hotspot', 'trend', 'intel', 'fde', 'consulting', 'prospect', 'asset', 'settings']
+  var INSIGHT_VIEWS = ['collect', 'hotspot', 'trend', 'intel', 'fde', 'consulting', 'prospect', 'asset', 'settings']
 
   function boot () {
     render()
@@ -1235,19 +1495,23 @@
       // 从左侧「日常工作」菜单进来时先取一次账号与数据源，卡片上的连接状态才是真的。
       // 深链 ?view=<页面> 直接落到对应工具页；?view=settings 落到日常工作设置页。
       if (QUERY_VIEW === 'settings') S.dailySettings = true
-      if (dailyViews) dailyViews.go(DAILY_VIEWS.indexOf(QUERY_VIEW) >= 0 ? QUERY_VIEW : 'home')
+      // 三栏工作台的子视图（project / workspace）仍要先进入编程页完成数据加载，页面由 daily-views 按 view 渲染。
+      var initialView = DAILY_VIEWS.indexOf(QUERY_VIEW) >= 0 ? QUERY_VIEW : (QUERY_VIEW === 'project' || QUERY_VIEW === 'workspace') ? 'code' : 'home'
+      if (dailyViews) dailyViews.go(initialView)
       return loadState(false)
     }
     if (INSIGHT_VIEWS.indexOf(QUERY_VIEW) >= 0) {
       openTool(QUERY_VIEW)
       // 资产分析页不触发状态加载：深链直达时补一次，页面才有元数据。
       if (QUERY_VIEW === 'asset') return loadState(false)
+      // 数据采集页的内容采集 / 商品采集按需加载对应 scope 的洞察状态（ensureScopeState）。
       return
     }
     return loadState(false)
   }
 
   function loadState (silent) {
+    var requestedScope = S.scope
     if (!silent) {
       S.loading = true
       render()
@@ -1282,6 +1546,7 @@
     }
     return request.then(function (state) {
       S.state = state
+      S.loadedScope = requestedScope
       S.appearance = state && state.settings && (state.settings.appearance === 'light' || state.settings.appearance === 'dark') ? state.settings.appearance : 'follow'
       applyTheme()
       S.error = ''
@@ -1297,14 +1562,17 @@
       if (S.scope === 'intel') return ensureIntelTab(S.tab.intel)
     }).catch(function (error) {
       S.error = t('error.load', { message: error instanceof Error ? error.message : String(error) })
+      S.loadedScope = requestedScope
       S.loading = false
       render()
     })
   }
 
-  function loadItems (silent) {
+  function loadItems (silent, scope?: string) {
+    var scopeValue = scope || S.scope
+    S.itemsScope = scopeValue
     return apiGet('items', {
-      scope: S.scope,
+      scope: scopeValue,
       search: S.itemQuery,
       sourceId: S.itemSource,
       limit: 200,
@@ -1312,7 +1580,7 @@
       S.items = data
       if (!silent) render()
     }).catch(function (error) {
-      S.items = null
+      S.items = { items: [], total: 0 }
       reportError(error)
       if (!silent) render()
     })
@@ -1353,6 +1621,7 @@
   function insightToolGroups () {
     return [
       { key: 'content', title: t('group.content'), desc: t('group.contentDesc'), cards: [
+        { tag: 'COLLECT', title: t('nav.collect'), desc: t('collect.desc'), id: 'collect' },
         { tag: 'HOTSPOT', title: t('nav.hotspot'), desc: t('hotspot.desc'), id: 'hotspot' },
         { tag: 'TREND', title: t('nav.trend'), desc: t('trend.desc'), id: 'trend' },
         { tag: 'INTEL', title: t('nav.intel'), desc: t('intel.desc'), id: 'intel' },
@@ -1395,7 +1664,9 @@
     var caretEnd = focusId && typeof focused.selectionEnd === 'number' ? focused.selectionEnd : null
     clear(app)
     app.appendChild(header())
-    if (S.view === 'home') app.appendChild(homePage())
+    if (S.quickSearch.open) app.appendChild(quickSearchPage())
+    else if (S.view === 'home') app.appendChild(homePage())
+    else if (S.tool === 'collect') app.appendChild(collectPage())
     else if (S.tool === 'settings') app.appendChild(insightSettingsPage())
     else if (dailyViews && DAILY_TOOLS.indexOf(S.tool) >= 0) {
       app.appendChild(IS_DAILY && S.dailySettings ? dailySettingsPage() : dailyViews.page())
@@ -1478,7 +1749,7 @@
       if (status.sharedContents) intelPills.push(t('intel.sharedContents', { count: status.sharedContents }))
       var sharedReady = !!(S.corpusStatus && S.corpusStatus.enabled)
       return hero(t('intel.title'), t('intel.desc'), intelPills, [
-        h('button', { class: 'btn primary', onclick: goIntelCollect }, t('intel.goCollect')),
+        h('button', { class: 'btn primary', onclick: goIntelCollect }, t('collect.goCollect')),
         sharedReady ? h('button', { class: 'btn', disabled: S.busy, onclick: function () { void syncIntelCorpus() } }, t('intel.syncShared')) : null,
         h('button', { class: 'btn ghost', disabled: S.busy, onclick: function () {
           S.intel.feed = null; S.intel.digest = null; S.intel.creators = null
@@ -1493,10 +1764,9 @@
       counts.activeSources + ' ' + t('board.activeSources'),
       t('subtitle'),
     ]
+    // 采集已统一到「智慧分析 → 数据采集」：这里只留跳转入口，不再放立即采集 / 导入 / 抓取按钮。
     var actions = [
-      h('button', { class: 'btn primary', disabled: S.busy, onclick: collectNow }, S.busy ? t('common.loading') : t('common.collect')),
-      h('button', { class: 'btn', disabled: S.busy, onclick: openImport }, t('items.import')),
-      h('button', { class: 'btn ghost', disabled: S.busy, onclick: openImportUrl }, t('items.importUrl')),
+      h('button', { class: 'btn primary', onclick: function () { openCollect(isHotspot ? 'insight-content' : 'insight-product') } }, t('collect.goCollect')),
     ]
     return hero(isHotspot ? t('hotspot.title') : t('trend.title'), isHotspot ? t('hotspot.desc') : t('trend.desc'), pills, actions)
   }
@@ -1511,10 +1781,24 @@
     if (tab === 'colors' && S.scope === 'trend') return colorsTab()
     if (tab === 'commercial' && S.scope === 'trend') return commercialTab()
     if (tab === 'quadrant' && S.scope === 'trend') return quadrantTab()
-    if (tab === 'sources') return sourcesTab()
-    if (tab === 'subscriptions') return subscriptionsTab()
+    if (tab === 'categories' && S.scope === 'trend') return categoriesTab()
+    if (tab === 'attributes' && S.scope === 'trend') return attributesTab()
+    if (tab === 'cross' && S.scope === 'trend') return crossTab()
+    if (tab === 'priceTrend' && S.scope === 'trend') return priceTrendTab()
+    if (tab === 'hotWords' && S.scope === 'trend') return hotWordsTab()
+    if (tab === 'competitors' && S.scope === 'trend') return competitorsTab()
+    if (tab === 'ranking' && S.scope === 'trend') return rankingTab()
+    if (tab === 'research' && S.scope === 'trend') return researchTab()
+    if (tab === 'vision' && S.scope === 'trend') return visionTab()
+    if (tab === 'brand' && S.scope === 'trend') return brandTab()
+    if (tab === 'reportAnalysis' && S.scope === 'trend') return reportAnalysisTab()
+    if (tab === 'reportCompare' && S.scope === 'trend') return reportCompareTab()
+    if (tab === 'derive' && S.scope === 'trend') return deriveTab()
+    if (tab === 'display' && S.scope === 'trend') return displayTab()
+    if (tab === 'sources') return sourcesTab(S.scope)
+    if (tab === 'subscriptions') return subscriptionsTab(S.scope)
     if (tab === 'runs') return runsTab()
-    if (tab === 'items') return itemsTab()
+    if (tab === 'items') return itemsTab(S.scope)
     if (tab === 'report') return reportTab()
     return h('div', { class: 'panel' }, t('common.none'))
   }
@@ -1529,8 +1813,7 @@
     if (!analysis.contents) {
       return h('div', { class: 'panel' },
         emptyState(t('board.emptyHotspot'), { actions: [
-          h('button', { class: 'btn primary', onclick: function () { openSourceForm(null) } }, t('sources.add')),
-          h('button', { class: 'btn', onclick: openImport }, t('items.import')),
+          h('button', { class: 'btn primary', onclick: function () { openCollect('insight-content') } }, t('collect.goCollect')),
         ] }))
     }
     var stages = (analysis.stageDistribution || []).filter(function (row) { return row.count > 0 })
@@ -1567,8 +1850,7 @@
     if (!analysis.products) {
       return h('div', { class: 'panel' },
         emptyState(t('board.emptyTrend'), { actions: [
-          h('button', { class: 'btn primary', onclick: function () { openSourceForm(null) } }, t('sources.add')),
-          h('button', { class: 'btn', onclick: openImport }, t('items.import')),
+          h('button', { class: 'btn primary', onclick: function () { openCollect('insight-product') } }, t('collect.goCollect')),
         ] }))
     }
     return h('div', null,
@@ -1708,6 +1990,555 @@
       points.length ? quadrantSvg(points) : h('div', { class: 'muted' }, t('quadrant.empty')))
   }
 
+  // ---------------- 知衣式趋势分析页签：品类结构 / 属性分析 / 交叉分析 / 价格趋势 / 热词 / 竞店对比 / 爆款榜 ----------------
+  // 全部基于用户自己采集或导入的商品行统计；缺失字段的维度跳过，不补造数字。
+
+  function categoriesTab () {
+    var rows = (S.state.analysis && S.state.analysis.categories) || []
+    return h('div', { class: 'panel' },
+      h('h3', null, t('tab.categories')),
+      h('div', { class: 'notice' }, t('trend.categoriesHint')),
+      rows.length
+        ? h('div', null,
+          barList(rows.slice(0, 12), function (row) { return row.category }, function (row) { return row.count }),
+          h('div', { class: 'mt-14' }),
+          table([
+            { title: t('trend.colCategory'), render: function (row) { return h('span', { class: 'cell-strong' }, row.category) } },
+            { title: t('commercial.count'), key: 'count' },
+            { title: t('commercial.share'), render: function (row) { return row.share + '%' } },
+            { title: t('commercial.avgPrice'), key: 'avgPrice' },
+            { title: t('commercial.avgSales'), key: 'avgSales' },
+            { title: t('commercial.hotScore'), key: 'hotScore' },
+          ], rows, t('trend.emptyCategories')))
+        : h('div', { class: 'muted' }, t('trend.emptyCategories')))
+  }
+
+  function attributesTab () {
+    var rows = (S.state.analysis && S.state.analysis.attributes) || []
+    // 按维度分组展示，每个维度一张小表。
+    var dimensions: string[] = []
+    rows.forEach(function (row) { if (dimensions.indexOf(row.dimension) < 0) dimensions.push(row.dimension) })
+    return h('div', { class: 'panel' },
+      h('h3', null, t('tab.attributes')),
+      h('div', { class: 'notice' }, t('trend.attributesHint')),
+      dimensions.length
+        ? h('div', null, dimensions.map(function (dimension) {
+          var list = rows.filter(function (row) { return row.dimension === dimension })
+          return h('div', { class: 'panel', style: 'margin-top:8px' },
+            h('h4', { class: 'section-title' }, attributeDimensionLabel(dimension)),
+            table([
+              { title: t('trend.colValue'), render: function (row) { return h('span', { class: 'cell-strong' }, row.value) } },
+              { title: t('commercial.count'), key: 'count' },
+              { title: t('commercial.share'), render: function (row) { return row.share + '%' } },
+              { title: t('commercial.avgPrice'), key: 'avgPrice' },
+              { title: t('commercial.avgSales'), key: 'avgSales' },
+            ], list, t('common.none')))
+        }))
+        : h('div', { class: 'muted' }, t('trend.emptyAttributes')))
+  }
+
+  function attributeDimensionLabel (dimension: string) {
+    var labels: Record<string, string> = {
+      brand: t('trend.dim.brand'),
+      style: t('trend.dim.style'),
+      fabric: t('trend.dim.fabric'),
+      silhouette: t('trend.dim.silhouette'),
+      pattern: t('trend.dim.pattern'),
+      craft: t('trend.dim.craft'),
+      length: t('trend.dim.length'),
+    }
+    return labels[dimension] || dimension
+  }
+
+  function crossTab () {
+    var tabs = (S.state.analysis && S.state.analysis.crossTabs) || []
+    return h('div', { class: 'panel' },
+      h('h3', null, t('tab.cross')),
+      h('div', { class: 'notice' }, t('trend.crossHint')),
+      tabs.length
+        ? h('div', null, tabs.map(function (tab: any) {
+          var rows = (tab.rows || []).map(function (row: string) {
+            var cells: Record<string, any> = {}
+            ;(tab.cells || []).forEach(function (cell: any) { if (cell.row === row) cells[cell.col] = cell })
+            return { __row: row, __cells: cells }
+          })
+          var columns = [{ title: t('trend.colMatrix'), render: function (row: any) { return h('span', { class: 'cell-strong' }, row.__row) } }]
+            .concat((tab.cols || []).map(function (col: string) {
+              return {
+                title: col,
+                render: function (row: any) {
+                  var cell = row.__cells[col]
+                  if (!cell) return t('common.none')
+                  return h('span', { title: t('trend.crossCellTitle', { price: cell.avgPrice, sales: cell.avgSales }) }, String(cell.count))
+                },
+              }
+            }))
+          return h('div', { class: 'panel', style: 'margin-top:8px' },
+            h('h4', { class: 'section-title' }, tab.title),
+            h('div', { class: 'muted', style: 'font-size:12px;margin-bottom:6px' }, tab.rowLabel + ' × ' + tab.colLabel + ' · ' + t('trend.crossCellHint')),
+            table(columns, rows, t('common.none')))
+        }))
+        : h('div', { class: 'muted' }, t('trend.emptyCross')))
+  }
+
+  function priceTrendTab () {
+    var points = (S.state.analysis && S.state.analysis.priceTrend) || []
+    return h('div', { class: 'panel' },
+      h('h3', null, t('tab.priceTrend')),
+      h('div', { class: 'notice' }, t('trend.priceTrendHint')),
+      points.length
+        ? h('div', null,
+          table([
+            { title: t('trend.colPeriod'), render: function (row) { return h('span', { class: 'cell-strong' }, row.period) } },
+            { title: t('commercial.count'), key: 'count' },
+            { title: t('commercial.avgPrice'), key: 'avgPrice' },
+            { title: t('commercial.avgSales'), key: 'avgSales' },
+          ], points, t('trend.emptyPriceTrend')))
+        : h('div', { class: 'muted' }, t('trend.emptyPriceTrend')))
+  }
+
+  function hotWordsTab () {
+    var words = (S.state.analysis && S.state.analysis.hotWords) || []
+    return h('div', { class: 'panel' },
+      h('h3', null, t('tab.hotWords')),
+      h('div', { class: 'notice' }, t('trend.hotWordsHint')),
+      words.length
+        ? h('div', null,
+          h('div', { class: 'toolbar', style: 'flex-wrap:wrap' }, words.slice(0, 30).map(function (row) {
+            return h('span', { class: 'pill', title: t('trend.hotWordTitle', { count: row.count, sales: row.avgSales }) }, row.word + ' · ' + row.count)
+          })),
+          h('div', { class: 'mt-14' }),
+          table([
+            { title: t('trend.colWord'), render: function (row) { return h('span', { class: 'cell-strong' }, row.word) } },
+            { title: t('commercial.count'), key: 'count' },
+            { title: t('commercial.avgSales'), key: 'avgSales' },
+            { title: t('commercial.hotScore'), key: 'hotScore' },
+          ], words, t('trend.emptyHotWords')))
+        : h('div', { class: 'muted' }, t('trend.emptyHotWords')))
+  }
+
+  function competitorsTab () {
+    var rows = (S.state.analysis && S.state.analysis.competitors) || []
+    return h('div', { class: 'panel' },
+      h('h3', null, t('tab.competitors')),
+      h('div', { class: 'notice' }, t('trend.competitorsHint')),
+      rows.length
+        ? table([
+          { title: t('trend.colShop'), render: function (row) { return h('span', { class: 'cell-strong' }, row.shop) } },
+          { title: t('commercial.count'), key: 'count' },
+          { title: t('commercial.avgPrice'), key: 'avgPrice' },
+          { title: t('trend.colTotalSales'), key: 'totalSales' },
+          { title: t('trend.colAvgReviews'), key: 'avgReviews' },
+          { title: t('commercial.newRatio'), render: function (row) { return row.newRatio + '%' } },
+          { title: t('commercial.hotScore'), key: 'hotScore' },
+        ], rows, t('trend.emptyCompetitors'))
+        : h('div', { class: 'muted' }, t('trend.emptyCompetitors')))
+  }
+
+  function rankingTab () {
+    var list = (S.state.analysis && S.state.analysis.rankings) || []
+    var rows = list.map(function (row: any, index: number) { return Object.assign({}, row, { __rank: index + 1 }) })
+    return h('div', { class: 'panel' },
+      h('h3', null, t('tab.ranking')),
+      h('div', { class: 'notice' }, t('trend.rankingsHint')),
+      rows.length
+        ? table([
+          { title: t('trend.colRank'), render: function (row) { return String(row.__rank) } },
+          { title: t('items.titleField'), render: function (row) { return h('a', { class: 'link cell-strong', href: safeHref(row.url), target: '_blank', rel: 'noreferrer' }, row.title) } },
+          { title: t('items.author'), key: 'shop' },
+          { title: t('commercial.price'), render: function (row) { return row.price === null ? t('common.none') : row.price } },
+          { title: t('commercial.sales'), render: function (row) { return row.sales === null ? t('common.none') : row.sales } },
+          { title: t('commercial.reviews'), render: function (row) { return row.reviews === null ? t('common.none') : row.reviews } },
+          { title: t('commercial.hotScore'), key: 'hotScore' },
+        ], rows, t('trend.emptyRankings'))
+        : h('div', { class: 'muted' }, t('trend.emptyRankings')))
+  }
+
+  // ---------------- 时尚趋势分析 AI 研判页签：趋势调研 / 视觉分析 / 品牌分析 / 报告解析 / 报告对比 / 款式衍生 / 陈列策划 ----------------
+  // 输入 → 运行（运行中禁用）→ 结果（Markdown + 复制）；状态保存在 S.trendAi，切换页签后仍保留。
+
+  function trendAiState (key: string): any {
+    if (!S.trendAi) S.trendAi = {}
+    if (!S.trendAi[key]) S.trendAi[key] = { busy: false, error: '', markdown: '' }
+    return S.trendAi[key]
+  }
+
+  function trendProductOptions (selected: any) {
+    var products = (S.state && S.state.analysis && S.state.analysis.topProducts) || []
+    return [h('option', { value: '', selected: !selected }, t('trendAi.vision.productNone'))].concat(products.map(function (product: any) {
+      return h('option', { value: String(product.id), selected: String(selected) === String(product.id) }, '#' + product.id + ' ' + product.title)
+    }))
+  }
+
+  function copyText (text: string) {
+    if (!text) return
+    navigator.clipboard.writeText(text).then(function () { toast(t('common.copied'), 'ok') }).catch(function () { toast(t('common.error'), 'error') })
+  }
+
+  /** AI 研判页签的统一外壳：说明 + 输入区 + 运行按钮 + 错误 / 降级 / 结果区。 */
+  function aiTabShell (key: string, titleKey: string, formNodes: any[], runLabelKey?: string, extraNodes?: any) {
+    var state = trendAiState(key)
+    var resultBlock = null
+    if (state.busy) {
+      resultBlock = h('div', { class: 'panel' }, h('div', { class: 'muted' }, t('trendAi.running')))
+    } else if (state.error) {
+      resultBlock = h('div', { class: 'panel' }, noticeBox(state.error, {
+        kind: 'error',
+        onRetry: function () { state.error = ''; runTrendAi(key) },
+        retryLabel: t('common.retry'),
+      }))
+    } else if (state.markdown) {
+      resultBlock = h('div', { class: 'panel' },
+        h('div', { class: 'toolbar' },
+          h('h3', null, t('trendAi.result')),
+          h('span', { class: 'spacer' }),
+          h('button', { class: 'btn small', onclick: function () { copyText(state.markdown) } }, t('trendAi.copy'))),
+        state.degraded && state.reason ? noticeBox(t('trendAi.degraded', { reason: state.reason }), { kind: 'warn' }) : null,
+        h('pre', { class: 'report' }, state.markdown))
+    } else {
+      resultBlock = h('div', { class: 'panel' }, h('div', { class: 'muted' }, t('trendAi.emptyResult')))
+    }
+    return h('div', null,
+      h('div', { class: 'panel' },
+        h('div', { class: 'toolbar' },
+          h('h3', null, t(titleKey)),
+          h('span', { class: 'spacer' }),
+          h('button', {
+            class: 'btn primary',
+            disabled: state.busy,
+            onclick: function () { runTrendAi(key) },
+          }, state.busy ? t('trendAi.running') : t(runLabelKey || 'trendAi.run'))),
+        h('div', { class: 'notice' }, t('trendAi.hint')),
+        extraNodes || null,
+        h('div', { class: 'form-grid' }, formNodes)),
+      resultBlock)
+  }
+
+  function missingProductsNotice () {
+    return noticeBox(t('trendAi.needProducts'), {
+      kind: 'warn',
+      onRetry: function () { openCollect('insight-product') },
+      retryLabel: t('trendAi.goCollect'),
+    })
+  }
+
+  /** 发起一次 AI 研判请求，结果写回状态并重绘。 */
+  function runTrendAi (key: string) {
+    var state = trendAiState(key)
+    if (state.busy) return
+    if (key === 'research') return runResearch(state)
+    if (key === 'vision') return runVision(state)
+    if (key === 'brand') return runBrand(state)
+    if (key === 'reportAnalysis') return runReportAnalysis(state)
+    if (key === 'reportCompare') return runReportCompare(state)
+    if (key === 'derive') return runDerive(state)
+    if (key === 'display') return runDisplay(state)
+  }
+
+  function startTrendAi (state: any) {
+    state.busy = true
+    state.error = ''
+    render()
+  }
+
+  function failTrendAi (state: any, error: any) {
+    var message = error instanceof Error ? error.message : String(error)
+    state.error = message + (error && error.guidance ? ' ' + error.guidance : '')
+    state.busy = false
+    render()
+  }
+
+  function runResearch (state: any) {
+    startTrendAi(state)
+    api('trend/research', { topic: state.topic, notes: state.notes }).then(function (result: any) {
+      state.markdown = result.markdown || ''
+      state.sources = result.sources || []
+      state.degraded = result.degraded === true
+      state.reason = result.reason || ''
+      state.busy = false
+      render()
+    }).catch(function (error) { failTrendAi(state, error) })
+  }
+
+  function runVision (state: any) {
+    startTrendAi(state)
+    var payload: any = { description: state.description }
+    if (state.imageUrl) payload.imageUrls = [state.imageUrl]
+    if (state.productId) payload.productId = Number(state.productId)
+    api('trend/vision-analysis', payload).then(function (result: any) {
+      state.markdown = result.markdown || ''
+      state.dimensions = result.dimensions || null
+      state.searchPhrases = result.searchPhrases || []
+      state.degraded = result.degraded === true
+      state.reason = result.reason || ''
+      state.busy = false
+      render()
+    }).catch(function (error) { failTrendAi(state, error) })
+  }
+
+  function runBrand (state: any) {
+    startTrendAi(state)
+    api('trend/brand-analysis', { brand: state.brand, shop: state.shop, brandUrl: state.brandUrl }).then(function (result: any) {
+      state.markdown = result.markdown || ''
+      state.stats = { products: result.products, avgPrice: result.avgPrice, totalSales: result.totalSales, newRatio: result.newRatio }
+      state.degraded = result.degraded === true
+      state.reason = result.reason || ''
+      state.busy = false
+      render()
+    }).catch(function (error) { failTrendAi(state, error) })
+  }
+
+  function runReportAnalysis (state: any) {
+    startTrendAi(state)
+    api('trend/report-analysis', { text: state.text }).then(function (result: any) {
+      state.markdown = result.markdown || ''
+      state.category = result.category || ''
+      state.dimensions = result.dimensions || []
+      state.busy = false
+      render()
+    }).catch(function (error) { failTrendAi(state, error) })
+  }
+
+  function runReportCompare (state: any) {
+    startTrendAi(state)
+    api('trend/report-compare', { text: state.text }).then(function (result: any) {
+      state.markdown = result.markdown || ''
+      state.shared = result.shared || null
+      state.productOnly = result.productOnly || null
+      state.reportOnly = result.reportOnly || null
+      state.busy = false
+      render()
+    }).catch(function (error) { failTrendAi(state, error) })
+  }
+
+  function runDerive (state: any) {
+    startTrendAi(state)
+    var payload: any = { mode: state.mode, referenceText: state.referenceText, note: state.note }
+    if (state.productId) payload.productId = Number(state.productId)
+    api('trend/derive', payload).then(function (result: any) {
+      state.markdown = result.markdown || result.commentary || ''
+      state.prompt = result.prompt || ''
+      state.images = result.images || []
+      state.degraded = result.degraded === true
+      state.reason = result.reason || ''
+      state.busy = false
+      render()
+    }).catch(function (error) { failTrendAi(state, error) })
+  }
+
+  function runDisplay (state: any) {
+    startTrendAi(state)
+    api('trend/display-plan', { theme: state.theme, categories: state.categories }).then(function (result: any) {
+      state.markdown = result.markdown || ''
+      state.prompt = result.prompt || ''
+      state.images = result.images || []
+      state.degraded = result.degraded === true
+      state.reason = result.reason || ''
+      state.busy = false
+      render()
+    }).catch(function (error) { failTrendAi(state, error) })
+  }
+
+  function writeBackFromVision (state: any) {
+    if (!state.targetId || !state.dimensions) {
+      toast(t('trendAi.vision.noTarget'), 'error')
+      return
+    }
+    var dims = state.dimensions
+    var fields: Record<string, unknown> = {}
+    ;['category', 'silhouette', 'fabric', 'pattern', 'craft', 'length', 'style'].forEach(function (field) {
+      if (dims[field]) fields[field] = dims[field]
+    })
+    if (dims.colors && dims.colors.length) fields.colors = dims.colors
+    api('trend/write-back', { productId: Number(state.targetId), fields: fields }).then(function (updated: any) {
+      toast(t('trendAi.savedBack', { id: updated.id }), 'ok')
+      return loadState(true)
+    }).catch(reportError)
+  }
+
+  function researchTab () {
+    var state = trendAiState('research')
+    return aiTabShell('research', 'tab.research', [
+      labeledField(t('trendAi.research.topic'), 'ai-research-topic',
+        h('input', { id: 'ai-research-topic', class: 'input-field', placeholder: t('trendAi.research.topicPlaceholder'), value: state.topic, oninput: function (event) { state.topic = event.target.value } }),
+        { required: true, full: true }),
+      labeledField(t('trendAi.research.notes'), 'ai-research-notes',
+        h('textarea', { id: 'ai-research-notes', class: 'input-field', rows: '4', placeholder: t('trendAi.research.notesPlaceholder'), value: state.notes, oninput: function (event) { state.notes = event.target.value } }),
+        { full: true }),
+    ], 'trendAi.run', (state.sources && state.sources.length)
+      ? h('div', { class: 'panel', style: 'margin-top:8px' },
+        h('h4', { class: 'section-title' }, t('trendAi.research.sources', { count: state.sources.length })),
+        table([
+          { title: t('sources.name'), render: function (row: any) { return h('a', { class: 'link cell-strong', href: safeHref(row.url), target: '_blank', rel: 'noreferrer' }, row.title || row.url) } },
+          { title: t('trendAi.research.snippet'), render: function (row: any) { return row.snippet || t('common.none') } },
+        ], state.sources, t('common.none')))
+      : null)
+  }
+
+  function visionTab () {
+    var state = trendAiState('vision')
+    var hasProducts = ((S.state && S.state.analysis && S.state.analysis.products) || 0) > 0
+    var dims = state.dimensions
+    var dimRows: any[] = []
+    if (dims) {
+      ;[
+        ['category', 'trend.dim.category'], ['silhouette', 'trend.dim.silhouette'], ['fabric', 'trend.dim.fabric'],
+        ['pattern', 'trend.dim.pattern'], ['craft', 'trend.dim.craft'], ['length', 'trend.dim.length'], ['style', 'trend.dim.style'],
+      ].forEach(function (pair) {
+        if (dims[pair[0]]) dimRows.push({ name: t(pair[1]), value: dims[pair[0]] })
+      })
+      if (dims.colors && dims.colors.length) dimRows.push({ name: t('tab.colors'), value: (dims.colors || []).join(t('common.listSep')) })
+    }
+    return h('div', null,
+      hasProducts ? null : missingProductsNotice(),
+      aiTabShell('vision', 'tab.vision', [
+        labeledField(t('trendAi.vision.description'), 'ai-vision-desc',
+          h('textarea', { id: 'ai-vision-desc', class: 'input-field', rows: '3', placeholder: t('trendAi.vision.descriptionPlaceholder'), value: state.description, oninput: function (event) { state.description = event.target.value } }),
+          { full: true }),
+        labeledField(t('trendAi.vision.imageUrl'), 'ai-vision-image',
+          h('input', { id: 'ai-vision-image', class: 'input-field', placeholder: t('trendAi.vision.imageUrlPlaceholder'), value: state.imageUrl, oninput: function (event) { state.imageUrl = event.target.value } }),
+          { full: true }),
+        labeledField(t('trendAi.vision.product'), 'ai-vision-product',
+          h('select', { id: 'ai-vision-product', onchange: function (event) { state.productId = event.target.value; render() } }, trendProductOptions(state.productId)),
+          { full: true }),
+      ], 'trendAi.run', dims
+        ? h('div', { class: 'panel', style: 'margin-top:8px' },
+          h('h4', { class: 'section-title' }, t('trendAi.vision.phrases')),
+          (state.searchPhrases && state.searchPhrases.length)
+            ? h('div', { class: 'toolbar', style: 'flex-wrap:wrap' }, state.searchPhrases.map(function (phrase: string) { return h('span', { class: 'pill' }, phrase) }))
+            : h('div', { class: 'muted' }, t('common.none')),
+          h('div', { class: 'mt-14' }),
+          table([
+            { title: t('trend.colMatrix'), render: function (row: any) { return h('span', { class: 'cell-strong' }, row.name) } },
+            { title: t('trend.colValue'), render: function (row: any) { return row.value } },
+          ], dimRows, t('common.none')),
+          h('div', { class: 'toolbar mt-14' },
+            h('select', { id: 'ai-vision-target', class: 'input-field', 'aria-label': t('trendAi.vision.writeBackTo'), onchange: function (event) { state.targetId = event.target.value } },
+              trendProductOptions(state.targetId)),
+            h('button', { class: 'btn', onclick: function () { writeBackFromVision(state) } }, t('trendAi.vision.writeBack'))),
+          h('div', { class: 'hint' }, t('trendAi.vision.writeBackHint')))
+        : null))
+  }
+
+  function brandTab () {
+    var state = trendAiState('brand')
+    var hasProducts = ((S.state && S.state.analysis && S.state.analysis.products) || 0) > 0
+    return h('div', null,
+      hasProducts ? null : missingProductsNotice(),
+      aiTabShell('brand', 'tab.brand', [
+        labeledField(t('trendAi.brand.brand'), 'ai-brand-name',
+          h('input', { id: 'ai-brand-name', class: 'input-field', placeholder: t('trendAi.brand.brandPlaceholder'), value: state.brand, oninput: function (event) { state.brand = event.target.value } })),
+        labeledField(t('trendAi.brand.shop'), 'ai-brand-shop',
+          h('input', { id: 'ai-brand-shop', class: 'input-field', placeholder: t('trendAi.brand.shopPlaceholder'), value: state.shop, oninput: function (event) { state.shop = event.target.value } })),
+        labeledField(t('trendAi.brand.url'), 'ai-brand-url',
+          h('input', { id: 'ai-brand-url', class: 'input-field', placeholder: t('trendAi.brand.urlPlaceholder'), value: state.brandUrl, oninput: function (event) { state.brandUrl = event.target.value } }),
+          { full: true }),
+      ], 'trendAi.run', state.stats
+        ? h('div', { class: 'notice', style: 'margin-top:8px' },
+          t('trendAi.brand.stats', { count: state.stats.products, avgPrice: state.stats.avgPrice, totalSales: state.stats.totalSales, newRatio: state.stats.newRatio }))
+        : null))
+  }
+
+  function reportAnalysisTab () {
+    var state = trendAiState('reportAnalysis')
+    return aiTabShell('reportAnalysis', 'tab.reportAnalysis', [
+      labeledField(t('trendAi.reportAnalysis.text'), 'ai-report-text',
+        h('textarea', { id: 'ai-report-text', class: 'input-field', rows: '10', placeholder: t('trendAi.reportAnalysis.textPlaceholder'), value: state.text, oninput: function (event) { state.text = event.target.value } }),
+        { full: true, required: true }),
+    ], 'trendAi.run', state.category || (state.dimensions && state.dimensions.length)
+      ? h('div', { class: 'panel', style: 'margin-top:8px' },
+        state.category ? h('div', { class: 'notice' }, t('trendAi.reportAnalysis.category', { category: state.category })) : null,
+        h('h4', { class: 'section-title' }, t('trendAi.reportAnalysis.dimensions')),
+        table([
+          { title: t('trend.colMatrix'), render: function (row: any) { return h('span', { class: 'cell-strong' }, row.name) } },
+          { title: t('trend.colValue'), render: function (row: any) { return row.value || t('common.none') } },
+        ], state.dimensions || [], t('common.none')))
+      : null)
+  }
+
+  function metricTable (title: string, metrics: any) {
+    if (!metrics) return null
+    var rows = [
+      { key: 'colors', label: t('trendAi.reportCompare.colors'), value: (metrics.colors || []).join(t('common.listSep')) || t('common.none') },
+      { key: 'items', label: t('trendAi.reportCompare.items'), value: (metrics.items || []).join(t('common.listSep')) || t('common.none') },
+      { key: 'silhouettes', label: t('trendAi.reportCompare.silhouettes'), value: (metrics.silhouettes || []).join(t('common.listSep')) || t('common.none') },
+    ]
+    return h('div', { class: 'panel', style: 'margin-top:8px' },
+      h('h4', { class: 'section-title' }, title),
+      table([
+        { title: t('trend.colMatrix'), render: function (row: any) { return h('span', { class: 'cell-strong' }, row.label) } },
+        { title: t('trend.colValue'), render: function (row: any) { return row.value } },
+      ], rows, t('common.none')))
+  }
+
+  function reportCompareTab () {
+    var state = trendAiState('reportCompare')
+    return aiTabShell('reportCompare', 'tab.reportCompare', [
+      labeledField(t('trendAi.reportCompare.text'), 'ai-compare-text',
+        h('textarea', { id: 'ai-compare-text', class: 'input-field', rows: '8', placeholder: t('trendAi.reportCompare.textPlaceholder'), value: state.text, oninput: function (event) { state.text = event.target.value } }),
+        { full: true }),
+    ], 'trendAi.run', state.shared
+      ? h('div', null,
+        metricTable(t('trendAi.reportCompare.shared'), state.shared),
+        metricTable(t('trendAi.reportCompare.productOnly'), state.productOnly),
+        metricTable(t('trendAi.reportCompare.reportOnly'), state.reportOnly))
+      : null)
+  }
+
+  var DERIVE_MODES = ['color', 'detail', 'fabric', 'silhouette', 'fusion']
+
+  function imageStrip (images: any) {
+    var rows = images || []
+    if (!rows.length) return null
+    return h('div', { class: 'toolbar', style: 'flex-wrap:wrap' }, rows.map(function (row: any) {
+      var src = row.url || (row.path ? 'file://' + row.path : '')
+      return h('div', null,
+        src ? h('img', { src: src, alt: t('trendAi.vision.description'), style: 'max-width:220px;border-radius:8px' }) : null,
+        row.path ? h('div', { class: 'hint' }, row.path) : null)
+    }))
+  }
+
+  function deriveTab () {
+    var state = trendAiState('derive')
+    var hasProducts = ((S.state && S.state.analysis && S.state.analysis.products) || 0) > 0
+    return h('div', null,
+      hasProducts ? null : missingProductsNotice(),
+      aiTabShell('derive', 'tab.derive', [
+        labeledField(t('trendAi.derive.product'), 'ai-derive-product',
+          h('select', { id: 'ai-derive-product', onchange: function (event) { state.productId = event.target.value } }, trendProductOptions(state.productId))),
+        labeledField(t('trendAi.derive.mode'), 'ai-derive-mode',
+          h('select', { id: 'ai-derive-mode', onchange: function (event) { state.mode = event.target.value } }, DERIVE_MODES.map(function (mode) {
+            return h('option', { value: mode, selected: state.mode === mode }, t('trendAi.derive.mode.' + mode))
+          }))),
+        labeledField(t('trendAi.derive.referenceText'), 'ai-derive-ref',
+          h('textarea', { id: 'ai-derive-ref', class: 'input-field', rows: '3', placeholder: t('trendAi.derive.referenceTextPlaceholder'), value: state.referenceText, oninput: function (event) { state.referenceText = event.target.value } }),
+          { full: true }),
+        labeledField(t('trendAi.derive.note'), 'ai-derive-note',
+          h('input', { id: 'ai-derive-note', class: 'input-field', placeholder: t('trendAi.derive.notePlaceholder'), value: state.note, oninput: function (event) { state.note = event.target.value } }),
+          { full: true }),
+      ], 'trendAi.run', state.prompt || (state.images && state.images.length)
+        ? h('div', { class: 'panel', style: 'margin-top:8px' },
+          state.prompt ? h('div', null, h('h4', { class: 'section-title' }, t('trendAi.derive.prompt')), h('div', { class: 'notice' }, state.prompt)) : null,
+          state.images && state.images.length ? h('div', { class: 'mt-14' }, h('h4', { class: 'section-title' }, t('trendAi.derive.images', { count: state.images.length })), imageStrip(state.images)) : null)
+        : null))
+  }
+
+  function displayTab () {
+    var state = trendAiState('display')
+    return aiTabShell('display', 'tab.display', [
+      labeledField(t('trendAi.display.theme'), 'ai-display-theme',
+        h('input', { id: 'ai-display-theme', class: 'input-field', placeholder: t('trendAi.display.themePlaceholder'), value: state.theme, oninput: function (event) { state.theme = event.target.value } }),
+        { full: true, required: true }),
+      labeledField(t('trendAi.display.categories'), 'ai-display-categories',
+        h('input', { id: 'ai-display-categories', class: 'input-field', placeholder: t('trendAi.display.categoriesPlaceholder'), value: state.categories, oninput: function (event) { state.categories = event.target.value } }),
+        { full: true }),
+    ], 'trendAi.run', state.prompt || (state.images && state.images.length)
+      ? h('div', { class: 'panel', style: 'margin-top:8px' },
+        state.prompt ? h('div', null, h('h4', { class: 'section-title' }, t('trendAi.display.prompt')), h('div', { class: 'notice' }, state.prompt)) : null,
+        state.images && state.images.length ? h('div', { class: 'mt-14' }, h('h4', { class: 'section-title' }, t('trendAi.display.images', { count: state.images.length })), imageStrip(state.images)) : null)
+      : null)
+  }
+
   function quadrantSvg (points) {
     var width = 680
     var height = 360
@@ -1748,14 +2579,40 @@
     return map
   }
 
-  function sourcesTab () {
+  /**
+   * 采集工具族的 scope 参数：默认取 S.scope；从「数据采集」页调用时显式传 'hotspot' 或 'trend'，
+   * 这样热点分析 / 电商情报 / 时尚趋势分析的采集全部在数据采集页完成。
+   */
+  function collectScope (scope) {
+    return scope === 'trend' ? 'trend' : 'hotspot'
+  }
+
+  function scopeTabs (scope) {
+    var scopeValue = collectScope(scope)
+    if (!S.collectSubTab) S.collectSubTab = { hotspot: 'sources', trend: 'sources' }
+    if (!S.collectSubTab[scopeValue]) S.collectSubTab[scopeValue] = 'sources'
+    return S.collectSubTab[scopeValue]
+  }
+
+  /** 确保 S.state 是目标 scope 的洞察状态（数据采集页的内容采集 / 商品采集共用）。 */
+  function ensureScopeState (scope) {
+    var scopeValue = collectScope(scope)
+    if (S.loadedScope === scopeValue) return S.state !== null
+    if (S.loading) return false
+    S.scope = scopeValue
+    void loadState(false)
+    return false
+  }
+
+  function sourcesTab (scope) {
+    var scopeValue = collectScope(scope)
     var sources = S.state.sources || []
     var lastRuns = latestRunBySource()
     return h('div', { class: 'panel' },
       h('div', { class: 'toolbar' },
         h('h3', null, t('sources.title')),
         h('span', { class: 'spacer' }),
-        h('button', { class: 'btn primary', onclick: function () { openSourceForm(null) } }, t('sources.add'))),
+        h('button', { class: 'btn primary', onclick: function () { openSourceForm(scopeValue, null) } }, t('sources.add'))),
       table([
         { title: t('sources.name'), render: function (row) { return h('div', null, h('div', { class: 'cell-strong' }, row.name), statusBadge(row.status)) } },
         { title: t('sources.kind'), render: function (row) { return kindLabel(row.kind) + ' · ' + purposeLabel(row.purpose) } },
@@ -1768,38 +2625,39 @@
         } },
         { title: t('common.actions'), class: 'actions-cell', render: function (row) {
           return [
-            h('button', { class: 'btn small', disabled: S.busy, onclick: function () { collectSource(row.id) } }, t('common.collect')),
-            h('button', { class: 'btn small', onclick: function () { openSourceForm(row) } }, t('common.edit')),
-            h('button', { class: 'btn small', onclick: function () { toggleSource(row) } }, row.status === 'active' ? t('common.paused') : t('common.enabled')),
-            h('button', { class: 'btn small danger', onclick: function () { removeSource(row) } }, t('common.delete')),
+            h('button', { class: 'btn small', disabled: S.busy, onclick: function () { collectSource(scopeValue, row.id) } }, t('common.collect')),
+            h('button', { class: 'btn small', onclick: function () { openSourceForm(scopeValue, row) } }, t('common.edit')),
+            h('button', { class: 'btn small', onclick: function () { toggleSource(scopeValue, row) } }, row.status === 'active' ? t('common.paused') : t('common.enabled')),
+            h('button', { class: 'btn small danger', onclick: function () { removeSource(scopeValue, row) } }, t('common.delete')),
           ]
         } },
       ], sources, t('sources.empty')))
   }
 
-  function toggleSource (row) {
-    var payload = Object.assign({}, row, { status: row.status === 'active' ? 'paused' : 'active' })
+  function toggleSource (scope, row) {
+    var payload = Object.assign({}, row, { scope: collectScope(scope), status: row.status === 'active' ? 'paused' : 'active' })
     api('source/save', payload).then(function () {
       toast(t('msg.updated'), 'ok')
       return loadState(true)
     }).catch(reportError)
   }
 
-  function removeSource (row) {
-    if (!window.confirm(t('sources.deleteConfirm', { name: row.name }))) return
-    api('source/remove', { scope: S.scope, id: row.id }).then(function () {
+  async function removeSource (scope, row) {
+    if (!(await confirmDialog(t('sources.deleteConfirm', { name: row.name }), { confirmLabel: t('common.delete') }))) return
+    api('source/remove', { scope: collectScope(scope), id: row.id }).then(function () {
       toast(t('msg.deleted'), 'ok')
       S.items = null
       return loadState(true)
     }).catch(reportError)
   }
 
-  function collectSource (sourceId) {
+  function collectSource (scope, sourceId) {
+    var scopeValue = collectScope(scope)
     if (S.busy) return
     S.busy = true
     render()
     toast(t('msg.collectStarted'))
-    api('collect', { scope: S.scope, sourceId: sourceId }).then(function (result) {
+    api('collect', { scope: scopeValue, sourceId: sourceId }).then(function (result) {
       toast(t('msg.collectDone', { inserted: result.inserted, failed: result.failed }), result.failed ? 'error' : 'ok')
       S.items = null
       return loadState(true)
@@ -1810,12 +2668,12 @@
   }
 
   function defaultKind (scope) {
-    return scope === 'hotspot' ? 'platformSearch' : 'ecomList'
+    return collectScope(scope) === 'hotspot' ? 'platformSearch' : 'ecomList'
   }
 
   function defaultPurpose (kind, scope) {
     if (kind === 'ecomList' || kind === 'shopPage') return 'trend-element'
-    if (kind === 'customSite') return scope === 'trend' ? 'trend-element' : 'hotspot'
+    if (kind === 'customSite') return collectScope(scope) === 'trend' ? 'trend-element' : 'hotspot'
     return 'hotspot'
   }
 
@@ -1838,14 +2696,15 @@
     return meta.socialPlatforms.map(function (key) { return { key: key, label: platformLabel(key) } })
   }
 
-  function openSourceForm (existing) {
-    var kind = existing ? existing.kind : defaultKind(S.scope)
+  function openSourceForm (scope, existing) {
+    var scopeValue = collectScope(scope)
+    var kind = existing ? existing.kind : defaultKind(scopeValue)
     var draft: any = {
       id: existing ? existing.id : 0,
-      scope: S.scope,
+      scope: scopeValue,
       name: existing ? existing.name : '',
       kind: kind,
-      purpose: existing ? existing.purpose : defaultPurpose(kind, S.scope),
+      purpose: existing ? existing.purpose : defaultPurpose(kind, scopeValue),
       platform: existing ? existing.platform : defaultPlatform(kind),
       keyword: existing ? existing.keyword : '',
       urlTemplate: existing ? existing.urlTemplate : '',
@@ -1856,7 +2715,6 @@
       status: existing ? existing.status : 'active',
     }
     var container = h('div', { class: 'form-grid' })
-    var modal: { close: () => void } | null = null
     function sync () {
       ;['name', 'keyword', 'urlTemplate', 'siteUrl', 'note'].forEach(function (key) {
         var input: any = document.getElementById('src-' + key)
@@ -1867,7 +2725,7 @@
       sync()
       clear(container)
       var purposeList = (S.state.meta.purposes || []).filter(function (item) {
-        return S.scope === 'hotspot' ? item.key === 'hotspot' : item.key !== 'hotspot'
+        return scopeValue === 'hotspot' ? item.key === 'hotspot' : item.key !== 'hotspot'
       })
       var platforms = platformOptions(draft.kind)
       var pageObjects = S.state.meta.pageObjects || []
@@ -1875,7 +2733,7 @@
         labeledField(t('sources.name'), 'src-name', h('input', { id: 'src-name', value: draft.name, placeholder: t('sources.name') })),
         labeledField(t('sources.kind'), 'src-kind', h('select', { id: 'src-kind', onchange: function (event) {
           draft.kind = event.target.value
-          draft.purpose = defaultPurpose(draft.kind, S.scope)
+          draft.purpose = defaultPurpose(draft.kind, scopeValue)
           draft.platform = defaultPlatform(draft.kind)
           draft.pageObject = defaultPageObject(draft.kind)
           build()
@@ -1904,7 +2762,7 @@
         sync()
         var payload = {
           id: draft.id,
-          scope: S.scope,
+          scope: scopeValue,
           name: (document.getElementById('src-name') as any).value,
           kind: (document.getElementById('src-kind') as any).value,
           purpose: (document.getElementById('src-purpose') as any).value,
@@ -1924,11 +2782,11 @@
         }).catch(reportError)
       } },
     ]
-    modal = showModal(existing ? t('common.edit') : t('sources.add'), container, actions)
-    return modal
+    showModal(existing ? t('common.edit') : t('sources.add'), container, actions)
   }
 
-  function subscriptionsTab () {
+  function subscriptionsTab (scope) {
+    var scopeValue = collectScope(scope)
     var subscriptions = S.state.subscriptions || []
     var sourceNames = {}
     ;(S.state.sources || []).forEach(function (source) { (sourceNames as any)[source.id] = source.name })
@@ -1936,7 +2794,7 @@
       h('div', { class: 'toolbar' },
         h('h3', null, t('subscriptions.title')),
         h('span', { class: 'spacer' }),
-        h('button', { class: 'btn primary', onclick: function () { openSubscriptionForm(null) } }, t('subscriptions.add'))),
+        h('button', { class: 'btn primary', onclick: function () { openSubscriptionForm(scopeValue, null) } }, t('subscriptions.add'))),
       table([
         { title: t('subscriptions.name'), render: function (row) { return h('div', null, h('div', { class: 'cell-strong' }, row.name), statusBadge(row.status)) } },
         { title: t('subscriptions.purpose'), render: function (row) { return purposeLabel(row.purpose) } },
@@ -1946,21 +2804,22 @@
         { title: t('subscriptions.nextRun'), render: function (row) { return nextRunLabel(row) } },
         { title: t('common.actions'), class: 'actions-cell', render: function (row) {
           return [
-            h('button', { class: 'btn small', disabled: S.busy, onclick: function () { collectSubscription(row.id) } }, t('common.collect')),
-            h('button', { class: 'btn small', onclick: function () { toggleSubscription(row) } }, row.status === 'active' ? t('common.paused') : t('common.enabled')),
-            h('button', { class: 'btn small', onclick: function () { openSubscriptionForm(row) } }, t('common.edit')),
-            h('button', { class: 'btn small danger', onclick: function () { removeSubscription(row) } }, t('common.delete')),
+            h('button', { class: 'btn small', disabled: S.busy, onclick: function () { collectSubscription(scopeValue, row.id) } }, t('common.collect')),
+            h('button', { class: 'btn small', onclick: function () { toggleSubscription(scopeValue, row) } }, row.status === 'active' ? t('common.paused') : t('common.enabled')),
+            h('button', { class: 'btn small', onclick: function () { openSubscriptionForm(scopeValue, row) } }, t('common.edit')),
+            h('button', { class: 'btn small danger', onclick: function () { removeSubscription(scopeValue, row) } }, t('common.delete')),
           ]
         } },
       ], subscriptions, t('subscriptions.empty')))
   }
 
-  function collectSubscription (id) {
+  function collectSubscription (scope, id) {
+    var scopeValue = collectScope(scope)
     if (S.busy) return
     S.busy = true
     render()
     toast(t('msg.collectStarted'))
-    api('collect', { scope: S.scope, subscriptionId: id }).then(function (result) {
+    api('collect', { scope: scopeValue, subscriptionId: id }).then(function (result) {
       toast(t('msg.collectDone', { inserted: result.inserted, failed: result.failed }), result.failed ? 'error' : 'ok')
       S.items = null
       return loadState(true)
@@ -1979,25 +2838,26 @@
     return next <= Date.now() ? t('subscriptions.pending') : formatTime(new Date(next).toISOString())
   }
 
-  function toggleSubscription (row) {
-    api('subscription/toggle', { scope: S.scope, id: row.id, enabled: row.status !== 'active' }).then(function () {
+  function toggleSubscription (scope, row) {
+    api('subscription/toggle', { scope: collectScope(scope), id: row.id, enabled: row.status !== 'active' }).then(function () {
       toast(t('msg.updated'), 'ok')
       return loadState(true)
     }).catch(reportError)
   }
 
-  function removeSubscription (row) {
-    if (!window.confirm(t('subscriptions.deleteConfirm', { name: row.name }))) return
-    api('subscription/remove', { scope: S.scope, id: row.id }).then(function () {
+  async function removeSubscription (scope, row) {
+    if (!(await confirmDialog(t('subscriptions.deleteConfirm', { name: row.name }), { confirmLabel: t('common.delete') }))) return
+    api('subscription/remove', { scope: collectScope(scope), id: row.id }).then(function () {
       toast(t('msg.deleted'), 'ok')
       return loadState(true)
     }).catch(reportError)
   }
 
-  function openSubscriptionForm (existing) {
+  function openSubscriptionForm (scope, existing) {
+    var scopeValue = collectScope(scope)
     var sources = S.state.sources || []
     var purposeList = (S.state.meta.purposes || []).filter(function (item) {
-      return S.scope === 'hotspot' ? item.key === 'hotspot' : item.key !== 'hotspot'
+      return scopeValue === 'hotspot' ? item.key === 'hotspot' : item.key !== 'hotspot'
     })
     var initialPurpose = existing ? existing.purpose : (purposeList[0] && purposeList[0].key)
     var selected = existing
@@ -2035,7 +2895,7 @@
       { label: t('common.save'), kind: 'primary', onClick: function (close) {
         api('subscription/save', {
           id: existing ? existing.id : 0,
-          scope: S.scope,
+          scope: scopeValue,
           name: (document.getElementById('sub-name') as any).value,
           purpose: (document.getElementById('sub-purpose') as any).value,
           frequency: (document.getElementById('sub-frequency') as any).value,
@@ -2069,7 +2929,8 @@
       ], runs, t('runs.empty')))
   }
 
-  function itemsTab () {
+  function itemsTab (scope) {
+    var scopeValue = collectScope(scope)
     var sources = S.state.sources || []
     var data = S.items
     var rows = data && data.items ? data.items : []
@@ -2080,23 +2941,23 @@
         placeholder: t('items.searchPlaceholder'),
         'aria-label': t('items.searchPlaceholder'),
         class: 'input-field grow-input',
-        onkeydown: function (event) { if (event.key === 'Enter') applyItemFilters() },
+        onkeydown: function (event) { if (event.key === 'Enter') applyItemFilters(scopeValue) },
       }),
       h('select', {
         id: 'items-source',
         'aria-label': t('items.source'),
         class: 'input-field',
-        onchange: function (event) { S.itemSource = event.target.value; loadItems(false) },
+        onchange: function (event) { S.itemSource = event.target.value; loadItems(false, scopeValue) },
       }, h('option', { value: '' }, t('common.all')), sources.map(function (source) {
         return h('option', { value: String(source.id), selected: String(S.itemSource) === String(source.id) }, source.name)
       })),
-      h('button', { class: 'btn', onclick: applyItemFilters }, t('common.search')),
+      h('button', { class: 'btn', onclick: function () { applyItemFilters(scopeValue) } }, t('common.search')),
       h('span', { class: 'spacer' }),
-      h('button', { class: 'btn', onclick: openImport }, t('items.import')),
-      h('button', { class: 'btn', onclick: openImportUrl }, t('items.importUrl')),
-      h('a', { class: 'btn', href: '/api/intelligent-work/export?scope=' + S.scope + '&format=csv', target: '_blank', rel: 'noreferrer' }, t('items.exportCsv')),
-      h('a', { class: 'btn', href: '/api/intelligent-work/export?scope=' + S.scope + '&format=json', target: '_blank', rel: 'noreferrer' }, t('items.exportJson')))
-    var columns = S.scope === 'hotspot'
+      h('button', { class: 'btn', onclick: function () { openImport(scopeValue) } }, t('items.import')),
+      h('button', { class: 'btn', onclick: function () { openImportUrl(scopeValue) } }, t('items.importUrl')),
+      h('a', { class: 'btn', href: '/api/intelligent-work/export?scope=' + scopeValue + '&format=csv', target: '_blank', rel: 'noreferrer' }, t('items.exportCsv')),
+      h('a', { class: 'btn', href: '/api/intelligent-work/export?scope=' + scopeValue + '&format=json', target: '_blank', rel: 'noreferrer' }, t('items.exportJson')))
+    var columns = scopeValue === 'hotspot'
       ? [
         { title: t('items.titleField'), render: function (row) { return h('a', { class: 'link cell-strong', href: safeHref(row.url), target: '_blank', rel: 'noreferrer' }, row.title) } },
         { title: t('items.platform'), render: function (row) { return platformLabel(row.platform) } },
@@ -2123,18 +2984,19 @@
       data ? table(columns, rows, t('items.empty')) : null)
   }
 
-  function applyItemFilters () {
+  function applyItemFilters (scope) {
     var search: any = document.getElementById('items-search')
     var source: any = document.getElementById('items-source')
     if (search) S.itemQuery = search.value
     if (source) S.itemSource = source.value
-    loadItems(false)
+    loadItems(false, scope)
   }
 
-  function openImport () {
+  function openImport (scope) {
+    var scopeValue = collectScope(scope)
     var sources = S.state.sources || []
     var purposeList = (S.state.meta.purposes || []).filter(function (item) {
-      return S.scope === 'hotspot' ? item.key === 'hotspot' : item.key !== 'hotspot'
+      return scopeValue === 'hotspot' ? item.key === 'hotspot' : item.key !== 'hotspot'
     })
     var body = h('div', { class: 'form-grid' },
       labeledField(t('import.content'), 'imp-content',
@@ -2155,7 +3017,7 @@
         var content = (document.getElementById('imp-content') as any).value
         if (!content.trim()) { toast(t('common.error'), 'error'); return }
         api('import', {
-          scope: S.scope,
+          scope: scopeValue,
           content: content,
           format: (document.getElementById('imp-format') as any).value,
           sourceId: Number((document.getElementById('imp-source') as any).value) || 0,
@@ -2171,10 +3033,11 @@
     showModal(t('import.title'), body, actions, true)
   }
 
-  function openImportUrl () {
+  function openImportUrl (scope) {
+    var scopeValue = collectScope(scope)
     var sources = S.state.sources || []
     var purposeList = (S.state.meta.purposes || []).filter(function (item) {
-      return S.scope === 'hotspot' ? item.key === 'hotspot' : item.key !== 'hotspot'
+      return scopeValue === 'hotspot' ? item.key === 'hotspot' : item.key !== 'hotspot'
     })
     var body = h('div', { class: 'form-grid' },
       labeledField(t('items.url'), 'imp-url',
@@ -2193,7 +3056,7 @@
         var url = (document.getElementById('imp-url') as any).value.trim()
         if (!url) { toast(t('common.error'), 'error'); return }
         api('import-url', {
-          scope: S.scope,
+          scope: scopeValue,
           url: url,
           sourceId: Number((document.getElementById('imp-url-source') as any).value) || 0,
           purpose: (document.getElementById('imp-url-purpose') as any).value,
@@ -2208,12 +3071,13 @@
     showModal(t('import.urlTitle'), body, actions)
   }
 
-  function collectNow () {
+  function collectNow (scope) {
+    var scopeValue = collectScope(scope)
     if (S.busy) return
     S.busy = true
     render()
     toast(t('msg.collectStarted'))
-    api('collect', { scope: S.scope }).then(function (result) {
+    api('collect', { scope: scopeValue }).then(function (result) {
       toast(t('msg.collectDone', { inserted: result.inserted, failed: result.failed }), result.failed ? 'error' : 'ok')
       S.items = null
       return loadState(true)
@@ -2622,7 +3486,7 @@
   }
 
   async function removeProspect (id) {
-    if (!window.confirm(t('prospect.deleteConfirm'))) return
+    if (!(await confirmDialog(t('prospect.deleteConfirm'), { confirmLabel: t('common.delete') }))) return
     S.prospect.busyId = id
     render()
     try {
@@ -2669,6 +3533,8 @@
     currentPage?: () => string
     loadMeta: () => Promise<void>
     afterRender?: () => void
+    /** 全局搜索命中后按类型打开文档（pdf / word / excel / ppt）。 */
+    openDocument?: (kind: string, id: number) => void
   } | null = null
   function loadDailyMeta () {
     apiGet('daily/skills').then(function (rows) { dailyMeta.skills = rows || [] }).catch(function () {})
@@ -2677,7 +3543,7 @@
   dailyViews = (window as any).AwbotdshInsightDailyViews
     ? (window as any).AwbotdshInsightDailyViews.install({
       h: h, t: t, api: api, apiGet: apiGet, table: table, toast: toast,
-      reportError: reportError, showModal: showModal, formatTime: formatTime,
+      reportError: reportError, showModal: showModal, confirmDialog: confirmDialog, formatTime: formatTime,
       render: render,
       skills: function () { return dailyMeta.skills },
       knowledgeProjects: function () { return dailyMeta.knowledgeProjects },
@@ -2689,6 +3555,7 @@
           // 独立打开面板时没有父窗口，卡片点了没反应比报错好。
         }
       },
+      askAiAgent: askAiAgent,
     })
     : null
 
@@ -2703,7 +3570,7 @@
   analysisViews = (window as any).AwbotdshInsightAnalysisViews
     ? (window as any).AwbotdshInsightAnalysisViews.install({
       h: h, t: t, api: api, apiGet: apiGet, table: table, toast: toast,
-      reportError: reportError, showModal: showModal, formatTime: formatTime,
+      reportError: reportError, showModal: showModal, confirmDialog: confirmDialog, formatTime: formatTime,
       render: render,
       state: function () { return S.state },
       busy: function () {
@@ -2722,11 +3589,141 @@
   assetViews = (window as any).AwbotdshInsightAssetViews
     ? (window as any).AwbotdshInsightAssetViews.install({
       h: h, t: t, api: api, apiGet: apiGet, table: table, toast: toast,
-      reportError: reportError, showModal: showModal, formatTime: formatTime,
+      reportError: reportError, showModal: showModal, confirmDialog: confirmDialog, formatTime: formatTime,
       render: render,
       state: function () { return S.state },
     })
     : null
+
+  // 智慧分析 · 数据采集：首页推荐流 / 关键词采集 / 采集方案 / 主页作品监控 / 评论监控 / 弹幕监控 / 采集设置。
+  // 视图模块在 collect-views.ts（原「新媒体矩阵运营 → 采集与监控」按架构口径迁入智慧分析），这里负责安装与渲染。
+  var collectViews: {
+    tabs: () => Array<{ key: string; labelKey: string }>
+    has: (key: string) => boolean
+    render: (key: string) => unknown
+  } | null = null
+  collectViews = (window as any).AwbotdshInsightCollectViews
+    ? (window as any).AwbotdshInsightCollectViews.install({
+      h: h, t: t, api: api, apiGet: apiGet, table: table, toast: toast,
+      reportError: reportError, showModal: showModal, confirmDialog: confirmDialog, formatTime: formatTime,
+      render: render,
+      state: function () { return S.state },
+      onTabChange: function (key: string) {
+        if (collectViews && collectViews.tabs().some(function (tab: { key: string }) { return tab.key === key })) {
+          S.collectTab = key
+          render()
+        }
+      },
+    })
+    : null
+
+  function collectTabs (): Array<{ key: string; labelKey: string }> {
+    return collectViews ? collectViews.tabs() : []
+  }
+
+  // 数据采集页顶部的智慧分析采集页签：内容采集（热点分析 / 电商情报共用）与商品采集（时尚趋势分析）。
+  var COLLECT_INSIGHT_TABS = [
+    { key: 'insight-content', labelKey: 'collect.tab.content', scope: 'hotspot' },
+    { key: 'insight-product', labelKey: 'collect.tab.product', scope: 'trend' },
+  ]
+
+  function collectAllTabs (): Array<{ key: string; labelKey: string }> {
+    return COLLECT_INSIGHT_TABS.map(function (tab) { return { key: tab.key, labelKey: tab.labelKey } }).concat(collectTabs())
+  }
+
+  function isCollectTab (key: string): boolean {
+    return collectAllTabs().some(function (tab) { return tab.key === key })
+  }
+
+  /** 打开数据采集页并定位到指定页签（热点分析 / 电商情报 → insight-content；时尚趋势分析 → insight-product）。 */
+  function openCollect (tab?: string) {
+    if (tab && isCollectTab(tab)) S.collectTab = tab
+    S.view = 'tool'
+    S.tool = 'collect'
+    render()
+  }
+
+  /** 在数据采集页内渲染某 scope 的采集面：子页签（数据源 / 订阅 / 批次 / 内容库）+ 采集动作。 */
+  function collectInsightPage (scope: string) {
+    var scopeValue = collectScope(scope)
+    var ready = ensureScopeState(scopeValue)
+    var sub = scopeTabs(scopeValue)
+    var subTabs = [
+      ['sources', 'tab.sources'],
+      ['subscriptions', 'tab.subscriptions'],
+      ['runs', 'tab.runs'],
+      ['items', scopeValue === 'hotspot' ? 'tab.items' : 'collect.tab.productItems'],
+    ]
+    var switchSub = function (key: string) {
+      if (!S.collectSubTab) S.collectSubTab = {}
+      S.collectSubTab[scopeValue] = key
+      render()
+    }
+    var body: any
+    if (!ready) {
+      body = h('div', { class: 'panel' },
+        h('div', { class: 'notice' + (S.error ? ' error' : '') }, S.error || t('common.loading')),
+        S.error
+          ? h('div', { class: 'toolbar' }, h('button', { class: 'btn', onclick: function () { S.loadedScope = null; void loadState(false) } }, t('common.retry')))
+          : null)
+    } else if (sub === 'sources') {
+      body = sourcesTab(scopeValue)
+    } else if (sub === 'subscriptions') {
+      body = subscriptionsTab(scopeValue)
+    } else if (sub === 'runs') {
+      body = runsTab()
+    } else if (S.itemsScope !== scopeValue) {
+      // 首次进入该 scope 的内容库：拉取后自动重绘。
+      void loadItems(false, scopeValue)
+      body = h('div', { class: 'panel' }, h('div', { class: 'notice' }, t('common.loading')))
+    } else {
+      body = itemsTab(scopeValue)
+    }
+    return h('div', { class: 'collect-insight' },
+      h('div', { class: 'toolbar' },
+        h('div', { class: 'tabs', style: 'margin:0' }, subTabs.map(function (tab: string[]) {
+          return h('button', {
+            class: 'tab' + (sub === tab[0] ? ' active' : ''),
+            'aria-current': sub === tab[0] ? 'true' : undefined,
+            onclick: function () { switchSub(tab[0]) },
+          }, t(tab[1]))
+        })),
+        h('span', { class: 'spacer' }),
+        h('button', { class: 'btn primary', disabled: S.busy, onclick: function () { collectNow(scopeValue) } }, S.busy ? t('common.loading') : t('common.collect')),
+        h('button', { class: 'btn', disabled: S.busy, onclick: function () { openImport(scopeValue) } }, t('items.import')),
+        h('button', { class: 'btn ghost', disabled: S.busy, onclick: function () { openImportUrl(scopeValue) } }, t('items.importUrl'))),
+      body)
+  }
+
+  /**
+   * 数据采集页：统一承载智慧分析的采集面（内容采集 / 商品采集）与迁入的采集与监控视图
+   * （首页推荐流 / 关键词采集 / 采集方案 / 主页作品监控 / 评论监控 / 弹幕监控 / 采集设置），
+   * 作为其它业务数据采集的基础。视图来自 collect-views.ts，其它业务可用 panel/types/kit.ts 的 PanelKit 继续扩展。
+   */
+  function collectPage () {
+    var insightTab = COLLECT_INSIGHT_TABS.filter(function (tab) { return tab.key === S.collectTab })[0]
+    var tabs = collectAllTabs()
+    var current = S.collectTab || (tabs[0] && tabs[0].key) || 'insight-content'
+    var content = insightTab
+      ? collectInsightPage(insightTab.scope)
+      : collectViews && collectViews.has(current)
+        ? collectViews.render(current)
+        : h('div', { class: 'panel' }, h('div', { class: 'notice' }, t('collect.unavailable')))
+    // 「采集设置」页签同时承载 insight 的采集参数（启用采集 / 定时 / 单次条数 / 媒体接口）。
+    var hubContent = current === 'settings' && !insightTab
+      ? [S.state ? collectionPanel(S.state.settings || {}, S.state.meta || {}) : h('div', { class: 'panel' }, h('div', { class: 'notice' }, t('common.loading')))].concat(Array.isArray(content) ? content : [content])
+      : content
+    return h('div', { class: 'page' },
+      hero(t('collect.title'), t('collect.desc'), [], null),
+      h('div', { class: 'tabs' }, tabs.map(function (tab: { key: string; labelKey: string }) {
+        return h('button', {
+          class: 'tab' + (current === tab.key ? ' active' : ''),
+          'aria-current': current === tab.key ? 'true' : undefined,
+          onclick: function () { S.collectTab = tab.key; render() },
+        }, t(tab.labelKey))
+      })),
+      insightTab ? content : h('div', { class: 'hub-view' }, hubContent))
+  }
 
   // __APPEND_END__
 
@@ -2747,7 +3744,15 @@
     if (data.type === 'awbotdsh-intelligent-work:open-office-result') {
       toast(t(data.ok === true ? 'daily.nativeOpened' : 'daily.nativeFailed'), data.ok === true ? 'ok' : 'error')
     }
+    // 宿主在切换面板后通知打开某个工具页（如营销面板「采集设置」跳到数据采集）。
+    if (data.type === 'awbotdsh-intelligent-work:open-view' && typeof data.view === 'string') {
+      if (data.view === 'collect' && typeof data.tab === 'string' && isCollectTab(data.tab)) {
+        S.collectTab = data.tab
+      }
+      if (INSIGHT_VIEWS.indexOf(data.view) >= 0) openTool(data.view)
+    }
   })
+
 
   try {
     window.parent.postMessage({ type: 'awbotdsh-intelligent-work:ready' }, window.location.origin)

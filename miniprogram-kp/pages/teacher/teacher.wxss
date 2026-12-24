@@ -8,7 +8,7 @@
   height: 120rpx;
   border-radius: 50%;
   flex-shrink: 0;
-  background: #e7e9ee;
+  background: var(--bg-placeholder, #e7e9ee);
 }
 
 .avatar-ph {

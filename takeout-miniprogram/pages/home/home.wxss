@@ -95,7 +95,7 @@
 .announcement-text {
   flex: 1;
   font-size: 25rpx;
-  color: #6c625b;
+  color: var(--text-secondary, #6c625b);
   line-height: 1.5;
 }
 
@@ -110,10 +110,10 @@
   text-align: center;
   padding: 16rpx 0;
   border-radius: 16rpx;
-  background: #ffffff;
-  color: #7b6f67;
+  background: var(--bg-card, #ffffff);
+  color: var(--text-muted, #7b6f67);
   font-size: 24rpx;
-  box-shadow: 0 6rpx 18rpx rgba(44, 38, 34, 0.04);
+  box-shadow: var(--shadow-card, 0 6rpx 18rpx rgba(44, 38, 34, 0.04));
 }
 
 .section-head {
@@ -130,7 +130,7 @@
 
 .section-more {
   font-size: 24rpx;
-  color: #b23b35;
+  color: var(--brand-text, #b23b35);
 }
 
 .order-cta {
@@ -139,26 +139,26 @@
   justify-content: space-between;
   padding: 30rpx;
   border-radius: 24rpx;
-  background: #fff5ef;
-  border: 1rpx solid #ffe0d2;
+  background: var(--warning-bg, #fff5ef);
+  border: 1rpx solid var(--warning-border, #ffe0d2);
 }
 
 .cta-title {
   font-size: 32rpx;
   font-weight: 700;
-  color: #c54239;
+  color: var(--warning-text, #c54239);
 }
 
 .cta-sub {
   margin-top: 8rpx;
   font-size: 23rpx;
-  color: #a28174;
+  color: var(--text-muted, #a28174);
 }
 
 .cta-btn {
   padding: 16rpx 30rpx;
   border-radius: 999rpx;
-  background: #e64340;
+  background: var(--brand-solid, #e64340);
   color: #ffffff;
   font-size: 26rpx;
   font-weight: 600;
@@ -177,24 +177,24 @@
 .hot-card {
   width: 240rpx;
   flex-shrink: 0;
-  background: #ffffff;
+  background: var(--bg-card, #ffffff);
   border-radius: 20rpx;
   padding: 14rpx;
-  box-shadow: 0 8rpx 20rpx rgba(44, 38, 34, 0.05);
+  box-shadow: var(--shadow-card, 0 8rpx 20rpx rgba(44, 38, 34, 0.05));
 }
 
 .hot-img {
   width: 100%;
   height: 160rpx;
   border-radius: 14rpx;
-  background: #f7efec;
+  background: var(--bg-placeholder, #f7efec);
 }
 
 .hot-placeholder {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #d8b9ae;
+  color: var(--text-placeholder, #d8b9ae);
   font-size: 44rpx;
   font-weight: 700;
 }
@@ -214,22 +214,22 @@
 
 .hot-sales {
   font-size: 20rpx;
-  color: #a89d95;
+  color: var(--text-muted, #a89d95);
 }
 
 .quick-grid {
   display: flex;
-  background: #ffffff;
+  background: var(--bg-card, #ffffff);
   border-radius: 24rpx;
   padding: 28rpx 10rpx;
-  box-shadow: 0 8rpx 24rpx rgba(44, 38, 34, 0.05);
+  box-shadow: var(--shadow-card, 0 8rpx 24rpx rgba(44, 38, 34, 0.05));
 }
 
 .quick-item {
   flex: 1;
   text-align: center;
   font-size: 24rpx;
-  color: #6c625b;
+  color: var(--text-secondary, #6c625b);
 }
 
 .quick-icon {
@@ -237,8 +237,8 @@
   height: 72rpx;
   margin: 0 auto 12rpx;
   border-radius: 22rpx;
-  background: #fdf0ed;
-  color: #d0453f;
+  background: var(--brand-soft, #fdf0ed);
+  color: var(--brand-text, #d0453f);
   font-size: 30rpx;
   font-weight: 700;
   display: flex;

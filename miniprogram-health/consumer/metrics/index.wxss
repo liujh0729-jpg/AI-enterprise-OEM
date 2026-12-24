@@ -1,5 +1,5 @@
 .picker-inline {
-  color: #1a73e8;
+  color: var(--brand-text, #1a73e8);
   font-size: 28rpx;
 }
 
@@ -38,26 +38,26 @@
 .bar {
   width: 18rpx;
   border-radius: 8rpx 8rpx 0 0;
-  background: #1a73e8;
+  background: var(--brand, #1a73e8);
 }
 
 .bar-abnormal-bg {
-  background: #f5413d;
+  background: var(--danger, #e5484d);
 }
 
 .bar-value {
   margin-bottom: 6rpx;
-  color: #5c6068;
+  color: var(--text-secondary, #5c6068);
   font-size: 20rpx;
 }
 
 .bar-abnormal {
-  color: #f5413d;
+  color: var(--danger-text, #e5484d);
 }
 
 .bar-time {
   margin-top: 8rpx;
-  color: #a6abb3;
+  color: var(--text-placeholder, #a6abb3);
   font-size: 18rpx;
   transform: scale(0.9);
 }
@@ -79,7 +79,7 @@
 
 .unit-text {
   margin-left: 12rpx;
-  color: #5c6068;
+  color: var(--text-secondary, #5c6068);
   font-size: 26rpx;
 }
 
@@ -108,7 +108,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 16rpx 0;
-  border-bottom: 1rpx solid #f0f1f5;
+  border-bottom: 1rpx solid var(--border-subtle, #f0f1f5);
 }
 
 .log:last-child {
@@ -127,7 +127,7 @@
 
 .log-value {
   margin-left: 16rpx;
-  color: #1a73e8;
+  color: var(--brand-text, #1a73e8);
   font-size: 30rpx;
   font-weight: 600;
 }

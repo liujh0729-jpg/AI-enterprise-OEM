@@ -1,5 +1,5 @@
 {
   "navigationBarTitleText": "招募技师",
-  "backgroundTextStyle": "dark",
+  "backgroundTextStyle": "@bgTxtStyle",
   "usingComponents": {}
 }

@@ -33,6 +33,17 @@ import {
 } from './presets.js'
 import { listTemplates } from './templates.js'
 import {
+  addEditorClip,
+  exportEditorDraft,
+  listEditorDocuments,
+  loadEditorDocument,
+  normalizeEditorDocument,
+  removeEditorClip,
+  saveEditorDocument,
+  splitEditorClip,
+  updateEditorClip,
+} from './editor-persist.js'
+import {
   addClip,
   addEffect,
   addSticker,
@@ -821,6 +832,159 @@ export function vectcutTools(bridge: VectcutToolBridge = {}): ToolDefinition[] {
       output,
       async execute(args: Record<string, unknown>) {
         return json(await deletePreset(text(args.presetId)))
+      },
+    }),
+    tool({
+      name: 'vectcut_editor_list',
+      description: '列出本机已保存的视频剪辑文档（id、片段数、时长、更新时间）。',
+      parameters: {},
+      output,
+      async execute() {
+        return json({ documents: await listEditorDocuments(20) })
+      },
+    }),
+    tool({
+      name: 'vectcut_editor_get',
+      description: '读取一份视频剪辑文档的完整内容（轨道、片段、播放头）。',
+      parameters: { documentId: { type: 'string', required: true, description: '文档 id' } },
+      output,
+      async execute(args: Record<string, unknown>) {
+        return json({ document: await loadEditorDocument(text(args.documentId)) })
+      },
+    }),
+    tool({
+      name: 'vectcut_editor_create',
+      description: '新建一份视频剪辑文档；省略尺寸时竖版 1080x1920、30fps。返回文档 id。',
+      parameters: {
+        width: { type: 'number', description: '画布宽' },
+        height: { type: 'number', description: '画布高' },
+        fps: { type: 'number', description: '帧率' },
+      },
+      output,
+      async execute(args: Record<string, unknown>) {
+        const saved = await saveEditorDocument(normalizeEditorDocument({ width: args.width, height: args.height, fps: args.fps }))
+        return json({ ok: true, documentId: saved.id, document: saved })
+      },
+    }),
+    tool({
+      name: 'vectcut_editor_add_clip',
+      description: '往剪辑文档的视频/音频/文字轨道加一个片段；同层重叠会被拒绝。',
+      parameters: {
+        documentId: { type: 'string', required: true, description: '文档 id' },
+        trackId: { type: 'string', required: true, description: '轨道 id（如 video-1、audio-1、text-1）' },
+        name: { type: 'string', description: '片段名' },
+        path: { type: 'string', description: '本机素材绝对路径；文字层留空' },
+        kind: { type: 'string', enum: ['video', 'image', 'audio', 'text'], description: '片段类型，默认 video' },
+        startUs: { type: 'number', description: '时间线起点（微秒）；省略接在末尾' },
+        durationUs: { type: 'number', description: '时长（微秒），默认 3 秒' },
+        trimStartUs: { type: 'number', description: '从素材开头裁掉多少微秒' },
+        speed: { type: 'number', description: '速度 0.1-10' },
+        volume: { type: 'number', description: '音量 0-2' },
+        text: { type: 'string', description: '文字层内容' },
+      },
+      output,
+      async execute(args: Record<string, unknown>) {
+        const document = await loadEditorDocument(text(args.documentId))
+        const next = addEditorClip(document, args)
+        const saved = await saveEditorDocument(next)
+        return json({ ok: true, document: saved })
+      },
+    }),
+    tool({
+      name: 'vectcut_editor_update_clip',
+      description: '修改剪辑文档里的一个片段（位置、时长、速度、音量、文案等）。',
+      parameters: {
+        documentId: { type: 'string', required: true, description: '文档 id' },
+        clipId: { type: 'string', required: true, description: '片段 id' },
+        patch: { type: 'object', additionalProperties: true, required: true, description: '要改的字段：name/text/startUs/durationUs/trimStartUs/speed/volume' },
+      },
+      output,
+      async execute(args: Record<string, unknown>) {
+        const document = await loadEditorDocument(text(args.documentId))
+        const patch = args.patch !== null && typeof args.patch === 'object' && !Array.isArray(args.patch)
+          ? args.patch as Record<string, unknown>
+          : {}
+        const saved = await saveEditorDocument(updateEditorClip(document, text(args.clipId), patch))
+        return json({ ok: true, document: saved })
+      },
+    }),
+    tool({
+      name: 'vectcut_editor_remove_clip',
+      description: '删除剪辑文档里的一个片段。',
+      parameters: {
+        documentId: { type: 'string', required: true, description: '文档 id' },
+        clipId: { type: 'string', required: true, description: '片段 id' },
+      },
+      output,
+      async execute(args: Record<string, unknown>) {
+        const document = await loadEditorDocument(text(args.documentId))
+        const saved = await saveEditorDocument(removeEditorClip(document, text(args.clipId)))
+        return json({ ok: true, document: saved })
+      },
+    }),
+    tool({
+      name: 'vectcut_editor_split_clip',
+      description: '在时间点把一个片段切成两段。',
+      parameters: {
+        documentId: { type: 'string', required: true, description: '文档 id' },
+        clipId: { type: 'string', required: true, description: '片段 id' },
+        positionUs: { type: 'number', required: true, description: '切割时间点（微秒，时间线绝对位置）' },
+      },
+      output,
+      async execute(args: Record<string, unknown>) {
+        const document = await loadEditorDocument(text(args.documentId))
+        const saved = await saveEditorDocument(splitEditorClip(document, text(args.clipId), Number(args.positionUs)))
+        return json({ ok: true, document: saved })
+      },
+    }),
+    tool({
+      name: 'vectcut_editor_polish',
+      description: '用 AWBotDSH 文本模型润色剪辑文档里的文字层与字幕文案（只改文案，不动时间线）。',
+      parameters: {
+        documentId: { type: 'string', required: true, description: '文档 id' },
+        instruction: { type: 'string', description: '润色要求；省略时默认补标点、去口头禅' },
+      },
+      output,
+      async execute(args: Record<string, unknown>) {
+        const document = await loadEditorDocument(text(args.documentId))
+        const entries = document.clips.filter(item => item.kind === 'text' || item.text !== '')
+        if (entries.length === 0 || bridge.llm === undefined) return json({ ok: true, changed: 0, document })
+        const instruction = text(args.instruction) || '润色文案：补全标点、去掉口头禅，保持原意和长度相近'
+        const reply = await bridge.llm.complete({
+          system: '你是剪辑文案编辑。按 JSON 返回 {"items":[{"id":"片段id","text":"改写后的文案"}]}，只改写给出的条目，不要新增。',
+          user: `${instruction}\n\n${JSON.stringify(entries.map(item => ({ id: item.id, text: item.text || item.name })), null, 2)}`,
+          maxTokens: 4000,
+        })
+        const parsed = JSON.parse(reply) as { items?: Array<{ id?: unknown; text?: unknown }> }
+        let next = document
+        let changed = 0
+        for (const item of parsed.items ?? []) {
+          if (typeof item.id !== 'string' || typeof item.text !== 'string') continue
+          if (!next.clips.some(entry => entry.id === item.id)) continue
+          next = updateEditorClip(next, item.id, { text: item.text.slice(0, 500) })
+          changed += 1
+        }
+        const saved = changed === 0 ? document : await saveEditorDocument(next)
+        return json({ ok: true, changed, document: saved })
+      },
+    }),
+    tool({
+      name: 'vectcut_editor_export_draft',      description: '把剪辑文档导出为剪映/CapCut 草稿（可直接在剪映中打开），默认安装到编辑器草稿目录。',
+      parameters: {
+        documentId: { type: 'string', required: true, description: '文档 id' },
+        name: { type: 'string', description: '草稿名；省略用文档名' },
+        overwrite: { type: 'boolean', description: '允许覆盖同名草稿' },
+        install: { type: 'boolean', description: '导出后安装到剪映/CapCut 草稿目录，默认 true' },
+      },
+      output,
+      async execute(args: Record<string, unknown>) {
+        const document = await loadEditorDocument(text(args.documentId))
+        const result = await exportEditorDraft(document, {
+          ...(text(args.name) === '' ? {} : { name: text(args.name) }),
+          overwrite: args.overwrite === true,
+          install: args.install !== false,
+        })
+        return json({ ok: true, ...result })
       },
     }),
   ]

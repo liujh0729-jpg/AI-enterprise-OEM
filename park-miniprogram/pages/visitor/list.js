@@ -53,7 +53,9 @@ Page({
     if (!id) return;
     wx.showModal({
       title: "取消预约",
-      content: "确定取消这条预约吗？",
+      content: "取消后该预约不可恢复；如需入园请重新预约。",
+      confirmText: "确认取消",
+      confirmColor: "#e5484d",
       success: (res) => {
         if (!res.confirm) return;
         api

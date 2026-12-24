@@ -4,7 +4,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
 import '../../state/hosts_state.dart';
+import '../common/app_dialog.dart';
 import '../common/app_sheet.dart';
+import '../common/danger_confirm_dialog.dart';
 import '../common/sheet_title_bar.dart';
 import '../theme/theme.dart';
 
@@ -70,21 +72,12 @@ class _SelfHostedLoginSheetState extends ConsumerState<SelfHostedLoginSheet> {
   }
 
   Future<void> _unbind(String origin) async {
-    final ok = await showDialog<bool>(
+    final ok = await showAppDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(ctx.l10n.remoteUnbindTitle),
-        content: Text(ctx.l10n.remoteUnbindBody(origin)),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: Text(ctx.l10n.commonCancel),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: Text(ctx.l10n.remoteUnbind),
-          ),
-        ],
+      builder: (ctx) => DangerConfirmDialog(
+        title: ctx.l10n.remoteUnbindTitle,
+        content: ctx.l10n.remoteUnbindBody(origin),
+        confirmLabel: ctx.l10n.remoteUnbind,
       ),
     );
     if (ok != true || !mounted) return;

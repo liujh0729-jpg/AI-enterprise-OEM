@@ -3,8 +3,9 @@
  *
  * 各子模块（hub-store / hub-browser / hub-collect / hub-accounts / hub-matrix /
  * hub-publish / hub-dm / hub-growth / hub-risk / hub-notify / hub-transcript /
- * hub-ai / hub-mcp）实现 HubModule 接口并在此注册；service.ts 里的
+ * hub-mcp 等）实现 HubModule 接口并在此注册；service.ts 里的
  * MarketingService 通过 hubService() 访问统一能力面（HubService）。
+ * 对话式 AI 助手不在本模块内实现：统一走宿主 DSH 的 AI Agent（aiSurface 右栏）。
  *
  * 接口原则：
  * - 外部请求一律走宿主统一出口：ctx.web（搜索/取页）、awbotdshBrowser 工具面（内置 Chromium）、

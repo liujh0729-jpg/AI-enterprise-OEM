@@ -23,7 +23,8 @@ import type { PrototypeMediaBridge } from './prototype/types.ts'
 import { MemoService } from './memos-service.ts'
 import { PdfService } from './pdf/service.ts'
 import { ResearchService } from './research/service.ts'
-import { WordService } from './word-service.ts'
+import { WordService, blockText } from './word-service.ts'
+import type { WordBlock, WordDoc } from './word-types.ts'
 import {
   excelSearchDocument,
   parseOfficeSearchKinds,
@@ -32,6 +33,7 @@ import {
   searchOfficeDocuments,
   wordSearchDocument,
   type OfficeSearchDocument,
+  type OfficeSearchHit,
   type OfficeSearchKind,
   type OfficeSearchResult,
 } from './office/search.ts'
@@ -43,13 +45,38 @@ import { diffPdfText, type PdfTextDiff, type PdfTextDiffOptions } from './pdf/te
 import { cleanupOfficeText, extractKeyPoints, type CleanupOptions, type CleanupResult, type KeyPoint } from './office/text-cleanup.ts'
 import { dedupeRows, filterTable, formatTable, parseTable, tableStats, transposeTable, type ColumnStats, type ParsedTable, type TableFormat } from './office/table-tools.ts'
 import { convertSubtitles, type SubtitleConvertResult, type SubtitleFormat } from './office/subtitle-tools.ts'
+import {
+  checkNovelChapter,
+  novelChapterPrompt,
+  novelToWordBlocks,
+  planNovel,
+  type NovelCheck,
+  type NovelGene,
+  type NovelPlan,
+} from './office/novel.ts'
+import { GONGWEN_PAGE_MARGINS, layoutGongwen, previewSensitive, type GongwenLayout, type SensitivePreview } from './office/gongwen.ts'
+import { planSummary, type SummaryPlan, type SummaryRequest } from './office/summary.ts'
+import { articlePrompt, reviewArticle, type ArticleReport } from './office/article.ts'
+import { draftLawsuit, lawsuitTemplates, type LawsuitDraft } from './office/legal.ts'
+import { renderAcademicFigure, type AcademicFigure, type AcademicFigureInput } from './office/academic-figure.ts'
+import {
+  parseStoryBible,
+  parseChapterPlan,
+  reviewNovelChapter,
+  storyBibleTemplate,
+  volumePlanTemplate,
+  type ChapterReview,
+  type ChapterPlanRow,
+} from './office/novel.ts'
 import { publishWordDoc, type BrowserPublishBridge, type WordPublishResponse } from './word-publish.ts'
 import { WechatPublishService, type WechatConfigStatus, type WechatCredentialStore } from './wechat-publish.ts'
 import { PlatformAccountError, refreshPlatformSession } from './platform-account.ts'
 import { readDeviceBinding } from '../shared/device-binding.ts'
 import { pluginRoot } from '../settings.ts'
-import { TENDER_FIELDS, TenderService, tenderRowData, type TenderWeb } from './tender-service.ts'
+import { TENDER_FIELDS, TenderService, awardOverview, inferProfile, matchTenderRows, tenderRowData, type AwardRecord, type CompanyProfile, type TenderWeb } from './tender-service.ts'
 import { getTenderEnabled, listTenderSources, pickTenderSources, removeTenderSource, saveTenderSource, setTenderEnabled } from './tender-sources.ts'
+import { TenderReviewService } from './tender-review-service.ts'
+import { TenderSubscriptionService } from './tender-subscription-service.ts'
 import type { TenderRow } from './types.ts'
 
 export interface DailyDeps {
@@ -83,6 +110,8 @@ export class DailyService {
   readonly local: LocalTableStore
   readonly cloud = new CloudTables()
   readonly tender: TenderService
+  readonly tenderReview: TenderReviewService
+  readonly tenderSubscriptions: TenderSubscriptionService
   readonly bid: BidService
   readonly research: ResearchService
   readonly word: WordService
@@ -109,6 +138,16 @@ export class DailyService {
     this.convert = new ConvertService(deps.code?.executor ? { shell: deps.code.executor } : {})
     this.pdf = new PdfService()
     this.tender = new TenderService({ web: deps.web, llm: deps.llm })
+    this.tenderReview = new TenderReviewService({ llm: deps.llm, web: deps.web })
+    this.tenderSubscriptions = new TenderSubscriptionService({
+      search: async (query, signal) => {
+        const all = await listTenderSources()
+        const sources = query.sources.length ? query.sources : pickTenderSources(all, await getTenderEnabled(all))
+        const result = await this.tender.search({ ...query, sources }, signal)
+        return { rows: result.rows, warnings: result.warnings }
+      },
+      resolveSources: async keys => pickTenderSources(await listTenderSources(), keys),
+    })
     const knowledge = (project: string, query: string, limit: number): string => deps.knowledge(`${project} ${query}`, limit)
     const skill = async (name: string): Promise<string> => (await deps.skills.get(name).catch(() => undefined))?.content ?? ''
     this.bid = new BidService({ llm: deps.llm, knowledge, skill })
@@ -136,6 +175,8 @@ export class DailyService {
     const service = new DailyService(deps)
     await service.local.init()
     await service.bid.init()
+    await service.tenderReview.init()
+    await service.tenderSubscriptions.init()
     await service.research.init()
     await service.word.init()
     await service.ppt.init()
@@ -190,6 +231,8 @@ export class DailyService {
         localTables: this.local.list().length,
         bidProjects: projects.length,
         bidSectionsDone: projects.reduce((sum, item) => sum + item.doneCount, 0),
+        tenderReviews: this.tenderReview.list().length,
+        tenderSubscriptions: this.tenderSubscriptions.list().length,
         pptProjects: this.ppt.list().length,
         presentationDecks: this.presentation.list().length,
         wordProjects: this.word.list().length,
@@ -300,6 +343,43 @@ export class DailyService {
     return askOfficeDocuments(this.deps.llm, question, found.items, found.total)
   }
 
+  /**
+   * 跨文档摘要：按查询取出命中文档，为每份文档生成摘要，再给一段综合结论。
+   * @param options.query - 主题或问题。
+   * @param options.kinds - 文档类型过滤。
+   * @param options.maxDocs - 最多总结几份文档（默认 5）。
+   */
+  async crossDocumentSummary(options: { query: string; kinds?: unknown; maxDocs?: number }, preferred?: { provider: string; model: string } | null): Promise<{ query: string; documents: Array<{ kind: OfficeSearchKind; id: number; title: string; summary: string }>; overall: string; matched: number }> {
+    const query = options.query.trim()
+    if (!query) throw new Error('请先填写要总结的主题')
+    const found = await this.searchOffice({ query, kinds: options.kinds, limit: 60 })
+    const seen = new Set<string>()
+    const picked: OfficeSearchHit[] = []
+    for (const hit of found.items) {
+      const key = `${hit.kind}:${hit.id}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      picked.push(hit)
+      if (picked.length >= Math.max(1, Math.min(10, options.maxDocs ?? 5))) break
+    }
+    if (!picked.length) return { query, documents: [], overall: '本机文档库里没有找到与该主题相关的文档。', matched: found.total }
+    const documents: Array<{ kind: OfficeSearchKind; id: number; title: string; summary: string }> = []
+    for (const hit of picked) {
+      const summary = await this.deps.llm.complete({
+        system: '你是严谨的中文摘要编辑：只依据给出的片段，概括这份文档与主题相关的内容，2-3 句，保留关键数字与结论，不编造。',
+        user: `主题：${query}\n文档：${hit.kind}「${hit.title}」\n片段：\n${hit.text.slice(0, 3000)}`,
+        maxTokens: 400,
+      }, preferred)
+      documents.push({ kind: hit.kind, id: hit.id, title: hit.title, summary: summary.trim() })
+    }
+    const overall = await this.deps.llm.complete({
+      system: '你是研究助手：基于各文档摘要写一段 3-5 句的综合结论，指出共识、分歧与缺口，不引入摘要之外的信息。',
+      user: `主题：${query}\n\n` + documents.map((item, index) => `[${index + 1}] ${item.kind}「${item.title}」：${item.summary}`).join('\n'),
+      maxTokens: 600,
+    }, preferred)
+    return { query, documents, overall: overall.trim(), matched: found.total }
+  }
+
   /** Excel 工作簿质量审计：错误值、循环引用、外部引用、表头与合并区域等。 */
   auditExcel(id: number): ExcelAuditReport {
     return auditExcelWorkbook(this.excel.get(id))
@@ -379,6 +459,159 @@ export class DailyService {
     return convertSubtitles(text, to, from)
   }
 
+  /** 小说创作：定位 6 问、规划章节、生成写章提示词、机检章节，并把设定/章节导入 Word。 */
+  async novel(input: {
+    action: 'plan' | 'prompt' | 'check' | 'import' | 'bible' | 'volume' | 'review'
+    gene?: Record<string, unknown>
+    chapter?: number
+    outline?: string
+    previousTail?: string
+    markdown?: string
+    title?: string
+    wordId?: number
+    preset?: string
+    volume?: number
+    from?: number
+    to?: number
+  }): Promise<NovelPlan | { prompt: string } | NovelCheck | { doc: unknown; check: NovelCheck } | { markdown: string } | { rows: ChapterPlanRow[]; markdown: string } | ChapterReview> {
+    if (input.action === 'bible') return { markdown: storyBibleTemplate(input.title ?? '') }
+    if (input.action === 'volume') {
+      const from = Math.max(1, Math.floor(Number(input.from) || 1))
+      const to = Math.max(from, Math.floor(Number(input.to) || from + 9))
+      return { rows: parseChapterPlan(volumePlanTemplate(Math.max(1, Math.floor(Number(input.volume) || 1)), from, to)), markdown: volumePlanTemplate(Math.max(1, Math.floor(Number(input.volume) || 1)), from, to) }
+    }
+    if (input.action === 'review') {
+      const bible = input.markdown && input.markdown.includes('故事圣经') ? parseStoryBible(input.markdown) : null
+      return reviewNovelChapter(input.outline ?? '', bible, input.preset === 'male' ? { preset: 'male' } : {})
+    }
+    if (input.action === 'plan') return planNovel((input.gene ?? {}) as Partial<NovelGene>)
+    if (input.action === 'prompt') {
+      const plan = planNovel((input.gene ?? {}) as Partial<NovelGene>)
+      return { prompt: novelChapterPrompt(plan, Math.max(1, Math.floor(Number(input.chapter) || 1)), input.outline ?? '', input.previousTail ?? '') }
+    }
+    const markdown = input.markdown ?? ''
+    if (input.action === 'check') return checkNovelChapter(markdown, input.preset === 'male' ? { preset: 'male' } : {})
+    const wordId = Math.floor(Number(input.wordId) || 0)
+    if (!wordId) throw new Error('导入小说需要 wordId：请先新建或选择一个 Word 文档')
+    const blocks = novelToWordBlocks(markdown, input.title ?? '')
+    if (!blocks.length) throw new Error('没有可导入的小说内容')
+    const doc = await this.word.replaceBlocks(wordId, { blocks })
+    return { doc, check: checkNovelChapter(markdown, input.preset === 'male' ? { preset: 'male' } : {}) }
+  }
+
+  /** 公众号/财经长文审查（纯规则）。 */
+  reviewArticleDraft(title: string, body: string): ArticleReport {
+    return reviewArticle({ title, body })
+  }
+
+  /** 公众号写作提示词：可直接作为 AI Word 的写作指令。 */
+  articleWritingPrompt(topic: string, angle = ''): { prompt: string } {
+    return { prompt: articlePrompt(topic, angle) }
+  }
+
+  /**
+   * 一键成文：按选题调用宿主模型写长文，并写成新的 Word 文档。
+   * @param topic - 选题。
+   * @param angle - 可选角度。
+   * @returns 新文档与字数。
+   */
+  async generateArticle(topic: string, angle = '', preferred?: { provider: string; model: string } | null): Promise<{ doc: WordDoc; words: number }> {
+    const cleanTopic = topic.trim().slice(0, 500)
+    if (!cleanTopic) throw new Error('请先填写文章选题')
+    const prompt = articlePrompt(cleanTopic, angle.trim())
+    const markdown = await this.deps.llm.complete({
+      system: '你是资深中文财经编辑，严格按给定要求写作，只输出 Markdown 正文，不输出解释。',
+      user: prompt,
+      maxTokens: 8000,
+    }, preferred)
+    const body = markdown.replace(/^```(?:markdown|md)?\s*\n?/i, '').replace(/\n?```\s*$/, '').trim()
+    if (!body) throw new Error('模型没有返回文章内容：请重试或把选题写得更具体')
+    const doc = await this.word.create({ title: cleanTopic })
+    const saved = await this.word.importText(doc.id, { text: body, format: 'markdown' })
+    const words = body.replace(/\s+/g, '').length
+    return { doc: saved, words }
+  }
+
+  /** 法律文书：列出模板或起草要素式起诉状。 */
+  lawsuit(input: { action: 'templates' | 'draft'; details?: Record<string, unknown>; cause?: string; templateId?: string; description?: string }): { templates?: Array<{ id: string; cause: string }> } | LawsuitDraft {
+    if (input.action === 'templates') return { templates: lawsuitTemplates().map(item => ({ id: item.id, cause: item.cause })) }
+    return draftLawsuit({
+      ...(input.details ? { details: input.details } : {}),
+      ...(input.cause ? { cause: input.cause } : {}),
+      ...(input.templateId ? { templateId: input.templateId } : {}),
+      ...(input.description ? { description: input.description } : {}),
+    })
+  }
+
+  /** 论文级图表：渲染为 SVG，并给出期刊版面规范。 */
+  academicFigure(input: AcademicFigureInput): AcademicFigure {
+    return renderAcademicFigure(input)
+  }
+
+  /** 公文格式识别与排版建议（GB/T 9704-2012）。 */
+  gongwenLayout(id: number): GongwenLayout {
+    const doc = this.word.get(id)
+    const paragraphs = doc.blocks.flatMap(block => (block.type === 'paragraph' ? [blockText(block)] : []))
+    return layoutGongwen(paragraphs)
+  }
+
+  /**
+   * 按 GB/T 9704 成文：把识别出的字号、字体、对齐、缩进与版心写回 Word 文档。
+   * @param id - 文档 id。
+   * @returns 排版后的文档与识别结果。
+   */
+  async applyGongwen(id: number): Promise<{ doc: WordDoc; layout: GongwenLayout }> {
+    const doc = this.word.get(id)
+    const layout = layoutGongwen(doc.blocks.flatMap(block => (block.type === 'paragraph' ? [blockText(block)] : [])))
+    const byIndex = new Map(layout.paragraphs.map(item => [item.index, item]))
+    let paraIndex = -1
+    const blocks = doc.blocks.map((block): WordBlock => {
+      if (block.type !== 'paragraph') return block
+      paraIndex += 1
+      const plan = byIndex.get(paraIndex)
+      if (!plan) return block
+      const runs = block.runs.map(run => ({ ...run, fontFamily: plan.font, fontSize: plan.points, ...(plan.bold ? { bold: true } : {}) }))
+      const next: WordBlock = {
+        ...block,
+        runs: runs.length ? runs : [{ text: plan.text, fontFamily: plan.font, fontSize: plan.points }],
+        align: plan.align,
+        firstLineIndent: plan.firstLineIndent * plan.points,
+      }
+      if (plan.role === 'signature' || plan.role === 'date') next.indent = plan.points * 2
+      return next
+    })
+    await this.word.update(id, { page: { ...GONGWEN_PAGE_MARGINS } })
+    const saved = await this.word.replaceBlocks(id, { blocks })
+    return { doc: saved, layout: { ...layout, paragraphs: layout.paragraphs.filter(item => item.role !== 'blank') } }
+  }
+
+  /** 敏感信息打码预览：返回命中清单与打码后的文本，不写回文档。 */
+  sensitivePreview(text: string): SensitivePreview {
+    return previewSensitive(text)
+  }
+
+  /** 摘要规划（纯规则）：识别格式、分块、目标长度与提示词，不调用模型。 */
+  summaryPlan(request: SummaryRequest): SummaryPlan {
+    return planSummary(request)
+  }
+
+  /**
+   * 用宿主模型生成摘要：先做摘要规划，再把提示词交给 AWBotDSH 模型网关。
+   * @param request - 文本、格式、长度、语言与重点。
+   * @param preferred - 本次可选的模型覆盖。
+   * @returns 摘要正文与规划统计。
+   */
+  async summarize(request: SummaryRequest, preferred?: { provider: string; model: string } | null): Promise<{ summary: string; plan: Omit<SummaryPlan, 'prompt'> }> {
+    const plan = planSummary(request)
+    const summary = await this.deps.llm.complete({
+      system: '你是严谨的文字编辑，只依据原文总结，不编造，保留人名、数字、日期与结论。',
+      user: plan.prompt,
+      maxTokens: 4000,
+    }, preferred)
+    const { prompt: _prompt, ...rest } = plan
+    return { summary: summary.trim(), plan: rest }
+  }
+
   /* ------------------------------ 招标 ------------------------------ */
 
   async tenderSearch(body: Record<string, unknown>, signal?: AbortSignal) {
@@ -396,6 +629,45 @@ export class DailyService {
 
   async addTenderSource(body: Record<string, unknown>) {
     return saveTenderSource(body)
+  }
+
+  /** 按企业信息给一批招标行打契合度分并降序；不联网、只用已检索到的行。 */
+  matchRows(body: Record<string, unknown>) {
+    const rows = Array.isArray(body.rows) ? body.rows as TenderRow[] : []
+    if (!rows.length) throw new Error('没有可匹配的招标行，请先检索')
+    const profile: CompanyProfile = {
+      ...(strOf(body.name) ? { name: strOf(body.name) } : {}),
+      ...(strOf(body.business) ? { business: strOf(body.business) } : {}),
+      ...(strOf(body.region) ? { region: strOf(body.region) } : {}),
+      ...(strOf(body.qualifications) ? { qualifications: strOf(body.qualifications) } : {}),
+      ...(Number(body.minBudget) ? { minBudget: Number(body.minBudget) } : {}),
+      ...(Number(body.maxBudget) ? { maxBudget: Number(body.maxBudget) } : {}),
+    }
+    return { profile, rows: matchTenderRows(rows, profile) }
+  }
+
+  /** 由历史记录推断企业画像（纯规则）；返回画像、依据与限制说明。 */
+  inferCompanyProfile(body: Record<string, unknown>) {
+    const records: AwardRecord[] = (Array.isArray(body.records) ? body.records : []).map((item) => {
+      const row = item && typeof item === 'object' ? item as Record<string, unknown> : {}
+      return {
+        projectName: strOf(row.projectName),
+        category: strOf(row.category),
+        region: strOf(row.region),
+        amount: Number(row.amount) || null,
+      }
+    }).filter(record => record.projectName)
+    if (!records.length) throw new Error('没有可用的历史记录，请先检索或导入企业的中标/项目记录')
+    return inferProfile(strOf(body.name), records)
+  }
+
+  /** 企业中标画像：按企业名过滤检索行，出时间/地区/行业/金额段分布。 */
+  awardOverview(body: Record<string, unknown>) {
+    const company = strOf(body.company)
+    if (!company) throw new Error('请填写企业名称')
+    const rows = Array.isArray(body.rows) ? body.rows as TenderRow[] : []
+    if (!rows.length) throw new Error('没有可统计的招标行，请先检索')
+    return awardOverview(company, rows)
   }
 
   async removeTenderSource(key: string) {

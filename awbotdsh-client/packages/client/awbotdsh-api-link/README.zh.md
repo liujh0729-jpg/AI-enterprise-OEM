@@ -1,12 +1,14 @@
-# API 与平台连接
+# 本地算力API 广场与多模态模型网关
 
 [English](README.md) | 中文
 
 `@aipdd/dsh-awbotdsh-api-link`
 
+插件名称：本地算力API 广场与多模态模型网关
+
 ## 概述
 
-AWBotDSH 平台接入插件：配对 AWBot 平台（配对码、账号登录、远程连接）、同步平台模型渠道、提供 AIPDD 多模态与 API 广场媒体接口、本地 MCP 端点；与独立 AI 处理面、Browser & RPA 插件合并后，本包同时承载把任意功能页移入右栏并让 Agent 观察和操作的「AI 处理」面，以及指纹浏览器、受管 Chrome 扩展、截图与统一 RPA 路由。
+AWBotDSH 平台接入插件：配对 AWBot 平台（配对码、账号登录、远程连接）、同步平台模型渠道、提供 AIPDD 多模态与 API 广场媒体接口、本地 MCP 端点，并承载把任意功能页移入右栏并让 Agent 观察和操作的「AI 处理」面，以及指纹浏览器、受管 Chrome 扩展、截图与统一 RPA 路由。本包同时合并了原 `@aipdd/dsh-awbotdsh-local-compute` 插件：本机 Ollama / ComfyUI 托管、随包官方 `@aipdd/cli` 共享算力客户端，以及「本地算力」设置卡、侧栏入口与 AI 处理页。本包还包含带排队补发的客户端错误上报，以及自动修复桥接。
 
 ## 功能
 
@@ -17,7 +19,8 @@ AWBotDSH 平台接入插件：配对 AWBot 平台（配对码、账号登录、�
 - **MCP 网关**：通过本地 `/mcp` 端点把 DSH 工具暴露给外部 MCP 客户端。
 - **环境监测与资产**：运行时探测与一键安装、数字资产上传（本地 / 云端 / P2P）、插件包 P2P 取包与做种。
 - **浏览器与 RPA**：随包指纹浏览器档案、受管 Chrome 扩展（Automa 与 AIPDD）、内核管理、截图、Chrome 扩展桥接与 DOM/视觉统一 RPA 路由；档案、截图、设置与内核存 `$DSH_HOME/awbotdsh-browser`，不保存模型密钥。
-- **客户端卡片**：账号绑定、应用设置、任务面板、环境监测与浏览器设置卡片等宿主设置与侧栏槽位卡片。
+- **客户端卡片**：账号绑定、应用设置、任务面板、环境监测、浏览器设置卡片，以及宿主设置与侧栏槽位中的「本地算力」设置卡与入口。
+- **客户端错误上报与自动修复桥接**：`src/inbox/error-report.ts` 的 `ErrorReportClient` 把错误规整后 POST 到 `${apiRoot(baseUrl)}/enterprise/client-errors`，携带 `Authorization: Bearer <userToken>`（请求体：`module`、`content`、`clientRequestId?`、`clientVersion?`、`platform?`、`stack?`、`detail?`；`module` ≤ 80、`content` ≤ 500、`stack` ≤ 8000、`detail` ≤ 16000，由 `normalizeErrorReport` 截断）。设备未绑定（缺 `baseUrl` 或 `userToken`）或请求失败时，上报内容进入内存队列（最多 50 条，超出丢弃最旧），绑定后在 `init()`、`claim()`、已配对的 `switchServer()` 与 `refreshProfile()` 时自动补发；遇到 401 会清空档案。宿主路由为 `POST /api/platform/link/<action>`：`error-report`、`error-report-status`（返回 `{ bound, pending, queued }`，永远不返回 token 或 base URL）与 `error-fix-request`（按 `normalizeErrorReport` 同样校验，并转交给生态插件通过 `LinkStore.setFixRequester` 注册的请求处理者；未注册时返回 `{ ok: false, message: '自动修复服务尚未就绪，请稍后在 Agent 对话框里手动描述问题' }`）。渲染端捕获在 `src/client/error-capture.ts`（`installErrorCapture`）：监听 `window` 的 `error`（脚本与资源错误）和 `unhandledrejection`，包装 `console.error`（始终转发给原函数，dispose 时恢复，且自身永不抛错），跳过含 `awbotdsh-error-report:` 的消息以避免自我上报循环，对 60 秒内相同的 `module + content` 去重，模块名取自开头的 `[module]` 前缀（否则回落为 `客户端`），并在内存中保留最新 20 条问题（`issueStore`）。报错由客户端在捕获到时自动提交，不需要用户点提交按钮：捕获回调把问题推入 `issueStore` 并调用 `autoReportIssue`，后者 POST `/api/platform/link/error-report`；未绑定或失败的报错留在有上限的内存自动上报队列里，由 `flushAutoReported()` 重试（`src/client/index.ts` 同时监听 `awbotdsh-link-changed` 事件触发）。设置页头部动作 `awbotdsh-error-report`（order 0，紧邻提建议灯泡 `awbotdsh-feedback` order 1）打开的弹窗只读展示问题列表及各自的自动上报状态（已自动上报 / 已暂存，绑定后自动上报 / 自动上报失败，将自动重试），每条可点「修复」，并显示来自 `error-report-status` 的待上报条数；`shell.overlay` 项 `awbotdsh-error-fix-prompt`（order 60）在挂载后出现新问题时弹出「是否要修复？」，点「是」调用 `error-fix-request` 并展示返回消息，点「否」关闭。`awbotdshLink` 服务新增 `reportError(input)`、`setFixRequester(fn | undefined)` 与 `requestFix(input)`；文案键位于 `src/client/locales.ts` 的 `errorReport.*`（中英文）。
 
 ## AI 处理面
 
@@ -52,6 +55,30 @@ Client 半继续在 `settings.app.general` 槽位注册原 `awbotdsh-browser-set
 Host 另提供 `awbotdshBrowser` 服务：`distribute`（通过内置 AIPDD 扩展把同一标题与正文发到多个平台）与 `cdpPublish`（作为兜底，用 CDP 填写并提交单个平台发布页），供多平台发送等其它插件复用；两者都不是模型工具。
 
 安全：CDP 只连 `127.0.0.1`；代理密码 AES-256-GCM 加密；RPA 只在本机窗口执行，敏感动作会请求用户确认；不保存模型密钥。
+
+## 本地算力
+
+由原 `@aipdd/dsh-awbotdsh-local-compute` 包合并而来（`src/local-compute/`、`src/client/local-compute/`、`comfyui/`、`cli/`、`locale/`）。前端体验保持不变：设置卡仍以 `awbotdsh-local-compute` 注册在 `settings.app.application`（名称「本地算力」，order 8），侧栏入口仍为 `awbotdsh-local-compute`（order 53），主槽位 key 仍为 `awbotdsh-local-compute`，AI 处理页仍为 `local-compute`，控制面仍为 `/api/local-compute`，文案命名空间仍为 `awbotdshLocalCompute`。
+
+- **随包 AIPDD CLI**：官方 `@aipdd/cli` 二进制随包放在 `cli/<platform>-<arch>`（`cli/win32-x64/aipdd.exe` + `cli/manifest.json`）。登录、环境准备（`setup`）、能力列表、试单、开始/停止接单、状态、日志与收益都由 CLI 负责；插件只转发调用并展示 JSON 结果。登录使用统一凭据 `AIPDD_API_KEY`，Key 只经标准输入传递。
+- **单一状态真源**：接单状态、账号/设备身份、最近心跳（`last_contact`）、能力就绪、最近事件与数据目录全部来自 CLI；插件内旧的接单循环、心跳、Redis 任务通道与证据签名组件已移除。
+- **模型 P2P 共享**：可下载模型范围就是 CLI 能力目录中的模型。某项能力正在接单时，它的本地模型文件会自动发布为 P2P 资产，并在 `/api/local-compute/models/serve/<sha256>/<piece>` 按分片提供；停止接单后立即停止提供分片，只有当前接单的模型会做种。准备环境时优先尝试从在线的接单节点按能力搜索并分片下载模型，未命中时回退 CLI `setup`。复用 `p2pEnv` 共享配置与智慧生态提供的 `awbotdshP2P` 节点。
+- **本机运行时**：探测 Ollama（`127.0.0.1:11434`）与 ComfyUI（`127.0.0.1:8188`），通过 `ctx.subprocess` 托管，并通过 `ctx.awbotdshLocalCompute` 向创作插件暴露 ComfyUI 运行地址。
+- **随包 ComfyUI 源码**：`comfyui/` 内携带 ComfyUI 源码，首次使用时复制到 `$DSH_HOME/awbotdsh-local-compute/runtimes/comfyui/source`；支持 `external` 模式使用已有 ComfyUI 并自动检测。
+- **四个设置页签**：基础面板（Key、AIPDD API Key · 共享算力接单统一卡片、设备身份、调用方式）、算力配置（Ollama / ComfyUI 与自定义节点）、模型能力（接单面板、共享算力开关、CLI 接单能力表）、接单日志（CLI 事件与本机诊断）。
+
+本地算力配置统一放在 `awbotdsh-api-link` 命名空间：
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `ollamaUrl` | `http://127.0.0.1:11434` | Ollama 地址，只允许回环主机 |
+| `comfyuiUrl` | `http://127.0.0.1:8188` | ComfyUI 地址，只允许回环主机 |
+| `comfyuiMode` | `bundled` | `bundled` 使用插件托管源码；`external` 使用用户已有 ComfyUI |
+| `defaultModel` | `qwen2.5:0.5b` | 本地推理默认模型 |
+| `funasrUrl` / `lightx2vUrl` / `vectcutUrl` | 回环默认值 | 各本机服务地址，只允许回环主机 |
+| `comfyuiDir` | 空 | `external` 模式下用户已有 ComfyUI 的安装目录；留空时自动探测 |
+
+本地算力新增 `awbotdshLocalCompute` 服务，以及 `awbotdsh_local_compute_status`、`awbotdsh_local_infer`、`awbotdsh_local_compute_control`、`awbotdsh_local_compute_diagnostics` 工具。积分由平台计算，本插件不计算、不展示。
 
 ## 许可
 
@@ -97,3 +124,6 @@ MIT，详见仓库根目录的 `LICENSE`。合并自原独立 `@aipdd/dsh-awbotd
 - 截图与浏览器档案留在 `$DSH_HOME/awbotdsh-browser`，敏感动作必须经确认或用户明确授权。
 - 随包 Automa 与 AIPDD 扩展必须以真实目录加载；桌面安装器必须把 `bundled-extensions` 解包到 asar 之外。
 - 平台共享算力与广场后端接口随平台发布演进，变更在本包内跟踪，不按调用协商。
+- 本地算力需要当前平台的随包 CLI 二进制；仓库目前只携带 `cli/win32-x64/aipdd.exe`。CLI 暂未返回设备分与信誉分，接单面板对这两项显示占位值。
+- 随包 ComfyUI 源码与 CLI 由桌面打包器解包到 asar 之外，路径为 `@aipdd/dsh-awbotdsh-api-link/{comfyui,cli}`；改动后必须重新构建客户端。
+- 模型 P2P 做种依赖智慧生态提供的 `awbotdshP2P` 节点，并要求做种端点对其它主机可达（本机 Web 地址不可达时请配置 `p2pEnv.advertiseEndpoint`）。只有通过 CLI 当前正在接单的能力会做种，下载查找也只覆盖 CLI 返回的可接单能力。

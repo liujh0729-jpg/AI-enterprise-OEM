@@ -22,6 +22,13 @@
     'hub.dm.kpiAbnormal': { zh: '0播 / 异常预警作品', en: 'Zero-play / abnormal works' },
     'hub.dm.kpiUnreadHint': { zh: '未读私信 {count} 条', en: '{count} unread DMs' },
     'hub.dm.search': { zh: '搜账号备注 / 昵称 / 分组…', en: 'Search account, nickname, group…' },
+    'hub.dm.allPlatforms': { zh: '全部平台', en: 'All platforms' },
+    'hub.dm.allSorts': { zh: '排行方式', en: 'Sort' },
+    'hub.dm.wallFilter': { zh: '作品筛选', en: 'Work filter' },
+    'hub.dm.wallSort': { zh: '作品排序', en: 'Work sort' },
+    'hub.dm.metric': { zh: '指标', en: 'Metric' },
+    'hub.dm.range': { zh: '时间范围', en: 'Range' },
+    'hub.dm.allStatuses': { zh: '全部状态', en: 'All statuses' },
     'hub.dm.allGroups': { zh: '全部矩阵组', en: 'All matrix groups' },
     'hub.dm.ungrouped': { zh: '未分组', en: 'Ungrouped' },
     'hub.dm.sortFans': { zh: '按粉丝量排行', en: 'Rank by followers' },
@@ -205,16 +212,29 @@
       h('input', {
         type: 'search',
         placeholder: t('hub.dm.search'),
+        'aria-label': t('hub.dm.search'),
         value: st.q,
         style: 'min-width:200px',
-        oninput: function (event) { st.q = event.target.value; core.render() }
+        onchange: function (event) { st.q = event.target.value; core.render() }
       }),
-      core.singleSelect(platformOptions, platform === 'all' ? 'all' : platform, function (value) {
-        S.hub.platform = value
-        core.render()
-      }),
-      core.singleSelect(groups, st.group, function (value) { st.group = value; core.render() }),
-      core.singleSelect(sortOptions, st.sort, function (value) { st.sort = value; core.render() }),
+      (function () {
+        var platformSelect = core.singleSelect(platformOptions, platform === 'all' ? 'all' : platform, function (value) {
+          S.hub.platform = value
+          core.render()
+        })
+        platformSelect.setAttribute('aria-label', t('hub.dm.allPlatforms'))
+        return platformSelect
+      })(),
+      (function () {
+        var groupSelect = core.singleSelect(groups, st.group, function (value) { st.group = value; core.render() })
+        groupSelect.setAttribute('aria-label', t('hub.dm.allGroups'))
+        return groupSelect
+      })(),
+      (function () {
+        var sortSelect = core.singleSelect(sortOptions, st.sort, function (value) { st.sort = value; core.render() })
+        sortSelect.setAttribute('aria-label', t('hub.dm.allSorts'))
+        return sortSelect
+      })(),
       h('div', { class: 'spacer' }),
       h('button', {
         class: 'btn primary',
@@ -388,7 +408,7 @@
       } },
       { title: t('common.actions'), class: 'actions-cell', render: function (row) {
         return h('div', { class: 'toolbar' },
-          h('button', { class: 'btn small', onclick: function () { core.S.hub.nav = 'growth'; core.render() } }, t('hub.dm.growth')),
+          h('button', { class: 'btn small', onclick: function () { core.setHubNav('growth') } }, t('hub.dm.growth')),
           h('button', { class: 'btn small', onclick: function () { accountDetail(core, st, row) } }, t('hub.dm.detail')))
       } }
     ], visible)
@@ -422,8 +442,16 @@
       { value: 'comments', label: t('hub.dm.wallSortComments') }
     ]
     var controls = h('div', { class: 'toolbar' },
-      core.singleSelect(filters, st.wallFilter, function (value) { st.wallFilter = value; core.render() }),
-      core.singleSelect(sorts, st.wallSort, function (value) { st.wallSort = value; core.render() }),
+      (function () {
+        var filterSelect = core.singleSelect(filters, st.wallFilter, function (value) { st.wallFilter = value; core.render() })
+        filterSelect.setAttribute('aria-label', t('hub.dm.wallFilter'))
+        return filterSelect
+      })(),
+      (function () {
+        var sortSelect = core.singleSelect(sorts, st.wallSort, function (value) { st.wallSort = value; core.render() })
+        sortSelect.setAttribute('aria-label', t('hub.dm.wallSort'))
+        return sortSelect
+      })(),
       st.wallAccount ? h('button', { class: 'btn small', onclick: function () { st.wallAccount = 0; core.render() } }, t('common.close')) : null)
     if (!list.length) {
       return h('div', null, controls,
@@ -481,6 +509,7 @@
       h('label', { class: 'check' },
         h('input', {
           type: 'checkbox',
+          'aria-label': t('hub.dm.unreadOnly'),
           checked: st.unreadOnly,
           onchange: function (event) { st.unreadOnly = event.target.checked; st.key = ''; core.render() }
         }),
@@ -633,6 +662,12 @@
     var S = core.S
     if (!S.hubAnalytics) S.hubAnalytics = { scope: 'ACCOUNT', platform: '', accountId: '', workUrl: '', metric: '', days: 7, data: null, trend: null, stale: '', loading: false }
     var state = S.hubAnalytics
+    var scope = (ctx && ctx.platform && ctx.platform !== 'all') ? ctx.platform : ''
+    if (scope && state.platform !== scope) {
+      state.platform = scope
+      state.data = null
+      state.trend = null
+    }
     var fetchData = function () {
       state.loading = true
       core.render()
@@ -659,10 +694,14 @@
         h('button', { class: 'tab' + (state.scope === 'ACCOUNT' ? ' active' : ''), onclick: function () { state.scope = 'ACCOUNT'; core.render() } }, t('hub.an.tabAccount')),
         h('button', { class: 'tab' + (state.scope === 'WORK' ? ' active' : ''), onclick: function () { state.scope = 'WORK'; core.render() } }, t('hub.an.tabWork'))),
       h('div', { class: 'toolbar', style: 'margin-top:8px' },
-        core.singleSelect([{ value: '', label: t('hub.an.platform') }].concat((hub.PLATFORMS || []).map(function (item) { return { value: item.key, label: item.label } })), state.platform, function (value) { state.platform = value; core.render() }),
+        (function () {
+          var platformSelect = core.singleSelect([{ value: '', label: t('hub.an.platform') }].concat((hub.PLATFORMS || []).map(function (item) { return { value: item.key, label: item.label } })), scope || state.platform, function (value) { state.platform = value; state.data = null; state.trend = null; core.render() })
+          platformSelect.setAttribute('aria-label', t('hub.an.platform'))
+          return platformSelect
+        })(),
         state.scope === 'ACCOUNT'
-          ? h('input', { type: 'text', placeholder: t('hub.an.accountId'), value: state.accountId, onchange: function (event) { state.accountId = event.target.value } })
-          : h('input', { type: 'text', placeholder: t('hub.an.workUrl'), value: state.workUrl, style: 'min-width:240px', onchange: function (event) { state.workUrl = event.target.value } }),
+          ? h('input', { type: 'text', placeholder: t('hub.an.accountId'), 'aria-label': t('hub.an.accountId'), value: state.accountId, onchange: function (event) { state.accountId = event.target.value } })
+          : h('input', { type: 'text', placeholder: t('hub.an.workUrl'), 'aria-label': t('hub.an.workUrl'), value: state.workUrl, style: 'min-width:240px', onchange: function (event) { state.workUrl = event.target.value } }),
         h('button', { class: 'btn primary', disabled: state.loading, onclick: fetchData }, state.loading ? t('common.loading') : t('hub.an.fetch'))),
       state.stale ? h('div', { class: 'notice warn' }, t('hub.an.stale') + '：' + state.stale) : null,
       state.data
@@ -672,8 +711,16 @@
           })),
           h('div', { class: 'toolbar', style: 'margin-top:10px' },
             h('span', null, t('hub.an.metric') + '：'),
-            core.singleSelect(Object.keys(state.data.metrics || {}).map(function (key) { return { value: key, label: key } }), state.metric, function (value) { state.metric = value; loadTrend(core, state) }),
-            core.singleSelect([{ value: 7, label: t('hub.an.days7') }, { value: 30, label: t('hub.an.days30') }], state.days, function (value) { state.days = Number(value); loadTrend(core, state) }),
+            (function () {
+              var metricSelect = core.singleSelect(Object.keys(state.data.metrics || {}).map(function (key) { return { value: key, label: key } }), state.metric, function (value) { state.metric = value; loadTrend(core, state) })
+              metricSelect.setAttribute('aria-label', t('hub.dm.metric'))
+              return metricSelect
+            })(),
+            (function () {
+              var rangeSelect = core.singleSelect([{ value: 7, label: t('hub.an.days7') }, { value: 30, label: t('hub.an.days30') }], state.days, function (value) { state.days = Number(value); loadTrend(core, state) })
+              rangeSelect.setAttribute('aria-label', t('hub.dm.range'))
+              return rangeSelect
+            })(),
             h('div', { class: 'spacer' }),
             h('button', { class: 'btn small', onclick: function () {
               var rows = (state.trend && state.trend.points || []).map(function (point) { return [point.at, point.value] })
@@ -773,6 +820,7 @@
     var S = core.S
     if (!S.hubEngagement) S.hubEngagement = { tasks: [], status: '', aiSuggestion: '', aiInput: { commentText: '', workTitle: '' }, loading: false }
     var state = S.hubEngagement
+    var scope = (ctx && ctx.platform && ctx.platform !== 'all') ? ctx.platform : ''
     var reload = function () {
       state.loading = true
       core.api('hub/engagement/tasks' + (state.status ? '?status=' + state.status : '')).then(function (data) {
@@ -820,21 +868,36 @@
         }).catch(function (error) { core.reportError(t('common.error'), error) })
       })
     }
-    var tasks = (state.tasks || []).filter(function (row) { return !state.platform || row.platform === state.platform })
+    var tasks = (state.tasks || []).filter(function (row) {
+      var platform = scope || state.platform
+      return !platform || row.platform === platform
+    })
     return h('div', { class: 'panel' },
       h('div', { class: 'toolbar' },
         h('h3', { style: 'margin:0' }, t('hub.en.title')),
         h('div', { class: 'spacer' }),
-        core.singleSelect([{ value: '', label: '全部平台' }].concat((hub.PLATFORMS || []).map(function (item) { return { value: item.key, label: item.label } })), state.platform || '', function (value) { state.platform = value; core.render() }),
-        core.singleSelect([{ value: '', label: '全部状态' }, { value: 'PENDING', label: '待执行' }, { value: 'RUNNING', label: '执行中' }, { value: 'DONE', label: '已完成' }, { value: 'FAILED', label: '失败' }], state.status, function (value) { state.status = value; reload() }),
+        (function () {
+          var platformFilter = core.singleSelect([{ value: '', label: '全部平台' }].concat((hub.PLATFORMS || []).map(function (item) { return { value: item.key, label: item.label } })), scope || state.platform || '', function (value) { state.platform = value; core.render() })
+          platformFilter.setAttribute('aria-label', t('hub.dm.allPlatforms'))
+          return platformFilter
+        })(),
+        (function () {
+          var statusFilter = core.singleSelect([{ value: '', label: '全部状态' }, { value: 'PENDING', label: '待执行' }, { value: 'RUNNING', label: '执行中' }, { value: 'DONE', label: '已完成' }, { value: 'FAILED', label: '失败' }], state.status, function (value) { state.status = value; reload() })
+          statusFilter.setAttribute('aria-label', t('hub.dm.allStatuses'))
+          return statusFilter
+        })(),
         h('button', { class: 'btn primary', onclick: newTask }, t('hub.en.new'))),
       h('section', { class: 'panel', style: 'margin:10px 0' },
         h('h4', { style: 'margin:0 0 6px' }, t('hub.en.aiReply')),
         h('div', { class: 'form-grid' },
-          h('div', { class: 'field' }, h('label', null, t('hub.en.commentText')), h('textarea', { rows: 2, value: state.aiInput.commentText, oninput: function (event) { state.aiInput.commentText = event.target.value } })),
-          h('div', { class: 'field' }, h('label', null, t('hub.en.workTitle')), h('input', { type: 'text', value: state.aiInput.workTitle, onchange: function (event) { state.aiInput.workTitle = event.target.value } }))),
+          h('div', { class: 'field' }, h('label', { 'for': 'engagement-ai-comment' }, t('hub.en.commentText')), h('textarea', { id: 'engagement-ai-comment', rows: 2, 'aria-label': t('hub.en.commentText'), value: state.aiInput.commentText, oninput: function (event) { state.aiInput.commentText = event.target.value } })),
+          h('div', { class: 'field' }, h('label', { 'for': 'engagement-ai-title' }, t('hub.en.workTitle')), h('input', { id: 'engagement-ai-title', type: 'text', 'aria-label': t('hub.en.workTitle'), value: state.aiInput.workTitle, onchange: function (event) { state.aiInput.workTitle = event.target.value } }))),
         h('div', { class: 'toolbar' },
-          core.inlineModelSelect(),
+          (function () {
+            var modelSelect = core.inlineModelSelect()
+            if (modelSelect && typeof modelSelect.setAttribute === 'function') modelSelect.setAttribute('aria-label', t('hub.en.model'))
+            return modelSelect
+          })(),
           h('button', { class: 'btn small', onclick: function () {
             if (!state.aiInput.commentText.trim()) { core.toast(t('modal.required'), 'error'); return }
             core.api('hub/engagement/ai-reply', { commentText: state.aiInput.commentText, workTitle: state.aiInput.workTitle, model: core.S.aiModel }).then(function (result) {

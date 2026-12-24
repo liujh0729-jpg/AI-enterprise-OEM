@@ -16,7 +16,7 @@
     "INSTALLER_UI_ERROR": "El instalador no pudo inicializar su ventana. Ciérralo y vuelve a intentarlo.",
     "INSTALLER_THEME_ERROR": "Utilice /THEME=auto, /THEME=light o /THEME=dark.",
     "INSTALLER_FAILED": "La instalación no terminó. Cierre este instalador y vuelva a intentarlo. Si el problema persiste, descargue el instalador nuevamente.",
-    "INSTALLER_RUNNING": "AWBotDSH se está ejecutando. Salga de la bandeja del sistema y vuelva a intentarlo.",
+    "INSTALLER_RUNNING": "AWBotDSH se está ejecutando y no se pudo cerrar automáticamente. Salga de la bandeja del sistema y vuelva a intentarlo.",
     "INSTALLER_DIRECTORY_FAILED": "No se pudo reemplazar el directorio de instalación.",
     "INSTALLER_DIRECTORY_HINT": "Verifique el acceso al directorio de instalación y cierre los programas usando sus archivos, luego ejecute el instalador nuevamente. Copie los detalles del error si el problema persiste.",
     "INSTALLER_DIRECTORY_RESTORE_HINT": "No se pudo restaurar la instalación anterior. Mantenga el directorio de respaldo que se muestra en los detalles del error y comuníquese con el soporte antes de volver a instalar.",

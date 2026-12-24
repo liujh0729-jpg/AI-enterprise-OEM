@@ -13,7 +13,7 @@
 
 import { access, lstat, readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { unwatchFile, watchFile, type Stats } from 'node:fs'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { EnvironmentRegistry } from '@deepseek-ai/dsh-environment'
 import { EnvironmentFiles } from '@deepseek-ai/dsh-fs-env'
@@ -894,15 +894,16 @@ async function parseSkillFile(
     ctx.logger.warn(`skill file ${path} ignored: missing YAML frontmatter`)
     return undefined
   }
-  const name = stringField(parsed.data, 'name')
+  const declaredName = stringField(parsed.data, 'name')
   const description = stringField(parsed.data, 'description')
-  if (name === undefined || description === undefined) {
-    ctx.logger.warn(`skill file ${path} ignored: frontmatter requires name and description`)
-    return undefined
+  // Report, never block: a file without a name/description still loads, using the
+  // directory name as the name and an empty description, with a visible warning.
+  const name = declaredName ?? basename(dirname(path))
+  if (declaredName === undefined || description === undefined) {
+    ctx.logger.warn(`skill file ${path} is missing frontmatter ${[declaredName === undefined ? 'name' : null, description === undefined ? 'description' : null].filter(Boolean).join(' and ')}; loaded anyway`)
   }
   if (!isSkillName(name)) {
-    ctx.logger.warn(`skill file ${path} ignored: invalid skill name "${name}"`)
-    return undefined
+    ctx.logger.warn(`skill file ${path} has non-kebab-case skill name "${name}"; loaded anyway`)
   }
   let invocation
   try {
@@ -913,7 +914,7 @@ async function parseSkillFile(
   }
   return {
     name,
-    description,
+    description: description ?? '',
     ...optionalString(parsed.data, 'whenToUse'),
     invocation,
     ...optionalMetadata(parsed.data),

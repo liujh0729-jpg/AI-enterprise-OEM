@@ -581,12 +581,12 @@ export function dramaTools(service: CreationService): ToolDefinition[] {
     }),
     tool({
       name: 'creation_stage',
-      description: '3D导演台（白模预演）：list/get 查看；create 新建；save 保存整份文档；plan 用自然语言搭建场景（人物、机位、时长）；addShot/duplicateShot/deleteShot 管理镜头（最多 30 个）；addActor 加白模人物或几何体；cameraKey 记录相机关键帧；setTimeline 改帧率与时长；delete 删除导演台（需 confirm）；export 导出渲染文件（base64，登记为白模素材）；import_blend 把 .blend 转 GLB；blender_status 检查本机 Blender。3D director stage: list/get/create/save, shot and actor edits, plan, delete, export, import_blend and blender_status.',
+      description: '3D（白模预演，基础设施：生成结果可供画布、图像创作等使用）：list/get 查看；create 新建；save 保存整份文档；plan 用自然语言搭建场景（人物、机位、时长）；addShot/duplicateShot/deleteShot 管理镜头（最多 30 个）；addActor 加白模人物或几何体；cameraKey 记录相机关键帧；setTimeline 改帧率与时长；delete 删除 3D 场景（需 confirm）；export 导出渲染文件（base64，登记为白模素材）；import_blend 把 .blend 转 GLB；blender_status 检查本机 Blender；generate3d 上传图片经 DSH 模型网关的 3D 模型生成 GLB 并加入当前镜头。3D director stage: list/get/create/save, shot and actor edits, plan, delete, export, import_blend, blender_status and image-to-3D generation.',
       parameters: {
         action: {
           type: 'string',
           required: true,
-          enum: ['list', 'get', 'create', 'save', 'addShot', 'duplicateShot', 'deleteShot', 'addActor', 'cameraKey', 'setTimeline', 'renameActor', 'plan', 'delete', 'export', 'import_blend', 'blender_status'],
+          enum: ['list', 'get', 'create', 'save', 'addShot', 'duplicateShot', 'deleteShot', 'addActor', 'cameraKey', 'setTimeline', 'renameActor', 'plan', 'delete', 'export', 'import_blend', 'blender_status', 'generate3d'],
           description: '操作',
         },
         projectId: { type: 'string', description: '项目 id；list 及以上写操作必填' },
@@ -608,6 +608,8 @@ export function dramaTools(service: CreationService): ToolDefinition[] {
         codec: { type: 'string', description: 'export 时的编码名（只写进素材备注）' },
         path: { type: 'string', description: 'import_blend 时 .blend 文件的本机绝对路径' },
         blenderBin: { type: 'string', description: 'import_blend / blender_status 时的 Blender 可执行文件路径；省略自动探测' },
+        imageBase64: { type: 'string', description: 'generate3d 时的输入图片（data URL 或裸 base64，PNG/JPEG/WebP）' },
+        garmentModel: { type: 'string', description: 'generate3d 时显式指定的 3D 模型（provider|model 或模型 id）；省略用「设置 → 模型 → 3D 模型」默认' },
       },
       output,
       async execute(args: Record<string, unknown>) {
@@ -618,6 +620,20 @@ export function dramaTools(service: CreationService): ToolDefinition[] {
         if (!projectId) throw new Error('请提供 projectId')
         if (action === 'create') return json({ stage: await service.createStage(projectId, text(args, 'title')) })
         const stageId = text(args, 'stageId')
+        if (action === 'generate3d') {
+          if (!stageId) throw new Error('generate3d 需要 stageId')
+          const imageBase64 = text(args, 'imageBase64')
+          if (!imageBase64) throw new Error('generate3d 需要 imageBase64（输入图片）')
+          const model = text(args, 'garmentModel')
+          return boundedJson(await service.stageGenerate3d({
+            projectId,
+            stageId,
+            imageBase64,
+            ...(text(args, 'mime') ? { mime: text(args, 'mime') } : {}),
+            ...(text(args, 'prompt') ? { prompt: text(args, 'prompt') } : {}),
+            ...(model ? { model } : {}),
+          }))
+        }
         if (action === 'import_blend') {
           return json(await service.importBlend(projectId, text(args, 'path'), text(args, 'blenderBin') || undefined))
         }
@@ -651,6 +667,91 @@ export function dramaTools(service: CreationService): ToolDefinition[] {
           addShot: 'add-shot', duplicateShot: 'duplicate-shot', deleteShot: 'delete-shot',
           addActor: 'add-actor', cameraKey: 'camera-key', setTimeline: 'set-timeline', renameActor: 'rename-actor',
         }[action] ?? action, args))
+      },
+    }),
+    tool({
+      name: 'creation_garment',
+      description: '3D 服装设计（3D garment design，专业服务，内置引擎，不依赖外部 Style3D / UE）：内置版型模板、缝合、面料、人体体型、3D 试衣、布料模拟（PBD）与导出（GLB / GLTF / OBJ / STL / DXF / 版型 JSON），并支持上传图片经 DSH 模型网关的 3D 模型生成 3D。action：env 环境状态（内置引擎始终就绪）；templates 内置版型模板；catalog3d 图片生成 3D 可用的模型目录；list/get 查看项目款式；create 新建款式（可按 templateId 选模板）；save 保存款式文档；delete 删除款式（需 confirm）；simulate 运行布料模拟；export 导出模型/纸样并登记产物（snapshot/previewVideo 需由 3D 工作台渲染后上传）；generate3d 上传图片生成 3D 模型并登记到款式（不传 garmentId 时新建款式）。产物写入项目 garment/ 目录，可供画布「3D 服装素材」节点与 AI 图像创作使用。3D garment design with a built-in engine plus image-to-3D generation through the DSH model gateway: env/templates/catalog3d/list/get/create/save/delete/simulate/export/generate3d.',
+      parameters: {
+        action: {
+          type: 'string',
+          required: true,
+          enum: ['env', 'templates', 'list', 'get', 'create', 'save', 'delete', 'simulate', 'export', 'catalog3d', 'generate3d'],
+          description: '操作',
+        },
+        projectId: { type: 'string', description: '项目 id；env/templates 以外均必填' },
+        garmentId: { type: 'string', description: '款式 id；get/save/delete/simulate/export 时使用；create 后返回' },
+        templateId: { type: 'string', description: 'create 时的版型模板 id（dress/tee/shirt/trousers/skirt，省略用 dress）' },
+        title: { type: 'string', description: 'create 时的标题' },
+        document: { type: 'object', additionalProperties: true, description: 'save 时的完整 GarmentDocument（JSON 对象）' },
+        confirm: { type: 'boolean', description: 'delete 时必须为 true' },
+        frames: { type: 'number', description: 'simulate/export 时的布料模拟帧数（默认 0 导出，simulate 默认 60）' },
+        format: { type: 'string', enum: ['glb', 'gltf', 'obj', 'stl', 'dxf', 'patternJson'], description: 'export 时的导出格式' },
+        base64: { type: 'string', description: 'export snapshot/previewVideo 时由 3D 工作台渲染后传入的内容' },
+        imageBase64: { type: 'string', description: 'generate3d 时的输入图片（data URL 或裸 base64，PNG/JPEG/WebP）' },
+        garmentModel: { type: 'string', description: 'generate3d 时显式指定的 3D 模型（provider|model 或模型 id）；省略用「设置 → 模型 → 3D 模型」默认' },
+      },
+      output,
+      timeoutMs: 30 * 60_000,
+      async execute(args: Record<string, unknown>) {
+        const action = text(args, 'action') || 'env'
+        if (action === 'env') return json(await service.garmentEnv())
+        if (action === 'templates') return json({ templates: service.garmentTemplates() })
+        if (action === 'catalog3d') return json(await service.model3dCatalog())
+        const projectId = text(args, 'projectId')
+        if (!projectId) throw new Error('请提供 projectId')
+        if (action === 'generate3d') {
+          const imageBase64 = text(args, 'imageBase64')
+          if (!imageBase64) throw new Error('generate3d 需要 imageBase64（输入图片）')
+          const garmentId = text(args, 'garmentId')
+          const model = text(args, 'garmentModel')
+          return boundedJson(await service.garmentGenerate3d({
+            projectId,
+            ...(garmentId ? { garmentId } : {}),
+            imageBase64,
+            ...(text(args, 'mime') ? { mime: text(args, 'mime') } : {}),
+            ...(text(args, 'prompt') ? { prompt: text(args, 'prompt') } : {}),
+            ...(model ? { model } : {}),
+          }))
+        }
+        if (action === 'list') return json(await service.garmentList(projectId))
+        if (action === 'create') {
+          return json({ garment: await service.createGarment(projectId, text(args, 'title'), text(args, 'templateId')) })
+        }
+        if (action === 'save') return json({ garment: await service.saveGarment(args.document) })
+        const garmentId = text(args, 'garmentId')
+        if (action === 'get') {
+          if (!garmentId) throw new Error('get 需要 garmentId')
+          return json({ garment: await service.garmentOf(projectId, garmentId) })
+        }
+        if (action === 'delete') {
+          if (!garmentId) throw new Error('delete 需要 garmentId')
+          return json(await service.deleteGarment(projectId, garmentId, args.confirm === true))
+        }
+        if (action === 'simulate') {
+          if (!garmentId) throw new Error('simulate 需要 garmentId')
+          const frames = typeof args.frames === 'number' && Number.isFinite(args.frames) ? args.frames : undefined
+          return boundedJson(await service.simulateGarment({
+            projectId,
+            garmentId,
+            ...(frames === undefined ? {} : { frames }),
+          }))
+        }
+        if (action === 'export') {
+          const format = text(args, 'format')
+          if (!format) throw new Error('export 需要 format（glb / gltf / obj / stl / dxf / patternJson）')
+          if (!garmentId) throw new Error('export 需要 garmentId')
+          const frame = typeof args.frames === 'number' && Number.isFinite(args.frames) ? args.frames : undefined
+          const exported = await service.exportGarment({
+            projectId,
+            garmentId,
+            format: format as 'glb' | 'gltf' | 'obj' | 'stl' | 'dxf' | 'patternJson',
+            ...(frame === undefined ? {} : { frame }),
+            ...(text(args, 'base64') ? { base64: text(args, 'base64') } : {}),
+          })
+          return boundedJson(exported)
+        }
+        throw new Error(`未知 action：${action}`)
       },
     }),
     tool({

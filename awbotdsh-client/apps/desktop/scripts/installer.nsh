@@ -190,9 +190,17 @@ ManifestDPIAware true
       ${Loop}
     ${EndIf}
     ${If} $R0 == 0
-      MessageBox MB_OK|MB_ICONINFORMATION "$(INSTALLER_RUNNING)" /SD IDOK
-      SetErrorLevel 2
-      Quit
+      ; Close the running installation instead of asking the user to quit before installing or uninstalling.
+      System::Call '$PLUGINSDIR\window-frame.dll::InstallerTerminateProcesses(w "$INSTDIR") i.R0 ?c'
+      ${If} $R0 == 1
+        MessageBox MB_OK|MB_ICONINFORMATION "$(INSTALLER_RUNNING)" /SD IDOK
+        SetErrorLevel 2
+        Quit
+      ${ElseIf} $R0 != 0
+        MessageBox MB_OK|MB_ICONEXCLAMATION "$(INSTALLER_UI_ERROR)" /SD IDOK
+        SetErrorLevel 2
+        Quit
+      ${EndIf}
     ${EndIf}
   ${EndIf}
   ${If} $R0 < 0

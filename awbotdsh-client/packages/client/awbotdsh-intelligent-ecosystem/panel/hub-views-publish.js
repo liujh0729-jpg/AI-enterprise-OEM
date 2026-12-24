@@ -88,7 +88,11 @@
     'matrixSubmit': L('提交矩阵群发', 'Submit matrix publish'),
     'matrixEmpty': L('先勾选至少一个目标账号。', 'Select at least one target account.'),
     'mainRole': L('主号', 'Main'),
-    'allGroups': L('全部矩阵组', 'All groups')
+    'allGroups': L('全部矩阵组', 'All groups'),
+    'ai.generate': L('AI 生成草稿', 'AI draft'),
+    'ai.prompt': L('描述你的需求，模型按目标平台字数上限生成标题、正文与话题；只生成草稿，不会自动发布。', 'Describe what you need; the model drafts a title, body and topics within the platform limit. Drafts only, never published.'),
+    'ai.count': L('条数', 'Count'),
+    'repack': L('再发布', 'Repack')
   })
 
   /* ── 共享工具 ────────────────────────────────────────────── */
@@ -190,7 +194,7 @@
   }
 
   function recordStatusFilter (t, value, onChange) {
-    return hub.core.singleSelect([
+    var node = hub.core.singleSelect([
       { value: '', label: t('hub.pub.filter.allStatus') },
       { value: 'DRAFT', label: t('hub.pub.status.draft') },
       { value: 'QUEUED', label: t('hub.pub.status.queued') },
@@ -200,6 +204,8 @@
       { value: 'CANCELLED', label: t('hub.pub.status.cancelled') },
       { value: 'UNKNOWN', label: t('hub.pub.status.unknown') }
     ], value, onChange)
+    node.setAttribute('aria-label', t('hub.pub.col.status'))
+    return node
   }
 
   text({
@@ -233,6 +239,11 @@
     'action.queue': L('入队', 'Queue'),
     'action.delete': L('删除', 'Delete'),
     'action.detail': L('详情', 'Detail'),
+    'action.repack': L('再发布', 'Repack'),
+    'repack.title': L('再发布 · 生成新草稿', 'Repack · new draft'),
+    'repack.done': L('已生成新草稿 #{id}', 'New draft #{id} created'),
+    'repack.requeueConfirm': L('草稿 #{id} 已生成。立即加入发布队列？', 'Draft #{id} created. Add it to the publish queue now?'),
+    'repack.queued': L('已加入发布队列', 'Added to the publish queue'),
     'source.local': L('本地草稿', 'Local draft'),
     'source.matrix': L('矩阵群发', 'Matrix'),
     'source.manual': L('手动提交', 'Manual'),
@@ -279,6 +290,7 @@
     var input = h('input', {
       type: 'file',
       multiple: true,
+      'aria-label': t('hub.pub.media'),
       style: 'display:none',
       onchange: function (event) { addFiles(event.target.files || []); event.target.value = '' }
     })
@@ -307,6 +319,7 @@
             h('button', {
               class: 'btn small',
               style: 'padding:0 4px;min-height:0',
+              'aria-label': t('common.delete'),
               onclick: function (event) {
                 event.stopPropagation()
                 single.media = single.media.filter(function (item) { return item !== name })
@@ -425,12 +438,83 @@
       return h('div', { class: 'field', style: 'margin-bottom:10px' },
         h('label', { class: 'muted', style: 'display:block;margin-bottom:4px' }, label), child)
     }
+    var ai = single.ai || (single.ai = { open: false, prompt: '', mode: 'image-text', count: 1, plans: null, skipped: 0, busy: false, error: '' })
+    var planToEditor = function (plan) {
+      single.title = plan.title || ''
+      single.body = plan.description || ''
+      single.topics = (plan.topics || []).map(function (topic) { return '#' + topic }).join(' ')
+      single.compliance = null
+      ai.plans = null
+      core.render()
+    }
+    var aiPanel = ai.open ? h('div', { class: 'panel', style: 'margin-bottom:10px' },
+      h('div', { class: 'toolbar' }, h('strong', null, t('hub.pub.ai.generate')), h('div', { class: 'spacer' }),
+        (function () {
+          var aiModel = core.inlineModelSelect()
+          if (aiModel && typeof aiModel.setAttribute === 'function') aiModel.setAttribute('aria-label', t('hub.pub.ai.generate'))
+          return aiModel
+        })(),
+        h('button', { class: 'btn small', onclick: function () { ai.open = false; core.render() } }, t('common.close'))),
+      h('div', { class: 'muted' }, '描述你的需求，模型按目标平台字数上限生成标题、正文与话题；只生成草稿，不会自动发布。'),
+      h('textarea', { rows: 3, 'aria-label': t('hub.pub.ai.prompt'), style: 'width:100%;margin-top:6px', placeholder: '例如：为新品寿司拼盘做一个宣传图文', oninput: function (event) { ai.prompt = event.target.value } }, ai.prompt),
+      h('div', { class: 'toolbar', style: 'margin-top:8px;flex-wrap:wrap' },
+        (function () {
+          var aiModeSelect = core.singleSelect([{ value: 'image-text', label: '图文' }, { value: 'video', label: '视频' }], ai.mode, function (value) { ai.mode = value })
+          aiModeSelect.setAttribute('aria-label', t('hub.pub.type'))
+          return aiModeSelect
+        })(),
+        h('label', null, '条数 ',
+          h('input', { type: 'number', min: 1, max: 5, value: ai.count, 'aria-label': t('hub.pub.ai.count'), style: 'width:70px', oninput: function (event) { ai.count = Number(event.target.value) || 1 } })),
+        h('div', { class: 'spacer' }),
+        h('button', { class: 'btn primary', disabled: ai.busy, onclick: function () {
+          if (!core.S.aiModel) { core.toast('请先选择模型', 'error'); return }
+          ai.busy = true
+          ai.error = ''
+          core.render()
+          core.api('hub/ai-draft/plan', {
+            mode: ai.mode, prompt: ai.prompt, count: ai.count, model: core.S.aiModel,
+            platforms: [account ? account.platform : platform].filter(Boolean)
+          }).then(function (result) { ai.plans = result.plans || []; ai.skipped = result.skipped || 0 })
+            .catch(function (error) { ai.error = error && error.message ? error.message : String(error) })
+            .then(function () { ai.busy = false; core.render() })
+        } }, ai.busy ? t('common.loading') : '生成')),
+      ai.error ? h('div', { class: 'notice error', style: 'margin-top:8px' }, ai.error) : null,
+      ai.plans && ai.plans.length
+        ? h('div', { style: 'margin-top:8px' },
+          h('div', { class: 'toolbar' },
+            h('span', { class: 'muted' }, '生成 ' + ai.plans.length + ' 条' + (ai.skipped ? '，跳过 ' + ai.skipped + ' 条无效项' : '')),
+            h('div', { class: 'spacer' }),
+            h('button', { class: 'btn small', onclick: function () {
+              core.api('hub/ai-draft/save', { plans: ai.plans }).then(function (result) {
+                core.toast('已保存 ' + result.ids.length + ' 条草稿', 'ok')
+                ai.plans = null
+                st.key = ''
+                core.render()
+              }).catch(function (error) { core.reportError(t('common.error'), error) })
+            } }, '全部保存为草稿')),
+          ai.plans.map(function (plan, index) {
+            return h('div', { class: 'notice', style: 'margin-top:6px' },
+              h('div', { class: 'toolbar' }, h('strong', null, plan.title || '(无标题)'), h('div', { class: 'spacer' }),
+                h('button', { class: 'btn small primary', onclick: function () { planToEditor(plan) } }, '填入编辑器')),
+              h('div', { class: 'muted' }, plan.description || ''),
+              (plan.topics || []).length ? h('div', { class: 'muted' }, plan.topics.map(function (topic) { return '#' + topic }).join(' ')) : null,
+              plan.videoPrompt ? h('div', { class: 'muted' }, '视频提示词：' + plan.videoPrompt) : null,
+              (plan.shotList || []).length ? h('div', { class: 'muted' }, '分镜：' + plan.shotList.join(' / ')) : null)
+          }))
+        : null) : null
     var editor = h('div', { class: 'panel' },
-      field(t('hub.pub.acc'), core.singleSelect(options, single.accountId, function (value) {
-        single.accountId = Number(value)
-        single.preflight = null
-        core.render()
-      })),
+      h('div', { class: 'toolbar', style: 'margin-bottom:10px' },
+        h('button', { class: 'btn small', onclick: function () { ai.open = !ai.open; core.render() } }, ai.open ? '收起 AI 生成' : 'AI 生成草稿')),
+      aiPanel,
+      field(t('hub.pub.acc'), (function () {
+        var accSelect = core.singleSelect(options, single.accountId, function (value) {
+          single.accountId = Number(value)
+          single.preflight = null
+          core.render()
+        })
+        accSelect.setAttribute('aria-label', t('hub.pub.acc'))
+        return accSelect
+      })()),
       field(t('hub.pub.type'), h('div', { class: 'toolbar', style: 'margin:0' },
         ['image', 'video'].map(function (key) {
           return h('button', {
@@ -441,37 +525,63 @@
       field(t('hub.pub.media'), dropZone(core, st, single)),
       field(t('hub.pub.cover'), h('input', {
         type: 'text',
+        'aria-label': t('hub.pub.cover'),
         placeholder: 'cover.jpg',
         value: single.cover,
         oninput: function (event) { single.cover = event.target.value }
       })),
       field(t('hub.pub.titleField') + (limit ? ' · ' + t('hub.pub.charCount', { n: (single.title || '').length, max: limit.title }) : ' · ' + t('hub.pub.noLimit')), h('input', {
         type: 'text',
+        'aria-label': t('hub.pub.titleField'),
         value: single.title,
-        oninput: function (event) { single.title = event.target.value }
+        oninput: function (event) { single.title = event.target.value; single.compliance = null }
       })),
       limit && (single.title || '').length > limit.title ? h('div', { class: 'muted', style: 'color:var(--in-danger)' }, limit.note) : null,
       field(t('hub.pub.body'), h('textarea', {
         rows: 5,
+        'aria-label': t('hub.pub.body'),
         value: single.body,
         style: 'width:100%',
-        oninput: function (event) { single.body = event.target.value }
+        oninput: function (event) { single.body = event.target.value; single.compliance = null }
       })),
       field(t('hub.pub.topics'), h('input', {
         type: 'text',
+        'aria-label': t('hub.pub.topics'),
         placeholder: '#话题1 #话题2',
         value: single.topics,
-        oninput: function (event) { single.topics = event.target.value }
+        oninput: function (event) { single.topics = event.target.value; single.compliance = null }
       })),
+      // 发布前合规自查：标题 + 正文 + 话题一起扫描，结果就地显示（不阻塞保存）。
+      h('div', { class: 'toolbar', style: 'margin:2px 0 10px;flex-wrap:wrap' },
+        h('button', { class: 'btn small', onclick: function () {
+          core.api('hub/compliance/scan', { text: [single.title, single.body, single.topics].filter(Boolean).join('\n') })
+            .then(function (result) { single.compliance = result; core.render() })
+            .catch(function (error) { core.reportError(t('common.error'), error) })
+        } }, '合规检查'),
+        single.compliance
+          ? h('span', null, core.badge(single.compliance.verdict, single.compliance.verdict === 'PASS' ? 'green' : single.compliance.verdict === 'REVIEW' ? 'orange' : 'red'),
+            h('span', { class: 'muted' }, ' 违规 ' + single.compliance.counts.HARD + ' · 风险 ' + single.compliance.counts.SOFT + ' · ' + single.compliance.summary))
+          : null),
+      single.compliance && single.compliance.matches.length
+        ? h('div', { class: 'notice warn', style: 'margin-bottom:10px' },
+          h('ul', { style: 'margin:0;padding-left:18px' }, single.compliance.matches.slice(0, 8).map(function (match) {
+            return h('li', null, match.word + '（' + match.category + '）：' + match.suggestion)
+          })))
+        : null,
       field(t('hub.pub.schedule'), h('input', {
         type: 'datetime-local',
+        'aria-label': t('hub.pub.schedule'),
         value: single.scheduledAt,
         onchange: function (event) { single.scheduledAt = event.target.value }
       })),
-      field(t('hub.pub.mode'), core.singleSelect([
-        { value: 'DIRECT', label: t('hub.pub.mode.direct') },
-        { value: 'PLATFORM_DRAFT', label: t('hub.pub.mode.platformDraft') }
-      ], single.mode, function (value) { single.mode = value; core.render() })),
+      field(t('hub.pub.mode'), (function () {
+        var modeSelect = core.singleSelect([
+          { value: 'DIRECT', label: t('hub.pub.mode.direct') },
+          { value: 'PLATFORM_DRAFT', label: t('hub.pub.mode.platformDraft') }
+        ], single.mode, function (value) { single.mode = value; core.render() })
+        modeSelect.setAttribute('aria-label', t('hub.pub.mode'))
+        return modeSelect
+      })()),
       h('div', { class: 'toolbar', style: 'margin:8px 0 0' },
         h('button', { class: 'btn', disabled: st.busy === 'submit', onclick: function () { submitSingle(core, st, single, 'LOCAL_DRAFT') } }, t('hub.pub.saveLocal')),
         h('div', { class: 'spacer' }),
@@ -531,7 +641,11 @@
             core.render()
           }
         }, t('hub.pub.pickMain')),
-        core.singleSelect([{ value: '', label: t('hub.pub.allGroups') }].concat(groups.map(function (group) { return { value: group, label: group } })), matrix.group, function (value) { matrix.group = value; core.render() }),
+        (function () {
+          var groupSelect = core.singleSelect([{ value: '', label: t('hub.pub.allGroups') }].concat(groups.map(function (group) { return { value: group, label: group } })), matrix.group, function (value) { matrix.group = value; core.render() })
+          groupSelect.setAttribute('aria-label', t('hub.pub.allGroups'))
+          return groupSelect
+        })(),
         h('button', {
           class: 'btn small',
           disabled: !matrix.group,
@@ -583,6 +697,7 @@
         h('label', { class: 'muted' }, t('hub.pub.titleField')),
         h('input', {
           type: 'text',
+          'aria-label': t('hub.pub.titleField'),
           value: useShared ? matrix.title : copy.title,
           oninput: function (event) {
             if (useShared) matrix.title = event.target.value
@@ -593,6 +708,7 @@
         h('label', { class: 'muted' }, t('hub.pub.body')),
         h('textarea', {
           rows: 4,
+          'aria-label': t('hub.pub.body'),
           style: 'width:100%',
           value: useShared ? matrix.body : copy.body,
           oninput: function (event) {
@@ -602,7 +718,7 @@
         })),
       useShared ? h('div', { class: 'field', style: 'margin-top:8px' },
         h('label', { class: 'muted' }, t('hub.pub.topics')),
-        h('input', { type: 'text', value: matrix.topics, oninput: function (event) { matrix.topics = event.target.value } })) : null)
+        h('input', { type: 'text', 'aria-label': t('hub.pub.topics'), value: matrix.topics, oninput: function (event) { matrix.topics = event.target.value } })) : null)
   }
 
   function submitMatrix (core, st, data) {
@@ -674,22 +790,30 @@
       h('div', { class: 'panel' },
         h('div', { class: 'toolbar' },
           h('span', null, t('hub.pub.carrier')),
-          core.singleSelect([
-            { value: 'image', label: t('hub.pub.type.image') },
-            { value: 'video', label: t('hub.pub.type.video') }
-          ], matrix.carrier, function (value) { matrix.carrier = value; core.render() })),
+          (function () {
+            var carrierSelect = core.singleSelect([
+              { value: 'image', label: t('hub.pub.type.image') },
+              { value: 'video', label: t('hub.pub.type.video') }
+            ], matrix.carrier, function (value) { matrix.carrier = value; core.render() })
+            carrierSelect.setAttribute('aria-label', t('hub.pub.carrier'))
+            return carrierSelect
+          })()),
         h('div', { class: 'toolbar' },
           h('span', null, t('hub.pub.sendMode')),
-          core.singleSelect([
-            { value: 'local', label: t('hub.pub.send.local') },
-            { value: 'platform', label: t('hub.pub.send.platform') },
-            { value: 'queue', label: t('hub.pub.send.queue') }
-          ], matrix.send, function (value) { matrix.send = value; core.render() })),
+          (function () {
+            var sendSelect = core.singleSelect([
+              { value: 'local', label: t('hub.pub.send.local') },
+              { value: 'platform', label: t('hub.pub.send.platform') },
+              { value: 'queue', label: t('hub.pub.send.queue') }
+            ], matrix.send, function (value) { matrix.send = value; core.render() })
+            sendSelect.setAttribute('aria-label', t('hub.pub.sendMode'))
+            return sendSelect
+          })()),
         h('div', { class: 'toolbar' },
           h('label', null, t('hub.pub.stagger') + ' ',
-            h('input', { type: 'number', min: 0, value: matrix.stagger, style: 'width:80px', onchange: function (event) { matrix.stagger = Number(event.target.value) || 0 } })),
+            h('input', { type: 'number', min: 0, 'aria-label': t('hub.pub.stagger'), value: matrix.stagger, style: 'width:80px', onchange: function (event) { matrix.stagger = Number(event.target.value) || 0 } })),
           h('label', null, t('hub.pub.reserveAt') + ' ',
-            h('input', { type: 'datetime-local', value: matrix.scheduledAt, onchange: function (event) { matrix.scheduledAt = event.target.value } })),
+            h('input', { type: 'datetime-local', 'aria-label': t('hub.pub.reserveAt'), value: matrix.scheduledAt, onchange: function (event) { matrix.scheduledAt = event.target.value } })),
           h('div', { class: 'spacer' }),
           h('button', { class: 'btn primary', disabled: st.busy === 'matrix', onclick: function () { submitMatrix(core, st, data) } }, t('hub.pub.matrixSubmit')))))
   }
@@ -703,7 +827,7 @@
     var account = row.account || (row.accountIds || []).join(', ') || '—'
     return h('tr', null,
       h('td', null, h('label', { class: 'check' },
-        h('input', { type: 'checkbox', checked: checked, onchange: function (event) { st.selected[row.id] = event.target.checked; core.render() } }),
+        h('input', { type: 'checkbox', 'aria-label': t('hub.pub.col.title') + ' ' + (row.title || ('#' + row.id)), checked: checked, onchange: function (event) { st.selected[row.id] = event.target.checked; core.render() } }),
         h('div', null,
           h('div', { class: 'cell-strong' }, row.title || ('#' + row.id)),
           h('div', { class: 'muted' }, (row.tags || []).map(function (tag) { return '#' + tag }).join(' ') || '—')))),
@@ -769,11 +893,16 @@
         h('input', {
           type: 'search',
           placeholder: t('hub.pub.records.search'),
+          'aria-label': t('hub.pub.records.search'),
           value: f.keyword,
           style: 'min-width:200px',
-          oninput: function (event) { f.keyword = event.target.value; st.key = ''; core.render() }
+          onchange: function (event) { f.keyword = event.target.value; st.key = ''; core.render() }
         }),
-        core.singleSelect([{ value: '', label: t('hub.pub.filter.allPlatform') }].concat(hub.PLATFORMS.map(function (item) { return { value: item.key, label: item.label } })), f.platform, function (value) { f.platform = value; st.key = ''; core.render() }),
+        (function () {
+          var platformFilter = core.singleSelect([{ value: '', label: t('hub.pub.filter.allPlatform') }].concat(hub.PLATFORMS.map(function (item) { return { value: item.key, label: item.label } })), f.platform, function (value) { f.platform = value; st.key = ''; core.render() })
+          platformFilter.setAttribute('aria-label', t('hub.pub.filter.allPlatform'))
+          return platformFilter
+        })(),
         recordStatusFilter(t, f.status, function (value) { f.status = value; st.key = ''; core.render() }),
         h('div', { class: 'spacer' }),
         h('button', { class: 'btn small', onclick: clean }, t('hub.pub.records.clean'))),
@@ -812,13 +941,13 @@
     'records.cleanConfirmAll': L('清理全部已结束的发布记录（已完成 / 失败 / 已取消 / 待确认）？草稿、排队中与执行中的记录会保留，此操作不可恢复。', 'Remove every finished record (done, failed, cancelled, unconfirmed)? Drafts, queued and running records are kept. This cannot be undone.'),
     'records.cleanDone': L('已清理 {n} 条记录', 'Cleaned {n} records'),
     'records.busy': L('正在执行…', 'Working…'),
-    'action.now': L('立即发布', 'Publish now'),
+    'action.now': L('立即入队发布', 'Queue to publish now'),
     'action.cancel': L('取消', 'Cancel'),
     'action.retry': L('重试', 'Retry'),
     'action.retryConfirm': L('重试失败记录 #{id}？会先取消当前记录，再重新入队。', 'Retry failed record #{id}? It is cancelled, then queued again.'),
     'action.retryDone': L('已重新入队', 'Queued again'),
     'action.retryReason': L('重试失败：{message}', 'Retry failed: {message}'),
-    'action.nowConfirm': L('立即发布「{title}」？会跳过计划时间直接加入队列。', 'Publish "{title}" now? It skips the schedule and joins the queue.'),
+    'action.nowConfirm': L('将「{title}」立即加入发布队列？会跳过计划时间，发送仍由内置浏览器在本插件内执行并需你确认。', 'Queue "{title}" for publishing now? It skips the schedule; the built-in browser still executes the send inside this plugin and asks for your confirmation.'),
     'action.cancelConfirm': L('取消「{title}」的发布任务？', 'Cancel the publish task "{title}"?'),
     'recordMode.direct': L('直接发布', 'Publish directly'),
     'recordMode.platformDraft': L('平台草稿箱', 'Platform drafts'),
@@ -860,9 +989,8 @@
   function openRecordDetail (core, data, row) {
     var h = core.h
     var t = core.t
-    var root = document.getElementById('modal-root')
-    while (root.firstChild) root.removeChild(root.firstChild)
-    var close = function () { while (root.firstChild) root.removeChild(root.firstChild) }
+    var modal = null
+    var close = function () { if (modal) modal.close() }
     var field = function (label, value, wrap) {
       var empty = value === null || value === undefined || value === ''
       return h('div', { class: 'field' + (wrap ? ' full' : '') },
@@ -874,11 +1002,7 @@
     var result = row.resultUrl
       ? h('a', { href: core.safeHref(row.resultUrl), target: '_blank', rel: 'noopener' }, row.resultUrl)
       : '—'
-    root.appendChild(h('div', {
-      class: 'modal-backdrop',
-      onclick: function (event) { if (event.target === event.currentTarget) close() }
-    },
-    h('div', { class: 'modal', style: 'width:min(620px,94vw);max-height:86vh;overflow:auto' },
+    var content = h('div', null,
       h('div', { class: 'toolbar' },
         h('strong', null, t('hub.pub.detailTitle') + ' #' + row.id),
         core.badge(statusLabel(t, row.status), statusTone(row.status)),
@@ -896,7 +1020,44 @@
         field(t('hub.pub.records.media'), (row.media || []).join('、')),
         field(t('hub.pub.records.body'), row.body, true),
         row.error ? field(t('hub.pub.records.error'), row.error, true) : null,
-        field(t('hub.pub.records.resultUrl'), result, true)))))
+        field(t('hub.pub.records.resultUrl'), result, true)))
+    modal = core.openModal({ content: content, width: 'min(620px,94vw)', style: 'max-height:86vh;overflow:auto' })
+  }
+
+  /** 再发布：以已发布记录为来源生成新草稿（可改标题、换账号、换平台），可选立即入队。 */
+  function repackRecord (core, st, data, row, reload) {
+    var t = core.t
+    var accounts = (data && data.accounts) || []
+    var platforms = []
+    accounts.forEach(function (item) { if (platforms.indexOf(item.platform) === -1) platforms.push(item.platform) })
+    if (row.platform && platforms.indexOf(row.platform) === -1) platforms.push(row.platform)
+    core.openForm({
+      title: t('hub.pub.repack.title'),
+      submitText: t('hub.pub.repack'),
+      fields: [
+        { name: 'title', label: t('hub.pub.titleField'), value: row.title || '' },
+        { name: 'platform', label: t('hub.pub.records.platform'), type: 'select', options: platforms.map(function (key) { return { value: key, label: platformLabel(key) } }), value: row.platform || '' },
+        { name: 'accountIds', label: t('hub.pub.records.accounts'), type: 'multiselect', options: accounts.map(function (item) { return { value: item.id, label: item.name + ' · ' + platformLabel(item.platform) } }), value: (row.accountIds || []).map(String) }
+      ],
+      onSubmit: function (values) {
+        return core.api('hub/repack/from-publish', {
+          sourceId: row.id,
+          title: values.title || '',
+          platform: values.platform || '',
+          accountIds: (values.accountIds || []).map(Number)
+        }).then(function (result) {
+          core.toast(t('hub.pub.repack.done', { id: result.id }), 'ok')
+          reload()
+          return core.confirmDialog(t('hub.pub.repack'), t('hub.pub.repack.requeueConfirm', { id: result.id })).then(function (ok) {
+            if (!ok) return
+            return core.api('hub/repack/requeue', { id: result.id }).then(function () {
+              core.toast(t('hub.pub.repack.queued'), 'ok')
+              reload()
+            })
+          })
+        }).catch(function (error) { core.reportError(t('common.error'), error) })
+      }
+    })
   }
 
   /** 重试失败记录：先取消旧记录，再重新入队；任一步失败都提示原因。 */
@@ -1006,6 +1167,9 @@
       if (row.status === 'QUEUED' || row.status === 'RUNNING') {
         buttons.push(actionBtn(t('hub.pub.action.cancel'), function () { cancelRecord(core, st, row, reload) }))
       }
+      if (row.status === 'DONE') {
+        buttons.push(actionBtn(t('hub.pub.action.repack'), function () { repackRecord(core, st, data, row, reload) }))
+      }
       if (row.status === 'FAILED') {
         buttons.push(actionBtn(t('hub.pub.action.retry'), function () { retryRecord(core, st, row, reload) }))
       }
@@ -1020,6 +1184,7 @@
               h('th', null, h('label', { class: 'check' },
                 h('input', {
                   type: 'checkbox',
+                  'aria-label': t('hub.pub.records.selectAll'),
                   checked: allChecked,
                   onchange: function (event) {
                     var on = event.target.checked
@@ -1039,6 +1204,7 @@
                 h('td', null, h('label', { class: 'check' },
                   h('input', {
                     type: 'checkbox',
+                    'aria-label': t('hub.pub.col.title') + ' #' + row.id,
                     checked: Boolean(st.selected[row.id]),
                     onchange: function (event) {
                       if (event.target.checked) st.selected[row.id] = true
@@ -1078,11 +1244,16 @@
         h('input', {
           type: 'search',
           placeholder: t('hub.pub.records.search'),
+          'aria-label': t('hub.pub.records.search'),
           value: f.keyword,
           style: 'min-width:200px',
-          oninput: function (event) { f.keyword = event.target.value; core.render() }
+          onchange: function (event) { f.keyword = event.target.value; core.render() }
         }),
-        core.singleSelect([{ value: '', label: t('hub.pub.filter.allPlatform') }].concat(hub.PLATFORMS.map(function (item) { return { value: item.key, label: item.label } })), f.platform, function (value) { f.platform = value; core.render() }),
+        (function () {
+          var platformFilter = core.singleSelect([{ value: '', label: t('hub.pub.filter.allPlatform') }].concat(hub.PLATFORMS.map(function (item) { return { value: item.key, label: item.label } })), f.platform, function (value) { f.platform = value; core.render() })
+          platformFilter.setAttribute('aria-label', t('hub.pub.filter.allPlatform'))
+          return platformFilter
+        })(),
         h('span', { class: 'muted' }, t('hub.pub.records.count', { n: rows.length, m: filtered.length }))),
       ids.length ? h('div', { class: 'toolbar notice', style: 'align-items:center;margin-top:6px' },
         h('span', null, t('hub.pub.records.batch', { n: ids.length })),
@@ -1137,9 +1308,9 @@
       body = h('div', { class: 'notice error' },
         t('hub.pub.error.hint', { message: st.error }),
         h('div', { style: 'margin-top:8px' }, h('button', { class: 'btn small', onclick: reload }, t('hub.pub.retry'))))
-    } else if (st.tab === 'calendar') {
-      body = calendarView(core, st)
-    } else if (st.tab === 'matrix') {
+    } else var platform = (ctx && ctx.platform) || (S.hub && S.hub.platform) || 'all'
+    if (st.tab === 'calendar') body = calendarView(core, st, platform)
+    else if (st.tab === 'matrix') {
       body = st.data ? matrixView(core, st, st.data, platform) : h('div', { class: 'notice' }, t('common.loading'))
     } else if (!st.data) {
       body = h('div', { class: 'notice' }, t('common.loading'))
@@ -1245,6 +1416,8 @@
     'ac.noBackendHint': L('规则已保存在本地面板，暂不会真正发出评论。接入账号与风控后才会执行。', 'The rule is kept in this panel; no comment is sent yet. It runs once an account and risk control are connected.'),
     'ac.rulesTitle': L('评论规则 · 先『试跑预览』核对命中与文案，再手动启用', 'Comment rules · preview first, then enable'),
     'ac.testRun': L('试跑预览', 'Test run'),
+    'ac.testRunTitle': L('暂未接入自动评论执行：当前不可试跑，仅用于提示', 'Auto-comment execution is not connected yet: test runs are unavailable'),
+    'ac.notConnected': L('执行未接入', 'Not connected'),
     'ac.enable': L('启用', 'Enable'),
     'ac.disable': L('停用', 'Disable'),
     'ac.col.namePolicy': L('名称与策略', 'Name and strategy'),
@@ -1281,7 +1454,26 @@
     'ac.status.sent': L('已发送', 'Sent'),
     'ac.status.failed': L('失败', 'Failed'),
     'ac.status.cancelled': L('已取消', 'Cancelled'),
-    'ac.selectNone': L('请先勾选任务', 'Select a task first')
+    'ac.selectNone': L('请先勾选任务', 'Select a task first'),
+    'ac.savedLocal': L('规则已保存到本机，刷新后仍保留；自动评论执行尚未接入，暂不会发出评论。', 'Rule saved locally and kept after refresh; auto-comment execution is not connected yet, so no comment is sent.'),
+    'ac.enabledLocalHint': L('已启用但自动评论执行尚未接入，仅保存规则。', 'Enabled, but auto-comment execution is not connected yet: the rule is only saved.'),
+    'ac.disabledLocalHint': L('已停用并保存规则（自动评论执行尚未接入）。', 'Disabled and rule saved (auto-comment execution is not connected yet).'),
+    'ac.toEngagement': L('转为互动任务', 'Convert to engagement task'),
+    'ac.engTitle': L('转为互动任务 · 由互动模块执行', 'Convert to engagement task · run by Engagement'),
+    'ac.engKind': L('互动类型', 'Action'),
+    'ac.engKind.reply': L('回复评论', 'Reply'),
+    'ac.engKind.comment': L('发表评论', 'Comment'),
+    'ac.engKind.like': L('点赞作品', 'Like'),
+    'ac.engKind.follow': L('关注作者', 'Follow'),
+    'ac.engKind.repost': L('转发作品', 'Repost'),
+    'ac.engPlatform': L('平台', 'Platform'),
+    'ac.engTarget': L('目标作品链接（完整 http(s) 链接）', 'Target work URL (full http(s) link)'),
+    'ac.engTargetPlaceholder': L('https://…', 'https://…'),
+    'ac.engContent': L('评论正文', 'Comment text'),
+    'ac.engQueued': L('已加入互动队列：可在「互动」中预览并执行。', 'Added to the engagement queue: preview and run it under Engagement.'),
+    'ac.discardConfirm': L('弃用 {n} 条评论任务？（状态改为已取消，不删除记录）', 'Discard {n} comment tasks? (mark as cancelled, records kept)'),
+    'ac.tasksLocalHint': L('任务列表仅保存在当前页面内存中，不会真正发送评论；需要真实执行请使用「转为互动任务」或「互动」模块。', 'The task list lives in page memory only and sends no comment; use Convert to engagement task or the Engagement view for real execution.'),
+    'ac.loadFailed': L('规则读取失败，已忽略本地缓存。', 'Failed to read saved rules; local cache ignored.')
   })
 
   var AC_KINDS = {
@@ -1291,6 +1483,29 @@
     SENT: { key: 'sent', tone: 'green' },
     FAILED: { key: 'failed', tone: 'red' },
     CANCELLED: { key: 'cancelled', tone: 'gray' }
+  }
+
+  var AC_RULES_KEY = 'marketing.hubAutoComment.rules'
+
+  /** 自动评论规则本机持久化：与 marketing-app.js 的 readStored / writeStored 一致，隐私模式下只影响记忆。 */
+  function acReadRules () {
+    try {
+      var raw = window.localStorage.getItem(AC_RULES_KEY)
+      if (!raw) return []
+      var parsed = JSON.parse(raw)
+      return Array.isArray(parsed) ? parsed : []
+    } catch (error) {
+      return []
+    }
+  }
+
+  function acWriteRules (rules) {
+    try {
+      window.localStorage.setItem(AC_RULES_KEY, JSON.stringify(rules || []))
+      return true
+    } catch (error) {
+      return false
+    }
   }
 
   function acState (S) {
@@ -1303,7 +1518,7 @@
           draftFirst: true, dailyCap: 20, minGap: 30, roundMax: 5, pollEvery: 30
         },
         preview: '',
-        rules: [],
+        rules: acReadRules(),
         tasks: [],
         selected: {},
         filter: '',
@@ -1338,18 +1553,21 @@
     var input = function (key, type, extra) {
       return h('input', Object.assign({
         type: type || 'text',
+        'aria-label': t('hub.pub.ac.' + key),
         value: f[key],
         oninput: function (event) { f[key] = event.target.value }
       }, extra || {}))
     }
     var num = function (key, min, max) {
       return h('input', {
-        type: 'number', min: min, max: max, value: f[key],
+        type: 'number', min: min, max: max, 'aria-label': t('hub.pub.ac.' + key), value: f[key],
         onchange: function (event) { f[key] = Number(event.target.value) || 0 }
       })
     }
     var select = function (key, items) {
-      return core.singleSelect(items, f[key], function (value) { f[key] = value; core.render() })
+      var node = core.singleSelect(items, f[key], function (value) { f[key] = value; core.render() })
+      node.setAttribute('aria-label', t('hub.pub.ac.' + key))
+      return node
     }
     var preview = function () {
       st.preview = spintaxPreview(f.template, Date.now())
@@ -1362,7 +1580,11 @@
       h('h4', { class: 'section-title' }, t('hub.pub.ac.step1')),
       h('div', { class: 'form-grid' },
         field(t('hub.pub.ac.name'), input('name', 'text', { placeholder: t('hub.pub.ac.namePlaceholder') })),
-        field(t('hub.pub.ac.account'), core.singleSelect(options, f.accountId, function (value) { f.accountId = Number(value); core.render() })),
+        field(t('hub.pub.ac.account'), (function () {
+          var accountSelect = core.singleSelect(options, f.accountId, function (value) { f.accountId = Number(value); core.render() })
+          accountSelect.setAttribute('aria-label', t('hub.pub.ac.account'))
+          return accountSelect
+        })()),
         field(t('hub.pub.ac.mode'), select('mode', [
           { value: 'reply', label: t('hub.pub.ac.mode.reply') },
           { value: 'comment', label: t('hub.pub.ac.mode.comment') }
@@ -1391,13 +1613,17 @@
           { value: 'care', label: t('hub.pub.ac.persona.care') }
         ])),
         field(t('hub.pub.ac.maxLen'), num('maxLen', 1, 500)),
-        field(t('hub.pub.ac.model'), core.inlineModelSelect())),
+        field(t('hub.pub.ac.model'), (function () {
+          var acModel = core.inlineModelSelect()
+          if (acModel && typeof acModel.setAttribute === 'function') acModel.setAttribute('aria-label', t('hub.pub.ac.model'))
+          return acModel
+        })())),
       f.gen !== 'template' ? field(t('hub.pub.ac.aiPrompt'), h('textarea', {
-        rows: 3, style: 'width:100%', placeholder: t('hub.pub.ac.aiPromptPlaceholder'), value: f.aiPrompt,
+        rows: 3, style: 'width:100%', 'aria-label': t('hub.pub.ac.aiPrompt'), placeholder: t('hub.pub.ac.aiPromptPlaceholder'), value: f.aiPrompt,
         oninput: function (event) { f.aiPrompt = event.target.value }
       }), true) : null,
       field(t('hub.pub.ac.template'), h('textarea', {
-        rows: 3, style: 'width:100%', value: f.template,
+        rows: 3, style: 'width:100%', 'aria-label': t('hub.pub.ac.template'), value: f.template,
         oninput: function (event) { f.template = event.target.value }
       }), true),
       h('div', { class: 'tags' }, ['{nick}', '{kw}', '{author}', '{work_title}', '{a|b|c}'].map(function (v) { return h('span', { class: 'pill' }, v) })),
@@ -1424,7 +1650,7 @@
         field(t('hub.pub.ac.scanDays'), num('scanDays', 1, 90))),
       h('h4', { class: 'section-title' }, t('hub.pub.ac.step4')),
       h('label', { class: 'check' },
-        h('input', { type: 'checkbox', checked: f.draftFirst, onchange: function (event) { f.draftFirst = event.target.checked } }),
+        h('input', { type: 'checkbox', 'aria-label': t('hub.pub.ac.draftFirst'), checked: f.draftFirst, onchange: function (event) { f.draftFirst = event.target.checked } }),
         t('hub.pub.ac.draftFirst')),
       h('div', { class: 'form-grid', style: 'margin-top:8px' },
         field(t('hub.pub.ac.dailyCap'), num('dailyCap', 1, 500)),
@@ -1436,7 +1662,7 @@
         h('button', { class: 'btn primary', onclick: function () { createRule(core, st) } }, t('hub.pub.ac.create'))))
   }
 
-  /** 后端没有评论执行动作：规则只登记在本地，并明确说明未真正发出评论。 */
+  /** 后端没有自动评论专用模块：规则只保存在本机 localStorage，并明确说明未真正发出评论。 */
   function createRule (core, st) {
     var t = core.t
     var f = st.form
@@ -1447,20 +1673,71 @@
         id: Date.now(),
         name: f.name.trim(),
         mode: f.mode,
+        scope: f.scope,
         target: f.target || t('hub.pub.ac.scope.' + f.scope),
         accountId: f.accountId,
         dailyCap: f.dailyCap,
         minGap: f.minGap,
+        template: f.template,
         lastRun: '',
         enabled: false
       })
+      if (!acWriteRules(st.rules)) core.toast(t('hub.pub.ac.loadFailed'), 'error')
       f.name = ''
-      core.toast(t('hub.pub.ac.noBackend'), 'warn')
+      core.toast(t('hub.pub.ac.savedLocal'), 'warn')
       core.render()
     })
   }
 
-  function acRules (core, st) {
+  /** 启用 / 停用：真实切换并持久化，但明确告知执行尚未接入，不假装会发评论。 */
+  function acToggleRule (core, st, row) {
+    var t = core.t
+    row.enabled = !row.enabled
+    if (!acWriteRules(st.rules)) core.toast(t('hub.pub.ac.loadFailed'), 'error')
+    core.toast(row.enabled ? t('hub.pub.ac.enabledLocalHint') : t('hub.pub.ac.disabledLocalHint'), row.enabled ? 'warn' : 'ok')
+    core.render()
+  }
+
+  /**
+   * 一键转为互动任务：调用现有 hub/engagement/task/save（kind/platform/accountId/targetUrl/content/model）。
+   * 自动评论规则缺少完整目标链接与评论正文，因此弹表单补齐后提交，成功后说明已加入互动队列。
+   */
+  function acToEngagement (core, st, row, data) {
+    var t = core.t
+    var rows = (data && data.accounts) || []
+    var account = null
+    for (var i = 0; i < rows.length; i += 1) if (rows[i].id === Number(row.accountId)) account = rows[i]
+    var platforms = (hub.PLATFORMS || []).map(function (item) { return { value: item.key, label: item.label } })
+    var kindOptions = ['reply', 'comment', 'like', 'follow', 'repost'].map(function (kind) {
+      return { value: kind, label: t('hub.pub.ac.engKind.' + kind) }
+    })
+    var defaultContent = ''
+    try { defaultContent = spintaxPreview(row.template || st.form.template, Date.now()) } catch (error) { defaultContent = '' }
+    core.openForm({
+      title: t('hub.pub.ac.engTitle') + ' · ' + row.name,
+      submitText: t('hub.pub.ac.toEngagement'),
+      fields: [
+        { name: 'kind', label: t('hub.pub.ac.engKind'), type: 'select', options: kindOptions, value: row.mode === 'comment' ? 'comment' : 'reply' },
+        { name: 'platform', label: t('hub.pub.ac.engPlatform'), type: 'select', options: platforms, value: (account && account.platform) || (hub.PLATFORMS[0] || {}).key || 'xhs' },
+        { name: 'targetUrl', label: t('hub.pub.ac.engTarget'), placeholder: t('hub.pub.ac.engTargetPlaceholder'), full: true, required: true },
+        { name: 'content', label: t('hub.pub.ac.engContent'), type: 'textarea', value: defaultContent, full: true }
+      ],
+      onSubmit: function (values) {
+        return core.api('hub/engagement/task/save', {
+          kind: values.kind,
+          platform: values.platform,
+          accountId: Number(row.accountId) || 0,
+          targetUrl: values.targetUrl,
+          content: values.content,
+          model: core.S.aiModel || ''
+        }).then(function () {
+          core.toast(t('hub.pub.ac.engQueued'), 'ok')
+        })
+      }
+    })
+  }
+
+  function acRules (core, st, data) {
     var h = core.h
     var t = core.t
     return h('div', { class: 'panel' },
@@ -1472,11 +1749,17 @@
         { title: t('hub.pub.ac.col.account'), render: function (row) { return row.accountId ? '#' + row.accountId : '—' } },
         { title: t('hub.pub.ac.col.rate'), render: function (row) { return row.dailyCap + ' / ' + row.minGap + ' 分钟' } },
         { title: t('hub.pub.ac.col.lastRun'), render: function (row) { return row.lastRun ? when(row.lastRun) : '—' } },
-        { title: t('hub.pub.ac.col.status'), render: function (row) { return row.enabled ? core.badge(t('hub.pub.ac.state.on'), 'green') : core.badge(t('hub.pub.ac.state.off'), 'gray') } },
+        { title: t('hub.pub.ac.col.status'), render: function (row) {
+          return h('div', { class: 'toolbar', style: 'margin:0;flex-wrap:wrap' },
+            row.enabled ? core.badge(t('hub.pub.ac.state.on'), 'green') : core.badge(t('hub.pub.ac.state.off'), 'gray'),
+            core.badge(t('hub.pub.ac.notConnected'), 'orange'))
+        } },
         { title: t('hub.pub.ac.col.actions'), render: function (row) {
-          return h('div', { class: 'toolbar', style: 'margin:0' },
-            h('button', { class: 'btn small', onclick: function () { core.toast(t('hub.pub.ac.noBackend'), 'warn') } }, t('hub.pub.ac.testRun')),
-            h('button', { class: 'btn small', onclick: function () { row.enabled = !row.enabled; core.toast(t('hub.pub.ac.noBackend'), 'warn'); core.render() } }, row.enabled ? t('hub.pub.ac.disable') : t('hub.pub.ac.enable')))
+          // 试跑预览保持禁用（后端无执行动作）；启用/停用持久化但明确告知未接入；可转为互动任务真实入队。
+          return h('div', { class: 'toolbar', style: 'margin:0;flex-wrap:wrap' },
+            h('button', { class: 'btn small', disabled: true, title: t('hub.pub.ac.testRunTitle') }, t('hub.pub.ac.testRun')),
+            h('button', { class: 'btn small', onclick: function () { acToggleRule(core, st, row) } }, row.enabled ? t('hub.pub.ac.disable') : t('hub.pub.ac.enable')),
+            h('button', { class: 'btn small primary', onclick: function () { acToEngagement(core, st, row, data) } }, t('hub.pub.ac.toEngagement')))
         } }
       ], st.rules) : h('div', { class: 'empty' }, t('hub.pub.ac.rulesEmpty')))
   }
@@ -1508,14 +1791,21 @@
     }
     return h('div', { class: 'panel' },
       h('h3', { style: 'margin:0 0 8px' }, t('hub.pub.ac.tasksTitle')),
+      h('div', { class: 'notice', style: 'margin-bottom:6px' }, t('hub.pub.ac.tasksLocalHint')),
       h('div', { class: 'toolbar' },
-        h('input', { type: 'search', placeholder: t('hub.pub.ac.tasksSearch'), value: st.keyword, style: 'min-width:180px', oninput: function (event) { st.keyword = event.target.value; core.render() } }),
-        core.singleSelect([{ value: '', label: t('hub.pub.filter.allStatus') }].concat(Object.keys(AC_KINDS).map(function (key) { return { value: key, label: t('hub.pub.ac.status.' + AC_KINDS[key].key) } })), st.filter, function (value) { st.filter = value; core.render() }),
+        h('input', { type: 'search', placeholder: t('hub.pub.ac.tasksSearch'), 'aria-label': t('hub.pub.ac.tasksSearch'), value: st.keyword, style: 'min-width:180px', onchange: function (event) { st.keyword = event.target.value; core.render() } }),
+        (function () {
+          var statusFilter = core.singleSelect([{ value: '', label: t('hub.pub.filter.allStatus') }].concat(Object.keys(AC_KINDS).map(function (key) { return { value: key, label: t('hub.pub.ac.status.' + AC_KINDS[key].key) } })), st.filter, function (value) { st.filter = value; core.render() })
+          statusFilter.setAttribute('aria-label', t('hub.pub.col.status'))
+          return statusFilter
+        })(),
         h('div', { class: 'spacer' }),
         h('button', { class: 'btn small', onclick: function () {
           core.confirmDialog(t('hub.pub.ac.clean'), t('hub.pub.ac.cleanConfirm')).then(function (ok) {
             if (!ok) return
             st.tasks = st.tasks.filter(function (row) { return row.status === 'DRAFT' || row.status === 'QUEUED' })
+            st.selected = {}
+            core.toast(t('common.updated'), 'ok')
             core.render()
           })
         } }, t('hub.pub.ac.clean')),
@@ -1529,13 +1819,13 @@
       ids.length ? h('div', { class: 'toolbar notice', style: 'align-items:center' },
         h('span', null, t('hub.pub.records.batch', { n: ids.length })),
         h('button', { class: 'btn small primary', onclick: function () { bulk('approve', t('hub.pub.ac.approveSelected'), t('hub.pub.ac.approveConfirm', { n: ids.length })) } }, t('hub.pub.ac.approveSelected')),
-        h('button', { class: 'btn small', onclick: function () { bulk('discard', t('hub.pub.ac.discardSelected'), t('hub.pub.ac.deleteConfirm', { n: ids.length })) } }, t('hub.pub.ac.discardSelected')),
+        h('button', { class: 'btn small', onclick: function () { bulk('discard', t('hub.pub.ac.discardSelected'), t('hub.pub.ac.discardConfirm', { n: ids.length })) } }, t('hub.pub.ac.discardSelected')),
         h('button', { class: 'btn small danger', onclick: function () { bulk('delete', t('hub.pub.ac.deleteSelected'), t('hub.pub.ac.deleteConfirm', { n: ids.length })) } }, t('hub.pub.ac.deleteSelected')),
         h('button', { class: 'btn small', onclick: function () { st.selected = {}; core.render() } }, t('hub.pub.ac.clearSel'))) : null,
       rows.length ? core.table([
         { title: t('hub.pub.ac.col.sourceDraft'), class: 'cell-wrap', render: function (row) {
           return h('label', { class: 'check', style: 'align-items:flex-start' },
-            h('input', { type: 'checkbox', checked: Boolean(st.selected[row.id]), onchange: function (event) { st.selected[row.id] = event.target.checked; core.render() } }),
+            h('input', { type: 'checkbox', 'aria-label': t('hub.pub.ac.col.sourceDraft') + ' #' + row.id, checked: Boolean(st.selected[row.id]), onchange: function (event) { st.selected[row.id] = event.target.checked; core.render() } }),
             h('div', null,
               h('div', { class: 'muted' }, '原文：' + (row.sourceText || '—')),
               h('div', { class: 'excerpt' }, '拟发：' + (row.draftText || '—'))))
@@ -1567,7 +1857,7 @@
     if (!st.data) return h('div', { class: 'notice' }, t('common.loading'))
     return h('div', null,
       acForm(core, st, st.data),
-      acRules(core, st),
+      acRules(core, st, st.data),
       acTasks(core, st))
   })
 
@@ -1579,7 +1869,7 @@
   hub.text['hub.cal.next'] = { zh: '下一月', en: 'Next' }
   hub.text['hub.cal.empty'] = { zh: '本月暂无发布计划', en: 'No plan this month' }
   hub.text['hub.cal.reschedule'] = { zh: '改期', en: 'Reschedule' }
-  hub.text['hub.cal.publishNow'] = { zh: '立即发布', en: 'Publish now' }
+  hub.text['hub.cal.publishNow'] = { zh: '立即入队发布', en: 'Queue to publish now' }
   hub.text['hub.cal.cancel'] = { zh: '取消发布', en: 'Cancel' }
   hub.text['hub.cal.newTime'] = { zh: '新时间（yyyy-mm-dd hh:mm）', en: 'New time (yyyy-mm-dd hh:mm)' }
   hub.text['hub.cal.detail'] = { zh: '查看帖子', en: 'View post' }
@@ -1588,42 +1878,49 @@
   function openCalendarRecord (core, row, refresh) {
     var h = core.h
     var t = core.t
-    var root = document.getElementById('modal-root')
-    while (root.firstChild) root.removeChild(root.firstChild)
-    var close = function () { while (root.firstChild) root.removeChild(root.firstChild) }
+    var modal = null
+    var close = function () { if (modal) modal.close() }
     var done = row.status === 'DONE'
-    root.appendChild(h('div', { class: 'modal-backdrop', onclick: function (event) { if (event.target === event.currentTarget) close() } },
-      h('div', { class: 'modal', style: 'width:min(480px,94vw)' },
-        h('div', { class: 'toolbar' }, h('strong', null, row.title || ('#' + row.id)), h('div', { class: 'spacer' }), h('button', { class: 'btn small', onclick: close }, t('common.close'))),
-        h('div', { class: 'form-grid' },
-          h('div', { class: 'field' }, h('label', null, '平台'), h('span', null, (hub.platform(row.platform) || {}).label || row.platform || '—')),
-          h('div', { class: 'field' }, h('label', null, '状态'), h('span', null, row.status)),
-          h('div', { class: 'field' }, h('label', null, '计划时间'), h('span', null, (row.scheduledAt || '').slice(0, 16).replace('T', ' ') || '—')),
-          h('div', { class: 'field' }, h('label', null, '作品 ID'), h('span', null, '#' + row.id))),
-        h('div', { class: 'toolbar', style: 'margin-top:10px' },
-          h('button', { class: 'btn small primary', disabled: done, title: done ? '已完成的记录不能改期' : '', onclick: function () {
-            core.openForm({ title: t('hub.cal.reschedule'), submitText: t('common.save'), fields: [{ name: 'scheduledAt', label: t('hub.cal.newTime'), value: (row.scheduledAt || '').slice(0, 16).replace('T', ' ') }], onSubmit: function (values) {
-              return core.api('hub/publish/reschedule', { id: row.id, scheduledAt: values.scheduledAt }).then(function () { close(); refresh() })
-            } })
-          } }, t('hub.cal.reschedule')),
-          h('button', { class: 'btn small', disabled: done, onclick: function () {
-            core.confirmDialog(t('hub.cal.publishNow'), row.title).then(function (yes) {
-              if (!yes) return
-              core.api('hub/publish/now', { id: row.id }).then(function () { core.toast(t('common.saved'), 'ok'); close(); refresh() }).catch(function (error) { core.reportError(t('common.error'), error) })
-            })
-          } }, t('hub.cal.publishNow')),
-          h('button', { class: 'btn small danger', disabled: done, onclick: function () {
-            core.api('hub/publish/cancel', { id: row.id }).then(function () { close(); refresh() }).catch(function (error) { core.reportError(t('common.error'), error) })
-          } }, t('hub.cal.cancel'))))))
+    var content = h('div', null,
+      h('div', { class: 'toolbar' }, h('strong', null, row.title || ('#' + row.id)), h('div', { class: 'spacer' }), h('button', { class: 'btn small', onclick: close }, t('common.close'))),
+      h('div', { class: 'form-grid' },
+        h('div', { class: 'field' }, h('label', null, '平台'), h('span', null, (hub.platform(row.platform) || {}).label || row.platform || '—')),
+        h('div', { class: 'field' }, h('label', null, '状态'), h('span', null, row.status)),
+        h('div', { class: 'field' }, h('label', null, '计划时间'), h('span', null, (row.scheduledAt || '').slice(0, 16).replace('T', ' ') || '—')),
+        h('div', { class: 'field' }, h('label', null, '作品 ID'), h('span', null, '#' + row.id))),
+      h('div', { class: 'toolbar', style: 'margin-top:10px' },
+        h('button', { class: 'btn small primary', disabled: done, title: done ? '已完成的记录不能改期' : '', onclick: function () {
+          core.openForm({ title: t('hub.cal.reschedule'), submitText: t('common.save'), fields: [{ name: 'scheduledAt', label: t('hub.cal.newTime'), value: (row.scheduledAt || '').slice(0, 16).replace('T', ' ') }], onSubmit: function (values) {
+            return core.api('hub/publish/reschedule', { id: row.id, scheduledAt: values.scheduledAt }).then(function () { close(); refresh() }).catch(function (error) { core.reportError(t('common.error'), error) })
+          } })
+        } }, t('hub.cal.reschedule')),
+        h('button', { class: 'btn small', disabled: done, onclick: function () {
+          core.confirmDialog(t('hub.pub.action.now'), t('hub.pub.action.nowConfirm', { title: row.title || ('#' + row.id) })).then(function (yes) {
+            if (!yes) return
+            core.api('hub/publish/now', { id: row.id }).then(function () { core.toast(t('hub.pub.submitted'), 'ok'); close(); refresh() }).catch(function (error) { core.reportError(t('common.error'), error) })
+          })
+        } }, t('hub.cal.publishNow')),
+        h('button', { class: 'btn small danger', disabled: done, onclick: function () {
+          core.confirmDialog(t('hub.pub.action.cancel'), t('hub.pub.action.cancelConfirm', { title: row.title || ('#' + row.id) })).then(function (yes) {
+            if (!yes) return
+            core.api('hub/publish/cancel', { id: row.id }).then(function () { core.toast(t('common.updated'), 'ok'); close(); refresh() }).catch(function (error) { core.reportError(t('common.error'), error) })
+          })
+        } }, t('hub.cal.cancel'))))
+    modal = core.openModal({ content: content, width: 'min(480px,94vw)' })
   }
 
-  function calendarView (core, st) {
+  function calendarView (core, st, scopePlatform) {
     var h = core.h
     var t = core.t
-    if (!st.calendar) st.calendar = { month: new Date().toISOString().slice(0, 7), mode: 'month', data: null }
+    if (!st.calendar) st.calendar = { month: new Date().toISOString().slice(0, 7), mode: 'month', data: null, loadedPlatform: null }
     var cal = st.calendar
+    var platform = scopePlatform && scopePlatform !== 'all' ? scopePlatform : ''
+    if (cal.loadedPlatform !== platform) {
+      cal.loadedPlatform = platform
+      cal.data = null
+    }
     if (!cal.data) {
-      core.api('hub/publish?view=calendar&month=' + cal.month).then(function (data) {
+      core.api('hub/publish?view=calendar&month=' + cal.month + (platform ? '&platform=' + encodeURIComponent(platform) : '')).then(function (data) {
         cal.data = data
         core.render()
       }).catch(function (error) {
@@ -1659,17 +1956,20 @@
       return h('div', { class: 'toolbar', style: 'margin:2px 0 0;flex-wrap:wrap' },
         h('button', { class: 'btn small', onclick: function () {
           core.openForm({ title: t('hub.cal.reschedule'), submitText: t('common.save'), fields: [{ name: 'scheduledAt', label: t('hub.cal.newTime'), value: (record.scheduledAt || '').slice(0, 16).replace('T', ' ') }], onSubmit: function (values) {
-            return core.api('hub/publish/reschedule', { id: record.id, scheduledAt: values.scheduledAt }).then(refresh)
+            return core.api('hub/publish/reschedule', { id: record.id, scheduledAt: values.scheduledAt }).then(refresh).catch(function (error) { core.reportError(t('common.error'), error) })
           } })
         } }, t('hub.cal.reschedule')),
         h('button', { class: 'btn small primary', onclick: function () {
-          core.confirmDialog(t('hub.cal.publishNow'), record.title).then(function (yes) {
+          core.confirmDialog(t('hub.pub.action.now'), t('hub.pub.action.nowConfirm', { title: record.title || ('#' + record.id) })).then(function (yes) {
             if (!yes) return
-            core.api('hub/publish/now', { id: record.id }).then(function () { core.toast(t('common.saved'), 'ok'); refresh() }).catch(function (error) { core.reportError(t('common.error'), error) })
+            core.api('hub/publish/now', { id: record.id }).then(function () { core.toast(t('hub.pub.submitted'), 'ok'); refresh() }).catch(function (error) { core.reportError(t('common.error'), error) })
           })
         } }, t('hub.cal.publishNow')),
         h('button', { class: 'btn small danger', onclick: function () {
-          core.api('hub/publish/cancel', { id: record.id }).then(refresh).catch(function (error) { core.reportError(t('common.error'), error) })
+          core.confirmDialog(t('hub.pub.action.cancel'), t('hub.pub.action.cancelConfirm', { title: record.title || ('#' + record.id) })).then(function (yes) {
+            if (!yes) return
+            core.api('hub/publish/cancel', { id: record.id }).then(function () { core.toast(t('common.updated'), 'ok'); refresh() }).catch(function (error) { core.reportError(t('common.error'), error) })
+          })
         } }, t('hub.cal.cancel')))
     }
     var cellOf = function (date) {
@@ -1684,7 +1984,7 @@
           var id = Number(event.dataTransfer && event.dataTransfer.getData('text/plain'))
           if (!id) return
           core.openForm({ title: t('hub.cal.reschedule'), submitText: t('common.save'), fields: [{ name: 'scheduledAt', label: t('hub.cal.newTime'), value: date + ' 10:00' }], onSubmit: function (values) {
-            return core.api('hub/publish/reschedule', { id: id, scheduledAt: values.scheduledAt }).then(refresh)
+            return core.api('hub/publish/reschedule', { id: id, scheduledAt: values.scheduledAt }).then(refresh).catch(function (error) { core.reportError(t('common.error'), error) })
           } })
         }
       },

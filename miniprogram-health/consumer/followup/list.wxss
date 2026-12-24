@@ -1,6 +1,6 @@
 .task {
   padding: 24rpx 0;
-  border-bottom: 1rpx solid #f0f1f5;
+  border-bottom: 1rpx solid var(--border-subtle, #f0f1f5);
 }
 
 .task:last-child {

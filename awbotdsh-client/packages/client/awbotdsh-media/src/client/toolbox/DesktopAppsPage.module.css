@@ -256,6 +256,17 @@
   font: inherit;
 }
 
+.input {
+  flex: 1 1 120px;
+  min-width: 0;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  border-radius: var(--dsw-radius-sm);
+  padding: 5px 8px;
+  font: inherit;
+}
+
 .primary {
   border: 0;
   border-radius: var(--dsw-radius-sm);

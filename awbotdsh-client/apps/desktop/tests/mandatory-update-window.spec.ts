@@ -395,6 +395,13 @@ it('reports a browser-opening failure in the native fallback without claiming do
 })
 
 
+it('adds the mandatory reason when a policy supplies only custom detail copy', () => {
+  const f = setup()
+  f.policy({ blocking: true, checking: false, title: 'Configured title', detail: 'Configured detail' })
+  expect(f.view().policy.title).toBe('Configured title')
+  expect(f.view().policy.detail).toBe('Configured detail\n\n当前版本已停止支持，请更新后继续使用。')
+})
+
 it('uses the configured policy title as the native headline without repeating it in detail', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
   const f = setup()
@@ -405,7 +412,7 @@ it('uses the configured policy title as the native headline without repeating it
   await Promise.resolve()
   const options = native.messageBox.mock.calls[0]![1]
   expect(options.message).toBe('Configured title')
-  expect(options.detail).toBe('Configured detail\n\n新版本：1.0.1-nightly.1')
+  expect(options.detail).toBe('Configured detail\n\n当前版本已停止支持，请更新后继续使用。\n\n新版本：1.0.1-nightly.1')
 })
 
 

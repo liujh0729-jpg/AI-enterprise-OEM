@@ -32,8 +32,9 @@ export function AiAgentButton({ face, title, kind }: {
     disabled: !face.enabled,
     style: {
       display: 'inline-flex', alignItems: 'center', gap: 6, height: 26, padding: '0 10px', borderRadius: 999,
-      border: '1px solid var(--dsw-alias-border-l3, rgba(127,127,127,.35))', background: 'var(--dsw-alias-bg-base, transparent)',
-      color: 'inherit', fontSize: 12, lineHeight: 1, cursor: face.enabled ? 'pointer' : 'not-allowed',
+      border: '1px solid var(--dsw-alias-border-l3, rgba(127,127,127,.35))', background: 'transparent',
+      // 不用 inherit：浅色页头会把文字染成同样的浅色而看不清，固定用宿主主文字色。
+      color: 'var(--dsw-alias-label-primary, #1f2329)', fontSize: 12, lineHeight: 1, cursor: face.enabled ? 'pointer' : 'not-allowed',
       opacity: face.enabled ? 1 : 0.5, whiteSpace: 'nowrap', flex: 'none',
     },
     onClick: () => { if (active) face.close(kind); else face.open({ kind, title }) },

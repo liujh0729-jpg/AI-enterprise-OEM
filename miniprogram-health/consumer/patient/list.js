@@ -67,12 +67,12 @@ Page({
     wx.showModal({
       title: "删除就诊人",
       content: "删除后该就诊人将不再出现在预约与档案列表中，确定删除吗？",
-      confirmColor: "#f5413d",
+      confirmColor: "#e5484d",
       success: async (res) => {
         if (!res.confirm) return;
         try {
           await api.removePatient(id);
-          wx.showToast({ title: "已删除" });
+          wx.showToast({ title: "已删除", icon: "none" });
           if (session.getPatientId() === id) session.setPatientId(0);
           this.load();
         } catch (error) {

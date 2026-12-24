@@ -1,6 +1,6 @@
 .tabs {
   white-space: nowrap;
-  background: #fff;
+  background: var(--bg-card, #fff);
   padding: 0 12rpx;
 }
 
@@ -8,21 +8,21 @@
   display: inline-block;
   padding: 24rpx 20rpx;
   font-size: 28rpx;
-  color: #4e5969;
+  color: var(--text-secondary, #4e5969);
 }
 
 .tab-active {
-  color: #3370ff;
+  color: var(--brand, #3370ff);
   font-weight: 600;
-  border-bottom: 4rpx solid #3370ff;
+  border-bottom: 4rpx solid var(--brand, #3370ff);
 }
 
 .error {
   margin: 24rpx;
   padding: 16rpx;
   border-radius: 12rpx;
-  background: #fdecec;
-  color: #c62828;
+  background: var(--danger-soft, #fdecec);
+  color: var(--danger, #e5484d);
   font-size: 24rpx;
   line-height: 1.6;
 }
@@ -37,14 +37,14 @@
 
 .order-no {
   font-size: 26rpx;
-  color: #4e5969;
+  color: var(--text-secondary, #4e5969);
 }
 
 .badge {
   padding: 4rpx 14rpx;
   border-radius: 18rpx;
-  background: #eef3ff;
-  color: #3370ff;
+  background: var(--brand-soft, #eef3ff);
+  color: var(--brand, #3370ff);
   font-size: 22rpx;
 }
 

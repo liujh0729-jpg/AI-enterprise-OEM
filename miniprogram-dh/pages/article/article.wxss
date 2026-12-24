@@ -11,7 +11,7 @@
 .time {
   margin-top: 12rpx;
   font-size: 22rpx;
-  color: #8a8f99;
+  color: var(--text-muted, #8a8f99);
 }
 
 .cover {
@@ -22,8 +22,8 @@
   padding: 24rpx 28rpx 60rpx;
   font-size: 30rpx;
   line-height: 1.8;
-  color: #2b3038;
-  background: #ffffff;
+  color: var(--text-primary, #2b3038);
+  background: var(--bg-card, #ffffff);
 }
 
 .video {
@@ -33,7 +33,7 @@
 
 .summary {
   font-size: 28rpx;
-  color: #4e5561;
+  color: var(--text-secondary, #4e5561);
   line-height: 1.7;
 }
 
@@ -44,5 +44,6 @@
   text-align: center;
   border-radius: 40rpx;
   background: var(--primary);
+  background-image: linear-gradient(var(--btn-shade, transparent), var(--btn-shade, transparent));
   color: #ffffff;
 }

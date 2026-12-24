@@ -170,7 +170,7 @@ const CATALOG: ModelCatalogPayload = {
   imageSizeOptions: [{ id: '1K', label: '1K', source: 'default', pixels: 1024 }],
   qualityOptions: [{ id: 'high', label: '高清', source: 'default' }],
   optionSource: 'default',
-  pickers: { image: [], video: [], audio: [], music: [], asr: [], vision: [], embedding: [], enhance: [] },
+  pickers: { image: [], video: [], audio: [], music: [], asr: [], vision: [], embedding: [], enhance: [], threeD: [] },
   textModels: [],
   textSelection: null,
 }

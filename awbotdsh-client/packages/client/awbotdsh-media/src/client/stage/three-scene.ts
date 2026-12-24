@@ -119,6 +119,9 @@ export interface StageScene {
   readonly scene: THREE.Scene
   readonly camera: THREE.PerspectiveCamera
   readonly actors: ReadonlyMap<string, THREE.Group>
+  /** 场景地面与网格，供视口的显示开关控制。 */
+  readonly ground?: THREE.Mesh
+  readonly grid?: THREE.GridHelper
 }
 
 export type ModelFormat = 'glb' | 'gltf' | 'fbx'
@@ -176,5 +179,5 @@ export function buildShotScene(shot: StageShot): StageScene {
     actors.set(actor.id, node)
   }
   const camera = new THREE.PerspectiveCamera(42, 16 / 9, 0.05, 500)
-  return { scene, camera, actors }
+  return { scene, camera, actors, ground, grid }
 }

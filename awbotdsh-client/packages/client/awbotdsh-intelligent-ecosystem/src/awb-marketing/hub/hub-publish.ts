@@ -86,14 +86,16 @@ export function createPublishModule (): HubModule {
         if (view === 'calendar') {
           // 日历排期：按计划时间（scheduledAt）聚合，供周/月视图与拖拽改期使用。
           const month = query.get('month') || new Date().toISOString().slice(0, 7)
+          const platform = query.get('platform') || ''
+          const rows = (platform && platform !== 'all' ? db.publishes.filter(item => item.platform === platform) : db.publishes)
           const byDay: Record<string, Array<{ id: number; title: string; platform: string; status: string; time: string }>> = {}
-          for (const record of db.publishes) {
+          for (const record of rows) {
             const at = record.scheduledAt || record.createdAt
             if (!at || at.slice(0, 7) !== month) continue
             const day = at.slice(0, 10)
             ;(byDay[day] = byDay[day] || []).push({ id: record.id, title: record.title, platform: record.platform, status: record.status, time: at.slice(11, 16) })
           }
-          return { month, days: byDay, records: db.publishes.filter(item => (item.scheduledAt || item.createdAt).slice(0, 7) === month) }
+          return { month, days: byDay, records: rows.filter(item => (item.scheduledAt || item.createdAt).slice(0, 7) === month) }
         }
         return {
           accounts: db.accounts,
@@ -107,15 +109,17 @@ export function createPublishModule (): HubModule {
         const kind = query.get('kind') || ''
         const status = query.get('status') || ''
         const keyword = query.get('keyword') || ''
-        const tasks = db.queueTasks.filter(item =>
+        const platform = query.get('platform') || ''
+        const scoped = platform && platform !== 'all' ? db.queueTasks.filter(item => item.platform === platform) : db.queueTasks
+        const tasks = scoped.filter(item =>
           (!kind || item.kind === kind) && (!status || item.status === status) && (!keyword || item.label.includes(keyword)))
         return {
           stats: {
-            pending: db.queueTasks.filter(item => item.status === 'WAITING').length,
-            waiting: db.queueTasks.filter(item => item.status === 'WAITING').length,
-            running: db.queueTasks.filter(item => item.status === 'RUNNING').length,
-            riskDelayed: db.queueTasks.filter(item => item.status === 'RISK_DELAY').length,
-            failed: db.queueTasks.filter(item => item.status === 'FAILED').length,
+            pending: scoped.filter(item => item.status === 'WAITING').length,
+            waiting: scoped.filter(item => item.status === 'WAITING').length,
+            running: scoped.filter(item => item.status === 'RUNNING').length,
+            riskDelayed: scoped.filter(item => item.status === 'RISK_DELAY').length,
+            failed: scoped.filter(item => item.status === 'FAILED').length,
           },
           tasks,
         }

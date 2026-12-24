@@ -9,15 +9,15 @@
   border-radius: 50%;
   line-height: 96rpx;
   font-size: 52rpx;
-  color: #fff;
+  color: var(--text-inverse, #fff);
 }
 
 .result-icon.ok {
-  background: #12a150;
+  background: var(--success, #12a150);
 }
 
 .result-icon.warn {
-  background: #f0a020;
+  background: var(--warning-bg, #f0a020);
 }
 
 .result-title {

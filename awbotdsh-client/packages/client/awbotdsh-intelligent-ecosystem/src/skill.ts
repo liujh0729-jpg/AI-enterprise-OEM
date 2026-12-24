@@ -37,7 +37,7 @@ export const INSIGHT_SKILL_CONTENT = `# 智慧分析（本机独立运行）
 5. 调 \`intelligent_work_list_hotspots\` 看分层；对萌芽或上升热点再调 \`intelligent_work_get_hotspot\`。
 6. 最后 \`intelligent_work_generate_report(scope="hotspot")\` 产出快报。
 
-## 趋势分析流程
+## 时尚趋势分析流程
 
 1. \`intelligent_work_overview(scope="trend")\` 确认现状。
 2. \`intelligent_work_save_source\` 配电商列表页（kind=ecomList/shopPage，platform=taobao，urlTemplate 或 siteUrl），或自定义站点（kind=customSite）。
@@ -69,7 +69,7 @@ export const INSIGHT_SKILL_CONTENT = `# 智慧分析（本机独立运行）
 ## 电商情报与共享数据层
 
 - 数据源是并列的：本机采集、手动导入/抓取、P2P 共享层都可以往同一份本机库写数据；分析只读本机库。共享层是可选来源，停用或不可达不影响其它功能。
-- 先采集/导入：在「热点分析 → 采集数据源」配置公开页面并采集，或手动导入/抓取公开链接；没有数据时不要编造榜单。
+- 先采集/导入：在「智慧分析 → 数据采集 → 内容采集」配置公开页面并采集，或手动导入/抓取公开链接（数据采集页是统一采集入口）；没有数据时不要编造榜单。
 - 共享是可选增强：\`bigdata_*\` 负责入网、贡献与查询。贡献走 \`bigdata_report\`（必须带 provenance）；查询前需完成分片存储与做种义务，未完成时如实说明并给可行动指引。
 - 分析工具：\`intelligent_work_intel_feed\`（精选/热点排序）、\`intelligent_work_intel_digest\`（日报）、\`intelligent_work_intel_creators\`（达人库）。热度 = 10×log10(1+赞+3×评+5×转) × 时间衰减。
 - 互动量不等于销量；没有粉丝数等字段时不补造，只用已有内容统计。

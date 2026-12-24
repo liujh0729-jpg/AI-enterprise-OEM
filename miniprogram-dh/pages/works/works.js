@@ -106,7 +106,7 @@ Page({
         api
           .removeWork(id)
           .then(() => {
-            wx.showToast({ title: "已删除" });
+            wx.showToast({ title: "已删除", icon: "none" });
             this.load();
           })
           .catch(auth.showError);

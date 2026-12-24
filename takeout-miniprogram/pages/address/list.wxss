@@ -3,11 +3,11 @@
 }
 
 .address-card {
-  background: #ffffff;
+  background: var(--bg-card, #ffffff);
   border-radius: 22rpx;
   padding: 26rpx;
   margin-bottom: 18rpx;
-  box-shadow: 0 8rpx 22rpx rgba(44, 38, 34, 0.05);
+  box-shadow: var(--shadow-card, 0 8rpx 22rpx rgba(44, 38, 34, 0.05));
 }
 
 .address-head {
@@ -23,39 +23,39 @@
 
 .address-phone {
   font-size: 24rpx;
-  color: #80746c;
+  color: var(--text-muted, #80746c);
 }
 
 .default-tag {
   padding: 4rpx 12rpx;
   border-radius: 8rpx;
-  background: #fdf0ef;
-  color: #c73b36;
+  background: var(--brand-soft, #fdf0ef);
+  color: var(--brand-text, #c73b36);
   font-size: 20rpx;
 }
 
 .address-line {
   margin-top: 12rpx;
   font-size: 26rpx;
-  color: #5e534c;
+  color: var(--text-secondary, #5e534c);
   line-height: 1.5;
 }
 
 .address-actions {
   margin-top: 18rpx;
   padding-top: 16rpx;
-  border-top: 1rpx solid #f3eeea;
+  border-top: 1rpx solid var(--border, #f3eeea);
   display: flex;
   gap: 30rpx;
 }
 
 .link {
   font-size: 24rpx;
-  color: #7a6f67;
+  color: var(--text-muted, #7a6f67);
 }
 
 .link-danger {
-  color: #c73b36;
+  color: var(--brand-text, #c73b36);
 }
 
 .add-btn {

@@ -180,7 +180,7 @@ Page({
         api
           .cancelOrder(this.orderId, (res.content || "").trim())
           .then(() => {
-            wx.showToast({ title: "已取消" });
+            wx.showToast({ title: "已取消", icon: "none" });
             this.load();
           })
           .catch((error) =>

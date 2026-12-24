@@ -5,9 +5,13 @@
  * `navigation.ts` 做相机导航、`overlay.ts` 画参考视频与安全框、
  * `picking.ts` 做点选 / 框选 / 悬停的屏幕空间判定。
  * 组件只持有渲染运行时；文档数据与修改意图都来自 props。
+ *
+ * 视角操控：每个视口自带工具条（标准视角预设、放大 / 缩小、重置视角）与
+ * 显示开关（网格、画框/安全框）；外层可选择单视图 / 双视图 / 四视图布局，
+ * 每个视口有独立相机与视角状态。
  */
 
-import { createElement, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createElement, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import * as THREE from 'three'
 
 import type { StageReference, StageShot } from '../../../contract/stage.ts'
@@ -19,8 +23,9 @@ import {
   type GizmoAxis, type GizmoMode, type GizmoSpace, type Ray,
 } from './gizmo.ts'
 import {
-  focus, frontView, localView, orbit, orbitPosition, pan, topView, viewDirection, zoom,
-  type OrbitState,
+  DEFAULT_ORBIT_VIEW, VIEW_PRESETS, focus, initialViewFor, frontView, localView, orbit, orbitPosition, pan, topView,
+  viewDirection, zoom, zoomStep,
+  type OrbitState, type StandardView,
 } from './navigation.ts'
 import { aspectOf, frameRect, referenceLayout, safeRects } from './overlay.ts'
 import { verticalFovFromLens } from '../../stage/unrender/index.ts'
@@ -52,6 +57,10 @@ export interface ViewportEditorProps {
   readonly gizmoSpace: GizmoSpace
   readonly reference?: StageReference | undefined
   readonly referenceUrl?: string | undefined
+  /** 多视图布局的视口数量（单视图 / 双视图 / 四视图），由外层持有。 */
+  readonly layout?: 'single' | 'dual' | 'quad'
+  /** 界面语言（`zh` 开头为中文），用于工具条双语文案。 */
+  readonly locale?: string
   readonly onTransform: (actorId: string, transform: ViewportTransform) => void
   readonly onSelectionChange: (ids: readonly string[]) => void
   readonly onShadingChange?: (shading: ShadingMode) => void
@@ -72,12 +81,61 @@ const HOVER_INTERVAL_MS = 50
 /** 按下与抬起距离小于该值（像素）时视为单击，点选已在按下时完成。 */
 const CLICK_THRESHOLD_PX = 3
 
-/** 视口编辑器。 */
-export function ViewportEditor(props: ViewportEditorProps): ReturnType<typeof createElement> {
-  const { shot, frame, selectedIds, shading, gizmoMode, gizmoSpace } = props
+/** 视口显示开关。 */
+interface ViewportDisplay {
+  showGuides: boolean
+  showGrid: boolean
+}
+
+/** 每个视口格子的定义：视角来源（标准视图或自由透视）与显示标签。 */
+interface PaneSlot {
+  readonly key: string
+  readonly initialView: StandardView | 'perspective'
+  readonly labelZh: string
+  readonly labelEn: string
+}
+
+function paneSlots(layout: 'single' | 'dual' | 'quad'): readonly PaneSlot[] {
+  if (layout === 'quad') {
+    return [
+      { key: 'pane-front', initialView: 'front', labelZh: '正视图', labelEn: 'Front' },
+      { key: 'pane-right', initialView: 'right', labelZh: '右视图', labelEn: 'Right' },
+      { key: 'pane-top', initialView: 'top', labelZh: '顶视图', labelEn: 'Top' },
+      { key: 'pane-persp', initialView: 'perspective', labelZh: '透视视图', labelEn: 'Perspective' },
+    ]
+  }
+  if (layout === 'dual') {
+    return [
+      { key: 'pane-front', initialView: 'front', labelZh: '正视图', labelEn: 'Front' },
+      { key: 'pane-right', initialView: 'right', labelZh: '右视图', labelEn: 'Right' },
+    ]
+  }
+  return [{ key: 'pane-persp', initialView: 'perspective', labelZh: '3D 视图', labelEn: '3D view' }]
+}
+
+/** 视口工具条上标准视角按钮的短标签。 */
+const PRESET_SHORT: Readonly<Record<StandardView, { zh: string; en: string }>> = {
+  front: { zh: '前', en: 'F' },
+  back: { zh: '后', en: 'B' },
+  left: { zh: '左', en: 'L' },
+  right: { zh: '右', en: 'R' },
+  top: { zh: '顶', en: 'T' },
+  bottom: { zh: '底', en: 'D' },
+}
+
+/** 单个视口格子：独立渲染器 / 相机 / 视角与工具条。 */
+function ViewportPane(props: ViewportEditorProps & {
+  readonly slot: PaneSlot
+  readonly display: ViewportDisplay
+  readonly onToggleGuides: () => void
+  readonly onToggleGrid: () => void
+  readonly localeIsZh: boolean
+}): ReturnType<typeof createElement> {
+  const { shot, frame, selectedIds, shading, gizmoMode, gizmoSpace, slot, display } = props
+  const t = (zh: string, en: string): string => (props.localeIsZh ? zh : en)
   const host = useRef<HTMLDivElement>(null)
   const runtime = useRef<Runtime | null>(null)
-  const [view, setView] = useState<OrbitState>({ target: [0, 1, 0], azimuth: 0.7, elevation: 0.45, distance: 8 })
+  const [view, setView] = useState<OrbitState>(() => initialViewFor(slot.initialView))
   const [selectionRect, setSelectionRect] = useState<ScreenBox | null>(null)
   const [hoverId, setHoverId] = useState<string | undefined>(undefined)
   const drag = useRef<{ actorId: string; axis: GizmoAxis; begun: ReturnType<typeof beginAxisDrag>; start: ViewportTransform } | null>(null)
@@ -92,7 +150,8 @@ export function ViewportEditor(props: ViewportEditorProps): ReturnType<typeof cr
     renderer.setPixelRatio(window.devicePixelRatio)
     element.appendChild(renderer.domElement)
     const built = buildShotScene(shot)
-    const orbitCamera = new THREE.PerspectiveCamera(verticalFovFromLens(shot.camera.focalLength, aspectRatioOf(shot.camera.aspectRatio)), 16 / 9, 0.05, 500)
+    const fov = verticalFovFromLens(shot.camera.focalLength, aspectRatioOf(shot.camera.aspectRatio))
+    const orbitCamera = new THREE.PerspectiveCamera(fov, 16 / 9, 0.05, 500)
     const box = new THREE.BoxHelper(new THREE.Object3D(), 0x4772b3)
     box.visible = false
     const hoverBox = new THREE.BoxHelper(new THREE.Object3D(), 0x8fb3e8)
@@ -100,11 +159,13 @@ export function ViewportEditor(props: ViewportEditorProps): ReturnType<typeof cr
     built.scene.add(box, hoverBox)
     runtime.current = { renderer, built, orbitCamera, box, hoverBox }
     return () => {
+      // 释放 WebGL 上下文，避免反复切换多视图布局时超出浏览器上下文数量上限。
+      ;(renderer as { forceContextLoss?: () => void }).forceContextLoss?.()
       renderer.dispose()
       renderer.domElement.remove()
       runtime.current = null
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在镜头身份变化时重建
+    // 只在镜头身份变化时重建场景，shot 的其余字段由下方每帧 effect 采样。
   }, [shot.id])
 
   // 每帧：采样并应用角色与相机，再按视口状态渲染。
@@ -122,15 +183,19 @@ export function ViewportEditor(props: ViewportEditorProps): ReturnType<typeof cr
     current.orbitCamera.updateMatrixWorld()
 
     const { scene } = current.built
+    if (current.built.ground) current.built.ground.visible = display.showGrid
+    if (current.built.grid) current.built.grid.visible = display.showGrid
     applyLighting(scene, shot.lighting)
     for (const actor of shot.actors) {
       const node = current.built.actors.get(actor.id)
       if (!node) continue
       const clip = actor.pose?.clip ?? undefined
-      const snapshot = sampleActor(actor, shot.actorTracks[actor.id] ?? [], frame, shot.timeline.fps, name => (name === clip ? 1 : undefined))
+      const snapshot = sampleActor(
+        actor, shot.actorTracks[actor.id] ?? [], frame, shot.timeline.fps, name => (name === clip ? 1 : undefined),
+      )
       applyActorSnapshot(node, snapshot)
       node.visible = !actor.hidden
-      node.traverse(child => {
+      node.traverse((child) => {
         if (child instanceof THREE.Mesh && child.material instanceof THREE.MeshStandardMaterial) {
           child.material.wireframe = shading === 'wireframe'
         }
@@ -154,7 +219,7 @@ export function ViewportEditor(props: ViewportEditorProps): ReturnType<typeof cr
       current.hoverBox.visible = false
     }
     current.renderer.render(scene, current.orbitCamera)
-  }, [frame, hoverId, shading, selectedIds, shot, view])
+  }, [frame, hoverId, shading, selectedIds, shot, view, display.showGrid])
 
   const sampledCamera = sampleCamera(shot.cameraTrack, frame, shot.camera)
   const cameraName = useMemo(() => {
@@ -167,8 +232,9 @@ export function ViewportEditor(props: ViewportEditorProps): ReturnType<typeof cr
     if (!element) return null
     const bounds = element.getBoundingClientRect()
     const ndc = screenToNdc(event.clientX - bounds.left, event.clientY - bounds.top, bounds.width, bounds.height)
-    return rayFromCamera(orbitPosition(view), ndc, verticalFovFromLens(shot.camera.focalLength, aspectRatioOf(shot.camera.aspectRatio)), bounds.width / Math.max(1, bounds.height))
-  }, [view])
+    const fov = verticalFovFromLens(shot.camera.focalLength, aspectRatioOf(shot.camera.aspectRatio))
+    return rayFromCamera(orbitPosition(view), ndc, fov, bounds.width / Math.max(1, bounds.height))
+  }, [shot.camera.focalLength, shot.camera.aspectRatio, view])
 
   /** 各角色节点在世界空间里投影到屏幕的包围盒与深度，供框选 / 悬停使用。 */
   const actorScreenBoxes = useCallback((): PickCandidate[] => {
@@ -293,7 +359,7 @@ export function ViewportEditor(props: ViewportEditorProps): ReturnType<typeof cr
     lastHoverAt.current = now
     const target = hoverTarget(actorScreenBoxes(), x, y)
     if (target !== hoverId) setHoverId(target)
-  }, [actorScreenBoxes, gizmoAxis, gizmoMode, hoverId, pointerToRay, props, selectionRect])
+  }, [actorScreenBoxes, gizmoMode, hoverId, pointerToRay, props, selectionRect])
 
   const onPointerUp = useCallback((event: { clientX: number; clientY: number; shiftKey?: boolean }) => {
     drag.current = null
@@ -343,6 +409,16 @@ export function ViewportEditor(props: ViewportEditorProps): ReturnType<typeof cr
     setView(current => (state.shift ? pan(current, dx, dy) : orbit(current, dx, dy)))
   }, [])
 
+  /** 切到标准视角（工具条按钮）：只改朝向，保留目标与距离。 */
+  const selectPreset = (preset: StandardView): void => {
+    setView(current => viewDirection(current, preset))
+  }
+
+  /** 工具条放大 / 缩小。 */
+  const zoomBy = (zoomIn: boolean): void => {
+    setView(current => zoomStep(current, zoomIn))
+  }
+
   // 叠加层：参考视频按 reference 布局，画框与安全框按 16:9。
   const container = { width: host.current?.clientWidth ?? 960, height: host.current?.clientHeight ?? 540 }
   const clip = frameRect(container, 16 / 9)
@@ -359,10 +435,54 @@ export function ViewportEditor(props: ViewportEditorProps): ReturnType<typeof cr
     : null
   const safe = safeRects(clip)
 
+  const toolbar = createElement('div', {
+    className: styles.toolbar,
+    role: 'toolbar',
+    'aria-label': t('视角工具', 'View tools'),
+    'data-testid': `director-view-toolbar-${slot.key}`,
+    onPointerDown: (event: { stopPropagation: () => void }) => { event.stopPropagation() },
+  },
+  createElement('div', { className: styles.toolbarRow },
+    VIEW_PRESETS.map(preset => createElement('button', {
+      key: preset.id,
+      type: 'button',
+      className: styles.toolButton,
+      'data-testid': `director-view-preset-${preset.id}`,
+      title: t(preset.labelZh, preset.labelEn),
+      'aria-label': t(preset.labelZh, preset.labelEn),
+      onClick: () => { selectPreset(preset.id) },
+    }, t(PRESET_SHORT[preset.id].zh, PRESET_SHORT[preset.id].en))),
+    createElement('span', { className: styles.toolbarSep }),
+    createElement('button', {
+      type: 'button', className: styles.toolButton, title: t('放大', 'Zoom in'), 'aria-label': t('放大', 'Zoom in'),
+      'data-testid': `director-zoom-in-${slot.key}`, onClick: () => { zoomBy(true) },
+    }, '＋'),
+    createElement('button', {
+      type: 'button', className: styles.toolButton, title: t('缩小', 'Zoom out'), 'aria-label': t('缩小', 'Zoom out'),
+      'data-testid': `director-zoom-out-${slot.key}`, onClick: () => { zoomBy(false) },
+    }, '－'),
+    createElement('button', {
+      type: 'button', className: styles.toolButton, title: t('重置视角', 'Reset view'), 'aria-label': t('重置视角', 'Reset view'),
+      'data-testid': `director-reset-view-${slot.key}`,
+      onClick: () => { setView(slot.initialView === 'perspective' ? DEFAULT_ORBIT_VIEW : initialViewFor(slot.initialView)) },
+    }, '⟲'),
+    createElement('span', { className: styles.toolbarSep }),
+    createElement('button', {
+      type: 'button', className: styles.toolButton, title: t('显示 / 隐藏网格', 'Toggle grid'), 'aria-label': t('显示网格', 'Show grid'),
+      'aria-pressed': display.showGrid, 'data-testid': `director-toggle-grid-${slot.key}`, onClick: props.onToggleGrid,
+    }, t('网格', 'Grid')),
+    createElement('button', {
+      type: 'button', className: styles.toolButton, title: t('显示 / 隐藏画框与安全框', 'Toggle guides'), 'aria-label': t('显示画框', 'Show guides'),
+      'aria-pressed': display.showGuides, 'data-testid': `director-toggle-guides-${slot.key}`, onClick: props.onToggleGuides,
+    }, t('画框', 'Guides')),
+  ),
+  createElement('div', { className: styles.toolbarHint }, t('中键环绕 · 右键平移 · 滚轮缩放', 'Middle-drag: orbit · Right-drag: pan · Wheel: zoom')))
+
   return createElement('div', {
     ref: host,
     className: styles.viewport,
     tabIndex: 0,
+    'data-testid': `director-viewport-${slot.key}`,
     onPointerDown,
     onPointerMove: (event: { clientX: number; clientY: number; buttons: number }) => {
       onNavMove(event)
@@ -374,18 +494,48 @@ export function ViewportEditor(props: ViewportEditorProps): ReturnType<typeof cr
     onKeyDown: handleKeys,
     onMouseDown: onNavDown,
   },
-  createElement('div', { className: `${styles.frameGuide} ${styles.cameraFrame}`, style: { left: clip.left, top: clip.top, width: clip.width, height: clip.height } }),
-  createElement('div', { className: `${styles.frameGuide} ${styles.safeFrame}`, style: { left: safe.action.left, top: safe.action.top, width: safe.action.width, height: safe.action.height } }),
+  display.showGuides
+    ? createElement('div', { className: `${styles.frameGuide} ${styles.cameraFrame}`, style: { left: clip.left, top: clip.top, width: clip.width, height: clip.height } })
+    : null,
+  display.showGuides
+    ? createElement('div', { className: `${styles.frameGuide} ${styles.safeFrame}`, style: { left: safe.action.left, top: safe.action.top, width: safe.action.width, height: safe.action.height } })
+    : null,
   overlay,
   selectionRect
     ? createElement('div', { className: styles.selectionRect, style: { left: selectionRect.x, top: selectionRect.y, width: selectionRect.width, height: selectionRect.height } })
     : null,
+  toolbar,
   createElement('div', { className: styles.hud },
+    createElement('span', { className: styles.paneLabel }, t(slot.labelZh, slot.labelEn)),
     createElement('span', null, cameraName),
     createElement('span', null, `${gizmoMode.toUpperCase()} · ${gizmoSpace === 'world' ? '全局' : '局部'} · ${shadingLabel(shading)}`),
     createElement('span', null, `${shot.timeline.fps}fps · 第 ${frame} 帧`),
   ),
   )
+}
+
+/** 视口编辑器：按布局渲染单 / 双 / 四视图，各视口共享同一镜头文档但相机独立。 */
+export function ViewportEditor(props: ViewportEditorProps): ReturnType<typeof createElement> {
+  const layout = props.layout ?? 'single'
+  const [display, setDisplay] = useState<ViewportDisplay>({ showGuides: true, showGrid: true })
+  const slots = useMemo(() => paneSlots(layout), [layout])
+  const localeIsZh = (props.locale ?? 'zh').toLowerCase().startsWith('zh')
+  const toggleGuides = useCallback(() => { setDisplay(current => ({ ...current, showGuides: !current.showGuides })) }, [])
+  const toggleGrid = useCallback(() => { setDisplay(current => ({ ...current, showGrid: !current.showGrid })) }, [])
+  const panes: ReactNode[] = slots.map(slot => createElement(ViewportPane, {
+    ...props,
+    key: slot.key,
+    slot,
+    display,
+    localeIsZh,
+    onToggleGuides: toggleGuides,
+    onToggleGrid: toggleGrid,
+  }))
+  return createElement('div', {
+    className: `${styles.viewportGrid} ${layout === 'quad' ? styles.viewportGridQuad : layout === 'dual' ? styles.viewportGridDual : ''}`,
+    'data-testid': 'director-viewport-grid',
+    'data-viewport-layout': layout,
+  }, panes)
 }
 
 function shadingLabel(shading: ShadingMode): string {

@@ -11,10 +11,23 @@ import { installDesktopUpdateProvider } from './updates/electron-updater/provide
 import { DesktopUpdatePreparationError, downloadFailureDetails } from './update-error.ts'
 import type { DesktopUpdateChannel } from './update-channel.ts'
 import type { DesktopUpdateConfigVersion } from './update-settings.ts'
+import { normalizeReleaseNotes } from './update-release.ts'
 import { selectUpdateChannel } from './updates/electron-updater/channel.ts'
 import { discardDesktopUpdate } from './updates/electron-updater/discard.ts'
 
 const { autoUpdater } = electronUpdater
+
+/** Updater feeds may publish release notes as one string or a per-version list. */
+function updateReleaseNotes(info: UpdateInfo): string | undefined {
+  const notes = info.releaseNotes
+  if (typeof notes === 'string') return normalizeReleaseNotes(notes)
+  if (!Array.isArray(notes)) return undefined
+  // Electron-updater lists newest entries first; keep the published order with readable separators.
+  return normalizeReleaseNotes(notes
+    .map(entry => typeof entry.note === 'string' && entry.note.trim() !== '' ? `${entry.version}\n${entry.note.trim()}` : undefined)
+    .filter((entry): entry is string => entry !== undefined)
+    .join('\n\n'))
+}
 
 /** Owns one updater target until its download and installation settle. */
 export class DesktopUpdateCoordinator {
@@ -298,9 +311,11 @@ export class DesktopUpdateCoordinator {
       this.cancellation = result.cancellationToken
       const version = result.updateInfo.version
       if (valid(version) === null) throw new Error('desktop update: feed version is invalid')
+      const releaseNotes = updateReleaseNotes(result.updateInfo)
       this.release = result.isUpdateAvailable && gt(version, this.currentVersion())
         ? { kind: 'checked', version } : { kind: 'none' }
-      return this.setState(this.candidate === undefined ? { phase: 'idle' } : { phase: 'available', version })
+      return this.setState(this.candidate === undefined ? { phase: 'idle' }
+        : { phase: 'available', version, ...(releaseNotes === undefined ? {} : { releaseNotes }) })
     } catch (error) {
       if (generation !== this.generation || this.disposed) return this.current
       return this.failure(error, 'check')

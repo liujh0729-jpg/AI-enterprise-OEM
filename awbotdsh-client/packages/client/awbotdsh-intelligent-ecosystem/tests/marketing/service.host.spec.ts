@@ -8,8 +8,9 @@ import { MarketingService } from '../../src/awb-marketing/service.ts'
 const directories: string[] = []
 const previousHome = process.env.DSH_HOME
 
-function fakeContext (credentials: Record<string, string> = { AIPDD_API_KEY: 'sk-test', SERPAPI_API_KEY: 'serp-test' }, media?: unknown): Context {
+function fakeContext (credentials: Record<string, string> = { AIPDD_API_KEY: 'sk-test', SERPAPI_API_KEY: 'serp-test' }, media?: unknown, knowledge?: unknown): Context {
   const ctx = new Context()
+  if (knowledge) ctx.provide('awbotdshKnowledge', knowledge as never)
   ctx.provide('llm', {
     listProviders: () => [
       { id: 'awbotdsh-platform-1', name: '平台 · DeepSeek' },
@@ -47,11 +48,11 @@ function fakeContext (credentials: Record<string, string> = { AIPDD_API_KEY: 'sk
   return ctx
 }
 
-async function service (media?: unknown): Promise<{ service: MarketingService; home: string }> {
+async function service (media?: unknown, knowledge?: unknown): Promise<{ service: MarketingService; home: string }> {
   const home = await mkdtemp(join(tmpdir(), 'marketing-service-'))
   directories.push(home)
   process.env.DSH_HOME = home
-  return { service: await MarketingService.create(fakeContext(undefined, media)), home }
+  return { service: await MarketingService.create(fakeContext(undefined, media, knowledge)), home }
 }
 
 afterEach(async () => {
@@ -664,6 +665,44 @@ describe('marketing service', () => {
       // 非法外观回落到上一次的合法值。
       await app.updateSettings({ appearance: 'purple' })
       expect(app.getSettings().appearance).toBe('dark')
+    } finally {
+      app.dispose()
+    }
+  })
+
+  it('syncs brand context, built-in method templates and artifacts into the knowledge base', async () => {
+    const calls: Array<{ inputs: Array<{ title: string; body: string; type?: string; tags?: string[]; sourceRef: string; project?: string }>; project?: string | undefined }> = []
+    const knowledge = {
+      importEntries: async (inputs: Array<{ title: string; body: string; type?: string; tags?: string[]; sourceRef: string; project?: string }>, options?: { project?: string }) => {
+        calls.push({ inputs, project: options?.project })
+        return { added: inputs.length, skipped: 0 }
+      }
+    }
+    const { service: app } = await service(undefined, knowledge)
+    try {
+      await app.saveContext({ brandName: '星链传媒', position: '内容增长', audiences: '市场负责人,创始人' })
+      const result = await app.syncMarketingKnowledge() as { brandContext: number; skillTemplates: number; artifacts: number }
+      expect(result.brandContext).toBe(1)
+      expect(result.skillTemplates).toBe(2)
+
+      const brandCall = calls.find(item => item.inputs[0]?.sourceRef === 'marketing:brand-context')
+      expect(brandCall).toBeTruthy()
+      expect(brandCall!.inputs[0]!.title).toContain('星链传媒')
+      expect(brandCall!.inputs[0]!.body).toContain('市场负责人、创始人')
+      expect(brandCall!.inputs[0]!.tags).toEqual(expect.arrayContaining(['品牌上下文', '营销工具']))
+      expect(brandCall!.project).toBe('营销工具')
+
+      const adsCall = calls.find(item => item.inputs[0]?.sourceRef === 'marketing:skill:ads-copy')
+      expect(adsCall).toBeTruthy()
+      expect(adsCall!.inputs[0]!.type).toBe('method')
+      expect(adsCall!.inputs[0]!.title).toContain('广告投放文案 A/B')
+
+      const researchCall = calls.find(item => item.inputs[0]?.sourceRef === 'marketing:skill:market-research')
+      expect(researchCall).toBeTruthy()
+      expect(researchCall!.inputs[0]!.type).toBe('method')
+      expect(researchCall!.inputs[0]!.title).toContain('竞品调研提纲')
+      expect(researchCall!.inputs[0]!.tags).toEqual(expect.arrayContaining(['竞品调研', '调研提纲']))
+      expect(researchCall!.inputs[0]!.body).toContain('你是市场研究员')
     } finally {
       app.dispose()
     }

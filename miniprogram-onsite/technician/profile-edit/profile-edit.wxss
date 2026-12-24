@@ -1,8 +1,8 @@
 .notice {
   padding: 16rpx;
   border-radius: 12rpx;
-  background: #fff7e8;
-  color: #b26a00;
+  background: var(--warning-soft, #fff7e8);
+  color: var(--warning-text, #b26a00);
   font-size: 24rpx;
   line-height: 1.6;
   margin-bottom: 8rpx;
@@ -12,7 +12,7 @@
   display: flex;
   align-items: center;
   padding: 20rpx 0;
-  border-bottom: 1rpx solid #eef0f3;
+  border-bottom: 1rpx solid var(--divider, #eef0f3);
 }
 
 .field.column {
@@ -22,7 +22,7 @@
 
 .label {
   width: 180rpx;
-  color: #4e5969;
+  color: var(--text-secondary, #4e5969);
   font-size: 27rpx;
   flex-shrink: 0;
 }
@@ -45,7 +45,7 @@
 }
 
 .picker-value {
-  color: #3370ff;
+  color: var(--brand, #3370ff);
   font-size: 27rpx;
 }
 
@@ -58,7 +58,7 @@
   width: 112rpx;
   height: 112rpx;
   border-radius: 56rpx;
-  background: #eef1f6;
+  background: var(--bg-subtle, #eef1f6);
 }
 
 .avatar-empty {
@@ -66,7 +66,7 @@
   align-items: center;
   justify-content: center;
   font-size: 24rpx;
-  color: #8a8f99;
+  color: var(--text-muted, #8a8f99);
 }
 
 .tip {
@@ -76,7 +76,7 @@
 
 .error {
   margin-top: 20rpx;
-  color: #f53f3f;
+  color: var(--danger, #e5484d);
   font-size: 25rpx;
   line-height: 1.6;
 }

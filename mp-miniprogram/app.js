@@ -2,6 +2,16 @@ const api = require("./utils/api");
 const auth = require("./utils/auth");
 const session = require("./utils/session");
 
+/** 暗色模式下保留 app.json + theme.json 的暗色变量，不再用品牌色覆盖导航栏/标签栏。 */
+function isDarkTheme() {
+  try {
+    const info = wx.getAppBaseInfo ? wx.getAppBaseInfo() : wx.getSystemInfoSync();
+    return !!(info && info.theme === "dark");
+  } catch (e) {
+    return false;
+  }
+}
+
 App({
   globalData: {
     bootstrap: null,
@@ -12,6 +22,7 @@ App({
   },
 
   onLaunch(options) {
+    this.bindThemeChange();
     this.applyEntryMarket(options);
     this.globalData.ready = this.loadBootstrap();
     this.globalData.ready.then(() => {
@@ -60,18 +71,35 @@ App({
     const market = (data && data.market) || {};
     const themeColor = market.themeColor || session.themeColor || "#3370ff";
     this.globalData.bootstrap = data || null;
-    wx.setNavigationBarColor({
-      frontColor: "#ffffff",
-      backgroundColor: themeColor,
-    });
+    this.applyChrome(themeColor, false);
     wx.setNavigationBarTitle({
       title: market.name || session.appName || "多店铺商城",
     });
+  },
+
+  /** 浅色下用品牌色覆盖导航栏/标签栏；暗色保留 theme.json 的暗色变量。 */
+  applyChrome(color, forceLight) {
+    if (color) this._chromeColor = color;
+    if (!this._chromeColor) return;
+    if (!forceLight && isDarkTheme()) return;
+    wx.setNavigationBarColor({
+      frontColor: "#ffffff",
+      backgroundColor: this._chromeColor,
+    });
     wx.setTabBarStyle({
-      color: "#8a8f99",
-      selectedColor: themeColor,
+      color: "#6b7280",
+      selectedColor: this._chromeColor,
       backgroundColor: "#ffffff",
       borderStyle: "black",
+    });
+  },
+
+  /** 系统主题切换时只恢复浅色品牌色；切到暗色交给 theme.json。 */
+  bindThemeChange() {
+    if (this._themeChangeBound || !wx.onThemeChange) return;
+    this._themeChangeBound = true;
+    wx.onThemeChange((res) => {
+      if (res && res.theme === "light") this.applyChrome("", true);
     });
   },
 

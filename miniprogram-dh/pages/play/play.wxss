@@ -12,7 +12,7 @@
 .work-meta {
   margin-top: 12rpx;
   font-size: 24rpx;
-  color: #8a8f99;
+  color: var(--text-muted, #8a8f99);
 }
 
 .actions {
@@ -37,5 +37,6 @@
   text-align: center;
   border-radius: 40rpx;
   background: var(--primary);
+  background-image: linear-gradient(var(--btn-shade, transparent), var(--btn-shade, transparent));
   color: #ffffff;
 }

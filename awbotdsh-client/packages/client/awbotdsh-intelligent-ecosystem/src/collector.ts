@@ -11,6 +11,7 @@ import {
   normalizeRows,
   parseImportPayload,
   rowKey,
+  type CollectedProduct,
   type CollectedRow,
   type CollectDeps,
 } from './collect.ts'
@@ -19,6 +20,7 @@ import { collectFromMedia, mediaPlatformOf, type MediaApiBridge } from './media-
 import type { InsightStore } from './store.ts'
 import type {
   InsightDatabase,
+  InsightProduct,
   InsightPurpose,
   InsightRun,
   InsightRunMode,
@@ -106,6 +108,24 @@ function summaryOf(run: InsightRun, sourceName: string): RunSummary {
 function sourceNameOf(db: InsightDatabase, sourceId: number): string {
   if (sourceId <= 0) return '手动导入'
   return db.sources.find(source => source.id === sourceId)?.name || `源头 #${sourceId}`
+}
+
+/** 趋势升级字段：只把实际存在的值写到商品行上，缺失的保持不落键（旧数据兼容）。 */
+function productAttrsOf(row: CollectedProduct): Partial<InsightProduct> {
+  const attrs: Partial<InsightProduct> = {}
+  if (row.category) attrs.category = row.category
+  if (row.brand) attrs.brand = row.brand
+  if (row.style) attrs.style = row.style
+  if (row.fabric) attrs.fabric = row.fabric
+  if (row.silhouette) attrs.silhouette = row.silhouette
+  if (row.pattern) attrs.pattern = row.pattern
+  if (row.craft) attrs.craft = row.craft
+  if (row.length) attrs.length = row.length
+  if (row.sizes && row.sizes.length) attrs.sizes = row.sizes
+  if (row.salesAmount !== undefined && row.salesAmount !== null) attrs.salesAmount = row.salesAmount
+  if (row.favorites !== undefined && row.favorites !== null) attrs.favorites = row.favorites
+  if (row.rating !== undefined && row.rating !== null) attrs.rating = row.rating
+  return attrs
 }
 
 function dueAt(subscription: InsightSubscription): number {
@@ -253,6 +273,7 @@ export class InsightCollector {
           elementTags: row.elementTags,
           colors: row.colors,
           listedAt: row.listedAt,
+          ...productAttrsOf(row),
         }))
       }
       let inserted = 0
@@ -309,6 +330,7 @@ export class InsightCollector {
             colors: row.colors,
             listedAt: row.listedAt || now,
             collectedAt: now,
+            ...productAttrsOf(row),
           })
         }
         inserted += 1

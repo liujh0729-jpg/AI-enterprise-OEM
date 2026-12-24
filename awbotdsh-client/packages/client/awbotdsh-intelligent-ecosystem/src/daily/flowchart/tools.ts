@@ -33,8 +33,77 @@ function opsOf(value: unknown): FlowOp[] {
   return Array.isArray(value) ? value as FlowOp[] : []
 }
 
+function stringsOf(value: unknown): string[] {
+  return Array.isArray(value) ? value.flatMap(item => typeof item === 'string' ? [item] : []) : []
+}
+
+/** 泳道 / 分层：每项 { name, items: [{ label, detail?, id? }], color? }。 */
+function groupsOf(value: unknown): Array<{ name: string; items: Array<{ label: string; detail?: string; id?: string }>; color?: string }> {
+  if (!Array.isArray(value)) return []
+  return value.flatMap(group => {
+    if (!group || typeof group !== 'object') return []
+    const raw = group as Record<string, unknown>
+    const items = (Array.isArray(raw.items) ? raw.items : []).flatMap(item => {
+      if (typeof item === 'string') return [{ label: item }]
+      if (!item || typeof item !== 'object') return []
+      const cell = item as Record<string, unknown>
+      const label = textOf(cell.label) || textOf(cell.name)
+      if (!label) return []
+      return [{ label, ...(textOf(cell.detail) ? { detail: textOf(cell.detail) } : {}), ...(textOf(cell.id) ? { id: textOf(cell.id) } : {}) }]
+    })
+    return [{ name: textOf(raw.name) || '分组', items, ...(textOf(raw.color) ? { color: textOf(raw.color) } : {}) }]
+  })
+}
+
+/** 矩阵行：每项 { name, cells: string[] }。 */
+function rowsOf(value: unknown): Array<{ name: string; cells: string[] }> {
+  if (!Array.isArray(value)) return []
+  return value.flatMap(row => {
+    if (!row || typeof row !== 'object') return []
+    const raw = row as Record<string, unknown>
+    return [{ name: textOf(raw.name), cells: stringsOf(raw.cells) }]
+  })
+}
+
+/** 连线：每项 { from, to, label? }。 */
+function linksOf(value: unknown): Array<{ from: string; to: string; label?: string }> {
+  if (!Array.isArray(value)) return []
+  return value.flatMap(link => {
+    if (!link || typeof link !== 'object') return []
+    const raw = link as Record<string, unknown>
+    const from = textOf(raw.from)
+    const to = textOf(raw.to)
+    return from && to ? [{ from, to, ...(textOf(raw.label) ? { label: textOf(raw.label) } : {}) }] : []
+  })
+}
+
 export function flowchartTools(service: FlowchartService): ToolDefinition[] {
   return [
+    defineTool({
+      name: 'daily_flowchart_from_structure',
+      description: '从结构化 JSON 生成本机架构图 / 流程图：kind=swimlane（泳道，按角色分行）、layered（分层架构，按层分块）或 matrix（列头 × 行头矩阵）。纯本地布局，不调用外部服务。中文：给出标题、分组条目与可选连线即可。英文: Build a laid-out diagram document from a structured swimlane/layered/matrix description.',
+      parameters: {
+        kind: { type: 'string' as const, required: true, enum: ['swimlane', 'layered', 'matrix'], description: '结构类型。' },
+        title: { type: 'string' as const, description: '图标题。' },
+        lanes: { type: 'array' as const, description: 'swimlane：每项 { name, items: [{ label, detail?, id? }] }。' },
+        layers: { type: 'array' as const, description: 'layered：每项 { name, items: [{ label, detail?, id? }], color? }。' },
+        columns: { type: 'array' as const, description: 'matrix：列头名称。' },
+        rows: { type: 'array' as const, description: 'matrix：每项 { name, cells: string[] }。' },
+        links: { type: 'array' as const, description: '可选连线，每项 { from, to, label? }，from/to 用条目 id 或标签。' },
+      },
+      output,
+      deferLoading: true,
+      execute: async (args: Record<string, unknown>) => {
+        const kind = textOf(args.kind)
+        const title = textOf(args.title) || '架构图'
+        const input = kind === 'matrix'
+          ? { kind: 'matrix' as const, title, columns: stringsOf(args.columns), rows: rowsOf(args.rows) }
+          : kind === 'layered'
+            ? { kind: 'layered' as const, title, layers: groupsOf(args.layers), links: linksOf(args.links) }
+            : { kind: 'swimlane' as const, title, lanes: groupsOf(args.lanes), links: linksOf(args.links) }
+        return jsonValue(await service.createStructured(input))
+      },
+    }),
     defineTool({
       name: 'daily_flowchart_from_mermaid',
       description: '把 Mermaid 流程图文本转成本机流程图：解析节点与连线，新建文档后用 autoLayout 排版。中文：支持 A[标签] -->|文字| B 等写法；非流程图文本给出可行动错误。英文: Convert Mermaid flowchart text into a new laid-out flowchart document.',
@@ -68,6 +137,16 @@ export function flowchartTools(service: FlowchartService): ToolDefinition[] {
         ]
         return jsonValue(await service.apply(doc.id, ops))
       },
+    }),
+    defineTool({
+      name: 'daily_flowchart_check_text',
+      description: '检查流程图导出 SVG 的文字排版：文字是否出框、水平未居中、超出画布、行间重叠。中文：返回问题清单与统计。英文: Validate the exported SVG text layout of a flowchart document.',
+      parameters: {
+        id: { type: 'string' as const, required: true, description: '流程图 id。' },
+      },
+      output,
+      deferLoading: true,
+      execute: async (args: Record<string, unknown>) => jsonValue(await service.checkText(textOf(args.id))),
     }),
     defineTool({
       name: 'daily_flowchart_list',
@@ -131,6 +210,34 @@ export function flowchartTools(service: FlowchartService): ToolDefinition[] {
         opsOf(args.ops),
         numOf(args.expectedRevision),
       )),
+    }),
+    defineTool({
+      name: 'daily_flowchart_replace',
+      description: '用完整文档整体替换流程图（保留 id 与创建时间），适合由外部生成器产出全新内容。英文：Replace a flowchart document wholesale.',
+      parameters: {
+        id: { type: 'string' as const, required: true, description: '流程图 id。' },
+        doc: { type: 'object' as const, additionalProperties: true, required: true, description: '完整 FlowDoc JSON。' },
+        expectedRevision: { type: 'number' as const, description: '从 get 得到的 revision。' },
+      },
+      output,
+      deferLoading: true,
+      execute: async (args: Record<string, unknown>) => {
+        const revision = numOf(args.expectedRevision)
+        return jsonValue(await service.replace(textOf(args.id), args.doc, revision))
+      },
+    }),
+    defineTool({
+      name: 'daily_flowchart_remove',
+      description: '删除流程图（含缩略图与资源目录）。英文：Delete a flowchart.',
+      parameters: {
+        id: { type: 'string' as const, required: true, description: '流程图 id。' },
+      },
+      output,
+      deferLoading: true,
+      execute: async (args: Record<string, unknown>) => {
+        await service.remove(textOf(args.id))
+        return jsonValue({ ok: true, id: textOf(args.id) })
+      },
     }),
     defineTool({
       name: 'daily_diagram_render',

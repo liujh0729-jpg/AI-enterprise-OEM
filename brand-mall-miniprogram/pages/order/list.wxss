@@ -7,8 +7,8 @@
   top: 0;
   z-index: 10;
   display: flex;
-  background: #fff;
-  border-bottom: 1rpx solid #eaecef;
+  background: var(--bg-card, #fff);
+  border-bottom: 1rpx solid var(--border, #eaecef);
 }
 
 .tab {
@@ -16,17 +16,17 @@
   text-align: center;
   padding: 24rpx 0;
   font-size: 26rpx;
-  color: #4d5159;
+  color: var(--text-secondary, #4d5159);
 }
 
 .tab.on {
-  color: #fa3534;
+  color: var(--brand, #fa3534);
   font-weight: 600;
-  border-bottom: 4rpx solid #fa3534;
+  border-bottom: 4rpx solid var(--brand, #fa3534);
 }
 
 .order {
-  background: #fff;
+  background: var(--bg-card, #fff);
   border-radius: 16rpx;
   margin: 16rpx 24rpx;
   padding: 24rpx;
@@ -42,12 +42,12 @@
 
 .order-no {
   font-size: 24rpx;
-  color: #7b8089;
+  color: var(--text-muted, #7b8089);
 }
 
 .order-status {
   font-size: 26rpx;
-  color: #fa3534;
+  color: var(--brand, #fa3534);
   font-weight: 600;
 }
 
@@ -60,7 +60,7 @@
   width: 120rpx;
   height: 120rpx;
   border-radius: 12rpx;
-  background: #f4f5f7;
+  background: var(--bg-placeholder, #f4f5f7);
   margin-right: 12rpx;
 }
 
@@ -79,19 +79,19 @@
   flex: 1;
   min-width: 0;
   font-size: 26rpx;
-  color: #1f2329;
+  color: var(--text-primary, #1f2329);
   line-height: 38rpx;
 }
 
 .amount {
   margin-left: 16rpx;
-  color: #fa3534;
+  color: var(--brand, #fa3534);
   font-size: 30rpx;
   font-weight: 600;
 }
 
 .refund-tag {
-  color: #d98200;
+  color: var(--warning-text, #d98200);
   font-size: 22rpx;
 }
 
@@ -100,7 +100,7 @@
   justify-content: flex-end;
   margin-top: 20rpx;
   padding-top: 20rpx;
-  border-top: 1rpx solid #eaecef;
+  border-top: 1rpx solid var(--border, #eaecef);
 }
 
 .act {
@@ -114,24 +114,24 @@
 }
 
 .act.plain {
-  border: 1rpx solid #d0d3d9;
-  color: #4d5159;
+  border: 1rpx solid var(--border-strong, #d0d3d9);
+  color: var(--text-secondary, #4d5159);
 }
 
 .act.main {
-  background: #fa3534;
+  background: var(--brand-solid, #fa3534);
   color: #fff;
 }
 
 .muted {
-  color: #8a8f99;
+  color: var(--text-muted, #8a8f99);
   font-size: 22rpx;
 }
 
 .empty {
   padding: 140rpx 24rpx;
   text-align: center;
-  color: #8a8f99;
+  color: var(--text-muted, #8a8f99);
   font-size: 26rpx;
 }
 
@@ -142,14 +142,14 @@
   padding: 0 32rpx;
   align-items: center;
   border-radius: 999rpx;
-  background: #fa3534;
+  background: var(--brand-solid, #fa3534);
   color: #fff;
   font-size: 26rpx;
 }
 
 .loading {
   text-align: center;
-  color: #adb2bb;
+  color: var(--text-placeholder, #adb2bb);
   font-size: 22rpx;
   padding: 24rpx 0;
 }

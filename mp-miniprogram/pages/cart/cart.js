@@ -58,23 +58,68 @@ Page({
     });
   },
 
+  isRowBusy(id) {
+    return !!(this._rowBusy && this._rowBusy[id]);
+  },
+
+  setRowBusy(id, busy) {
+    if (!this._rowBusy) this._rowBusy = {};
+    if (busy) this._rowBusy[id] = true;
+    else delete this._rowBusy[id];
+  },
+
+  hasBusyRow() {
+    return !!(this._rowBusy && Object.keys(this._rowBusy).length);
+  },
+
+  /** 失败只回滚这一行，保留其他行已生效的操作。 */
+  rollbackRow(id, patch) {
+    const items = this.data.items.map(function (row) {
+      return row.id === id ? Object.assign({}, row, patch) : row;
+    });
+    this.apply(items);
+  },
+
   toggle(event) {
     const id = Number(event.currentTarget.dataset.id);
     const item = this.data.items.filter(function (row) {
       return row.id === id;
     })[0];
     if (!item || item.disabled) return;
+    if (this.data.busy || this.isRowBusy(id)) return;
+    const prevSelected = !!item.selected;
+    this.setRowBusy(id, true);
+    this.apply(
+      this.data.items.map(function (row) {
+        return row.id === id ? Object.assign({}, row, { selected: !prevSelected }) : row;
+      }),
+    );
     api
-      .selectCart(id, !item.selected)
-      .then((list) => this.apply(list || []))
-      .catch((error) => wx.showToast({ title: (error && error.message) || "操作失败", icon: "none" }));
+      .selectCart(id, !prevSelected)
+      .then((list) => {
+        this.setRowBusy(id, false);
+        this.apply(list || []);
+      })
+      .catch((error) => {
+        this.setRowBusy(id, false);
+        this.rollbackRow(id, { selected: prevSelected });
+        wx.showToast({ title: (error && error.message) || "操作失败", icon: "none" });
+      });
   },
 
   toggleAll() {
+    if (this.data.busy || this.hasBusyRow()) return;
+    this.setData({ busy: true });
     api
       .selectCart(0, !this.data.allSelected)
-      .then((list) => this.apply(list || []))
-      .catch((error) => wx.showToast({ title: (error && error.message) || "操作失败", icon: "none" }));
+      .then((list) => {
+        this.setData({ busy: false });
+        this.apply(list || []);
+      })
+      .catch((error) => {
+        this.setData({ busy: false });
+        wx.showToast({ title: (error && error.message) || "操作失败", icon: "none" });
+      });
   },
 
   changeQty(event) {
@@ -84,35 +129,63 @@ Page({
       return row.id === id;
     })[0];
     if (!item) return;
-    const quantity = Number(item.quantity) + delta;
-    if (quantity < 1) return;
+    if (this.data.busy || this.isRowBusy(id)) return;
+    const prevQuantity = Number(item.quantity);
+    const quantity = prevQuantity + delta;
+    if (isNaN(quantity) || quantity < 1 || quantity === prevQuantity) return;
     if (quantity > item.stock) {
       wx.showToast({ title: "库存不足", icon: "none" });
       return;
     }
+    this.setRowBusy(id, true);
+    this.apply(
+      this.data.items.map(function (row) {
+        return row.id === id ? Object.assign({}, row, { quantity: quantity }) : row;
+      }),
+    );
     api
       .updateCart(id, quantity)
-      .then((list) => this.apply(list || []))
-      .catch((error) => wx.showToast({ title: (error && error.message) || "修改数量失败", icon: "none" }));
+      .then((list) => {
+        this.setRowBusy(id, false);
+        this.apply(list || []);
+      })
+      .catch((error) => {
+        this.setRowBusy(id, false);
+        this.rollbackRow(id, { quantity: prevQuantity });
+        wx.showToast({ title: (error && error.message) || "修改数量失败", icon: "none" });
+      });
   },
 
   remove(event) {
     const id = Number(event.currentTarget.dataset.id);
+    if (this.data.busy || this.isRowBusy(id)) return;
     wx.showModal({
       title: "移出购物车",
       content: "确定要移除这件商品吗？",
       success: (res) => {
         if (!res.confirm) return;
+        if (this.data.busy || this.isRowBusy(id)) return;
+        this.setRowBusy(id, true);
         api
           .removeCart([id])
-          .then((list) => this.apply(list || []))
-          .catch((error) => wx.showToast({ title: (error && error.message) || "移除失败", icon: "none" }));
+          .then((list) => {
+            this.setRowBusy(id, false);
+            this.apply(list || []);
+          })
+          .catch((error) => {
+            this.setRowBusy(id, false);
+            wx.showToast({ title: (error && error.message) || "移除失败", icon: "none" });
+          });
       },
     });
   },
 
   checkout() {
     if (this.data.busy) return;
+    if (this.hasBusyRow()) {
+      wx.showToast({ title: "购物车正在保存，请稍候", icon: "none" });
+      return;
+    }
     const ids = this.data.items
       .filter(function (item) {
         return item.selected && !item.disabled;

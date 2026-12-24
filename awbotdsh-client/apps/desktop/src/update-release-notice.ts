@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { app, clipboard, dialog, Notification, shell, type MessageBoxOptions, type MessageBoxReturnValue } from 'electron'
 import { formatDesktopMessage, type DesktopMessages } from './locale.ts'
-import { checkLatestRelease, releaseUpdates, type ReleaseInstalledVersions, type ReleaseUpdate } from './update-release.ts'
+import { checkLatestRelease, releaseNotesSummary, releaseUpdates, type ReleaseInstalledVersions, type ReleaseUpdate } from './update-release.ts'
 
 /** Directory inside the bundled-extension root holding one extension's `manifest.json`. */
 const extensionDirectories: Readonly<Record<'enterprise', string>> = {
@@ -86,8 +86,12 @@ export class DesktopReleaseNotice {
     const buttons = client === undefined
       ? [messages.mandatoryCopy, messages.releasePage, messages.later]
       : [messages.updateDownload, messages.mandatoryCopy, messages.releasePage, messages.later]
+    const notes = releaseNotesSummary(result.release.releaseNotes)
+    const notesSection = notes === undefined
+      ? messages.releaseNotesUnavailable
+      : `${messages.releaseNotesHeading}\n${notes}`
     await this.dialog({ type: 'info', title, message: messages.releaseUpdatesFound,
-      detail: updates.map(update => this.line(update, installed, messages)).join('\n'),
+      detail: `${updates.map(update => this.line(update, installed, messages)).join('\n')}\n\n${notesSection}`,
       buttons, defaultId: 0, cancelId: buttons.length - 1 }, actions)
   }
 
@@ -106,13 +110,15 @@ export class DesktopReleaseNotice {
       .find(update => update.id === 'client')
     if (client === undefined || existsSync(this.markerPath(client.version))) return
     this.markAcknowledged(client.version)
-    this.remind(client, this.options.locale().messages)
+    this.remind(client, result.release.releaseNotes, this.options.locale().messages)
   }
 
-  private remind(update: ReleaseUpdate, messages: DesktopMessages): void {
+  private remind(update: ReleaseUpdate, releaseNotes: string | undefined, messages: DesktopMessages): void {
     if (!Notification.isSupported()) return
+    const available = formatDesktopMessage(messages.updateAvailable, { version: update.version })
+    const summary = releaseNotesSummary(releaseNotes)
     const notification = new Notification({ title: messages.updateTitle,
-      body: formatDesktopMessage(messages.updateAvailable, { version: update.version }), silent: true })
+      body: summary === undefined ? available : `${available}\n${summary}`, silent: true })
     notification.once('click', () => { void this.browse(update.downloadUrl) })
     notification.show()
   }

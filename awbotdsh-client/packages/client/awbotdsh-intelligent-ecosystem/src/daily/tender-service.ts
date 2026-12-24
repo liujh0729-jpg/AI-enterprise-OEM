@@ -52,10 +52,11 @@ function money(value: unknown): number | null {
   }
   if (typeof value !== 'string') return null
   const clean = value.replace(/[,，\s]/g, '')
-  const match = clean.match(/(\d+(?:\.\d+)?)\s*(亿|万)?/)
+  const match = clean.match(/(-?\d+(?:\.\d+)?)\s*(亿|万)?/)
   if (!match) return null
   const base = Number(match[1])
-  if (!Number.isFinite(base)) return null
+  // 金额不能为负：负值说明抽取错了，宁可不计也不把 "-5万" 当成 +5。
+  if (!Number.isFinite(base) || base < 0) return null
   const unit = match[2]
   const amount = unit === '亿' ? base * 100_000_000 : unit === '万' ? base * 10_000 : base
   // 统一换算为「万元」，便于表格比较。
@@ -127,7 +128,7 @@ export function tenderRowData(row: TenderRow): Record<string, unknown> {
     agency: row.agency,
     region: row.region,
     category: row.category,
-    budget: row.budget ?? '',
+    budget: row.budget,
     announce_at: row.announceAt,
     deadline: row.deadline,
     source_name: row.sourceName,
@@ -135,6 +136,218 @@ export function tenderRowData(row: TenderRow): Record<string, unknown> {
     summary: row.summary,
     contact: row.contact,
   }
+}
+
+/** 企业信息：用于给招标行打契合度分。留空的项不参与评分。 */
+export interface CompanyProfile {
+  /** 企业名称。 */
+  name?: string
+  /** 主营业务 / 擅长领域，如「智慧交通 软件运维」。 */
+  business?: string
+  /** 地区，如「江苏」。 */
+  region?: string
+  /** 项目金额下限（万元）。 */
+  minBudget?: number
+  /** 项目金额上限（万元）。 */
+  maxBudget?: number
+  /** 资质 / 关键词要求，如「信息系统 集成」。 */
+  qualifications?: string
+}
+
+export interface MatchedTenderRow extends TenderRow {
+  /** 0-100 分。 */
+  fitScore: number
+  /** 命中说明，逐条可核对。 */
+  reasons: string[]
+  /** 需要人工核实的点。 */
+  toVerify: string[]
+}
+
+function splitTerms(value: string): string[] {
+  return value.split(/[\s,，、;；/]+/).map(term => term.trim()).filter(term => term.length >= 2)
+}
+
+function hitTerms(haystack: string, terms: string[]): string[] {
+  const lower = haystack.toLowerCase()
+  return terms.filter(term => lower.includes(term.toLowerCase()))
+}
+
+/**
+ * 按企业信息给招标行打契合度分（纯规则，可解释）：
+ * 业务关键词 40、资质关键词 20、地区 20、金额区间 20，满分 100。
+ * 未提供的企业项不扣分，按已提供项的总分折算成百分制。
+ */
+export function matchTenderRow(row: TenderRow, profile: CompanyProfile): MatchedTenderRow {
+  const business = splitTerms(profile.business ?? '')
+  const qualifications = splitTerms(profile.qualifications ?? '')
+  const text = [row.projectName, row.category, row.summary].join(' ')
+  let score = 0
+  let total = 0
+  const reasons: string[] = []
+  const toVerify: string[] = []
+
+  if (business.length) {
+    total += 40
+    const hits = hitTerms(text, business)
+    if (hits.length) {
+      score += 40 * Math.min(1, hits.length / Math.min(3, business.length))
+      reasons.push(`业务匹配：${hits.join('、')}`)
+    }
+  }
+  if (qualifications.length) {
+    total += 20
+    const hits = hitTerms(text, qualifications)
+    if (hits.length) {
+      score += 20 * Math.min(1, hits.length / Math.min(2, qualifications.length))
+      reasons.push(`资质关键词：${hits.join('、')}`)
+    } else {
+      toVerify.push('未在公告中看到资质关键词，需核对资格条件')
+    }
+  }
+  if (profile.region) {
+    total += 20
+    if (row.region && row.region.includes(profile.region.trim())) {
+      score += 20
+      reasons.push(`地区匹配：${row.region}`)
+    }
+  }
+  if (profile.minBudget !== undefined || profile.maxBudget !== undefined) {
+    total += 20
+    const min = profile.minBudget ?? 0
+    const max = profile.maxBudget ?? Number.POSITIVE_INFINITY
+    if (row.budget !== null && row.budget >= min && row.budget <= max) {
+      score += 20
+      reasons.push(`金额匹配：${row.budget} 万元在期望区间`)
+    }
+  }
+  if (row.budget === null) toVerify.push('公告未给出预算，需进入详情核对')
+  const fitScore = total ? Math.round(score / total * 100) : 0
+  if (!row.deadline) toVerify.push('未识别投标截止时间，需核对公告原文')
+  return { ...row, fitScore, reasons, toVerify }
+}
+
+/** 批量匹配并按契合度降序；同分保持原顺序。 */
+export function matchTenderRows(rows: TenderRow[], profile: CompanyProfile): MatchedTenderRow[] {
+  return rows
+    .map(row => matchTenderRow(row, profile))
+    .sort((a, b) => b.fitScore - a.fitScore)
+}
+
+/**
+ * 企业中标画像：把检索到的行按企业名过滤（中标方/项目名包含企业名），
+ * 生成时间、地区、行业、金额段分布。纯统计，不调用模型。
+ */
+export interface AwardOverview {
+  company: string
+  total: number
+  totalAmount: number
+  byYear: Record<string, number>
+  byRegion: Array<{ name: string; count: number }>
+  byCategory: Array<{ name: string; count: number }>
+  byAmount: Array<{ band: string; count: number }>
+  topProjects: TenderRow[]
+}
+
+export function awardOverview(company: string, rows: TenderRow[]): AwardOverview {
+  const key = company.trim()
+  const hit = rows.filter(row => key && (row.purchaser.includes(key) || row.projectName.includes(key) || row.summary.includes(key)))
+  const byYear: Record<string, number> = {}
+  const regions: string[] = []
+  const categories: string[] = []
+  let totalAmount = 0
+  const bands = { '100 万以下': 0, '100~500 万': 0, '500~1000 万': 0, '1000~5000 万': 0, '5000 万以上': 0, 未给出: 0 }
+  for (const row of hit) {
+    const year = row.announceAt.slice(0, 4)
+    if (year) byYear[year] = (byYear[year] ?? 0) + 1
+    if (row.region) regions.push(row.region)
+    if (row.category) categories.push(row.category)
+    const amount = row.budget
+    if (amount === null) bands.未给出 += 1
+    else {
+      totalAmount += amount
+      if (amount < 100) bands['100 万以下'] += 1
+      else if (amount < 500) bands['100~500 万'] += 1
+      else if (amount < 1000) bands['500~1000 万'] += 1
+      else if (amount < 5000) bands['1000~5000 万'] += 1
+      else bands['5000 万以上'] += 1
+    }
+  }
+  const toPairs = (values: string[]): Array<{ name: string; count: number }> => {
+    const counts = new Map<string, number>()
+    for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1)
+    return [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([name, count]) => ({ name, count }))
+  }
+  return {
+    company: key,
+    total: hit.length,
+    totalAmount: Math.round(totalAmount * 100) / 100,
+    byYear,
+    byRegion: toPairs(regions),
+    byCategory: toPairs(categories),
+    byAmount: Object.entries(bands).filter(([, count]) => count > 0).map(([band, count]) => ({ band, count })),
+    topProjects: [...hit].sort((a, b) => (b.budget ?? 0) - (a.budget ?? 0)).slice(0, 10),
+  }
+}
+export interface AwardRecord {
+  projectName: string
+  /** 行业或类别。 */
+  category?: string
+  /** 金额（万元）。 */
+  amount?: number | null
+  /** 地区。 */
+  region?: string
+}
+
+export interface InferredProfile {
+  profile: CompanyProfile
+  /** 推断依据，逐条可核对。 */
+  evidence: string[]
+  /** 数据量等限制说明。 */
+  caveats: string[]
+}
+
+function topValues(values: string[], limit = 3): string[] {
+  const counts = new Map<string, number>()
+  for (const value of values) {
+    const key = value.trim()
+    if (key) counts.set(key, (counts.get(key) ?? 0) + 1)
+  }
+  return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, limit).map(([key]) => key)
+}
+
+function median(values: number[]): number {
+  if (!values.length) return 0
+  const sorted = [...values].sort((a, b) => a - b)
+  const mid = Math.floor(sorted.length / 2)
+  return sorted.length % 2 ? sorted[mid] ?? 0 : Math.round(((sorted[mid - 1] ?? 0) + (sorted[mid] ?? 0)) / 2)
+}
+
+/**
+ * 从历史中标记录推断企业画像（纯规则）：主营业务取高频类别/项目关键词，
+ * 地区取高频，金额区间取中位数的 0.5~2 倍。记录不足时如实给出 caveat。
+ */
+export function inferProfile(name: string, records: AwardRecord[]): InferredProfile {
+  const evidence: string[] = []
+  const caveats: string[] = []
+  const categories = records.map(record => record.category ?? '').filter(Boolean)
+  const fromNames = records.flatMap(record => record.projectName.split(/[\s，,、]+/)).filter(token => token.length >= 2)
+  const business = [...new Set([...topValues(categories), ...topValues(fromNames, 2)])].slice(0, 4).join(' ')
+  if (business) evidence.push(`主营业务来自 ${records.length} 条记录的类别与项目名高频词`)
+  const region = topValues(records.map(record => record.region ?? ''), 1)[0] ?? ''
+  if (region) evidence.push(`主要地区：${region}`)
+  const amounts = records.map(record => record.amount).filter((amount): amount is number => typeof amount === 'number' && amount > 0)
+  const profile: CompanyProfile = { name }
+  if (business) profile.business = business
+  if (region) profile.region = region
+  if (amounts.length) {
+    const mid = median(amounts)
+    profile.minBudget = Math.round(mid * 0.5)
+    profile.maxBudget = Math.round(mid * 2)
+    evidence.push(`金额区间按中标中位数 ${mid} 万元的 0.5~2 倍推算`)
+  }
+  if (records.length < 3) caveats.push('记录少于 3 条，画像仅供参考，建议补充更多中标记录')
+  if (!amounts.length) caveats.push('没有金额数据，未推断金额区间')
+  return { profile, evidence, caveats }
 }
 
 export class TenderService {

@@ -1,6 +1,7 @@
-import { useEffect, useState, type CSSProperties, type ReactElement } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type ReactElement } from 'react'
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { LinkKey } from '../locales.ts'
+import { ConfirmDialog } from '../support/confirm-dialog.tsx'
 import type {
   EnvCapabilityReport, EnvCapabilityState, EnvCheckItem, EnvGroup, EnvReport, EnvStatus, OllamaState, PortReport,
 } from './env-types.js'
@@ -36,6 +37,8 @@ const ITEM_LABEL_KEYS: Record<string, LinkKey> = {
   'vectcut-editor-app': 'env.item.vectcut-editor-app',
   'vectcut-draft-writable': 'env.item.vectcut-draft-writable',
   'key-aipdd': 'env.item.key-aipdd',
+  'model-gateway': 'env.item.model-gateway',
+  'media-api': 'env.item.media-api',
   'key-mediakit': 'env.item.key-mediakit',
   'key-tos': 'env.item.key-tos',
   'client-runtime': 'env.item.client-runtime',
@@ -313,6 +316,36 @@ async function readReport(force: boolean, t: TranslateLink): Promise<EnvReport> 
 
 type OllamaBusy = '' | 'start' | 'connect' | 'disconnect' | 'pull'
 
+/** 各动作客户端等待上限：拉模型耗时较长，其余状态操作用短超时兜底。 */
+const OLLAMA_TIMEOUT_MS: Record<Exclude<OllamaBusy, ''>, number> = {
+  start: 60_000,
+  connect: 60_000,
+  disconnect: 60_000,
+  pull: 30 * 60_000,
+}
+/** 服务端安装项自身的超时是 45 分钟；客户端略长一点，避免先于服务端放弃。 */
+const INSTALL_TIMEOUT_MS = 45 * 60_000 + 30_000
+
+/**
+ * 长操作等待提示：接口只返回单次 JSON、没有流式进度，因此显示阶段文案与已等待秒数，
+ * 并提供取消等待按钮；取消或超时后调用方恢复空闲，用户可重新发起。
+ */
+function OpProgress ({ t, phase, startedAt, onCancel }: { t: TranslateLink; phase: string; startedAt: number; onCancel: () => void }): ReactElement {
+  const [seconds, setSeconds] = useState(0)
+  useEffect(() => {
+    const tick = (): void => { setSeconds(Math.max(0, Math.floor((Date.now() - startedAt) / 1000))) }
+    tick()
+    const timer = setInterval(tick, 1000)
+    return () => { clearInterval(timer) }
+  }, [startedAt])
+  return (
+    <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+      <span style={hintStyle} role="status">{phase} · {t('env.waiting', { seconds })}</span>
+      <button type="button" style={buttonStyle} onClick={onCancel}>{t('env.cancel')}</button>
+    </div>
+  )
+}
+
 /**
  * 本地大模型（Ollama）卡片：拉取模型，并把选中的模型接入 DSH 模型选择。
  * 接入写入 `llm-pi-ai` 的免密钥 OpenAI 兼容路由，模型选择里显示为「本地 · Ollama」。
@@ -324,6 +357,8 @@ function OllamaCard({ refreshToken, t }: { refreshToken: string; t: TranslateLin
   const [pullName, setPullName] = useState('')
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
+  const [waiting, setWaiting] = useState<{ phase: string; startedAt: number } | null>(null)
+  const abortRef = useRef<AbortController | null>(null)
 
   const apply = (next: OllamaState): void => {
     setState(next)
@@ -345,29 +380,58 @@ function OllamaCard({ refreshToken, t }: { refreshToken: string; t: TranslateLin
   }
 
   useEffect(load, [refreshToken])
+  useEffect(() => () => { abortRef.current?.abort() }, [])
 
   const post = (
     action: 'start' | 'pull' | 'connect' | 'disconnect',
     body: unknown,
     done: (data: { detail?: string }) => string,
   ): void => {
+    if (busy !== '') return
+    const controller = new AbortController()
+    abortRef.current = controller
+    let timedOut = false
+    const timeoutMs = OLLAMA_TIMEOUT_MS[action]
+    const timer = setTimeout(() => { timedOut = true; controller.abort() }, timeoutMs)
+    const phase = action === 'pull'
+      ? t('env.phase.pull', { model: pullName.trim() || '…' })
+      : action === 'start'
+        ? t('env.phase.start')
+        : action === 'connect'
+          ? t('env.phase.connect')
+          : t('env.phase.disconnect')
     setBusy(action)
+    setWaiting({ phase, startedAt: Date.now() })
     setError('')
     setMessage('')
-    void fetch(`/api/platform/link/env/ollama/${action}`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-    }).then(async (response) => {
-      const data = await response.json().catch(() => null) as { state?: OllamaState; detail?: string; error?: string } | null
-      if (!response.ok || !data) throw new Error(data?.error || `HTTP ${response.status}`)
-      if (data.state) apply(data.state)
-      setMessage(done(data))
-    }).catch((reason: unknown) => {
-      setError(t('env.failed.action', { reason: reason instanceof Error ? reason.message : String(reason) }))
-    }).finally(() => {
-      setBusy('')
-    })
+    const run = async (): Promise<void> => {
+      try {
+        const response = await fetch(`/api/platform/link/env/ollama/${action}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+          signal: controller.signal,
+        })
+        const data = await response.json().catch(() => null) as { state?: OllamaState; detail?: string; error?: string } | null
+        if (!response.ok || !data) throw new Error(data?.error || `HTTP ${response.status}`)
+        if (data.state) apply(data.state)
+        setMessage(done(data))
+      } catch (reason: unknown) {
+        if (timedOut) {
+          setError(t('env.failed.timeout', { seconds: Math.round(timeoutMs / 1000) }))
+        } else if (controller.signal.aborted) {
+          setMessage(t('env.cancelled'))
+        } else {
+          setError(t('env.failed.action', { reason: reason instanceof Error ? reason.message : String(reason) }))
+        }
+      } finally {
+        clearTimeout(timer)
+        if (abortRef.current === controller) abortRef.current = null
+        setBusy('')
+        setWaiting(null)
+      }
+    }
+    void run()
   }
 
   const toggle = (model: string): void => {
@@ -404,6 +468,14 @@ function OllamaCard({ refreshToken, t }: { refreshToken: string; t: TranslateLin
           <button type="button" style={buttonStyle} disabled={busy !== ''} onClick={load}>{t('env.ollama.refreshModels')}</button>
         </div>
       </div>
+      {waiting ? (
+        <OpProgress
+          t={t}
+          phase={waiting.phase}
+          startedAt={waiting.startedAt}
+          onCancel={() => { abortRef.current?.abort() }}
+        />
+      ) : null}
       {error ? <div style={{ ...detailStyle, color: STATUS_COLOR.missing }}>{error}</div> : null}
       {message ? <div style={{ ...detailStyle, color: STATUS_COLOR.ok }}>{message}</div> : null}
       {running ? (
@@ -493,11 +565,14 @@ export function EnvPanel({ onAiRepair, t }: { onAiRepair?: () => void; t: Transl
   const [phase, setPhase] = useState<'loading' | 'ready' | 'scanning' | 'error'>('loading')
   const [installing, setInstalling] = useState('')
   const [installMode, setInstallMode] = useState<'install' | 'upgrade'>('install')
+  const [installWaiting, setInstallWaiting] = useState<{ phase: string; startedAt: number } | null>(null)
   const [repairing, setRepairing] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   const [tab, setTab] = useState<'env' | 'ports'>('env')
   const [view, setView] = useState<'capability' | 'list'>('capability')
+  const [confirmIpv6, setConfirmIpv6] = useState(false)
+  const abortRef = useRef<AbortController | null>(null)
 
   useEffect(() => {
     let alive = true
@@ -517,6 +592,7 @@ export function EnvPanel({ onAiRepair, t }: { onAiRepair?: () => void; t: Transl
     run(false)
     return () => { alive = false }
   }, [])
+  useEffect(() => () => { abortRef.current?.abort() }, [])
 
   const scan = (): void => {
     setPhase('scanning')
@@ -533,33 +609,54 @@ export function EnvPanel({ onAiRepair, t }: { onAiRepair?: () => void; t: Transl
 
   const install = (item: EnvCheckItem, upgrade = false): void => {
     const id = upgrade ? item.upgradeable : item.installable
-    if (!id) return
+    if (!id || installing !== '') return
+    const controller = new AbortController()
+    abortRef.current = controller
+    let timedOut = false
+    const timer = setTimeout(() => { timedOut = true; controller.abort() }, INSTALL_TIMEOUT_MS)
     setInstalling(id)
     setInstallMode(upgrade ? 'upgrade' : 'install')
+    setInstallWaiting({
+      phase: t(upgrade ? 'env.phase.upgrade' : 'env.phase.install', { id: item.id }),
+      startedAt: Date.now(),
+    })
     setError('')
     setMessage('')
-    void fetch('/api/platform/link/env/install', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ id }),
-    }).then(async (response) => {
-      const data = await response.json().catch(() => null) as { report?: EnvReport; error?: string } | null
-      if (!response.ok || !data?.report) throw new Error(data?.error || `HTTP ${response.status}`)
-      setReport(data.report)
-      setPhase('ready')
-      setMessage(upgrade ? t('env.upgraded', { id: item.id }) : t('env.installed', { id: item.id }))
-    }).catch((reason: unknown) => {
-      const reason2 = reason instanceof Error ? reason.message : String(reason)
-      setError(upgrade ? t('env.failed.upgrade', { reason: reason2 }) : t('env.failed.install', { reason: reason2 }))
-    }).finally(() => {
-      setInstalling('')
-    })
+    const run = async (): Promise<void> => {
+      try {
+        const response = await fetch('/api/platform/link/env/install', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ id }),
+          signal: controller.signal,
+        })
+        const data = await response.json().catch(() => null) as { report?: EnvReport; error?: string } | null
+        if (!response.ok || !data?.report) throw new Error(data?.error || `HTTP ${response.status}`)
+        setReport(data.report)
+        setPhase('ready')
+        setMessage(upgrade ? t('env.upgraded', { id: item.id }) : t('env.installed', { id: item.id }))
+      } catch (reason: unknown) {
+        if (timedOut) {
+          setError(t('env.failed.timeout', { seconds: Math.round(INSTALL_TIMEOUT_MS / 1000) }))
+        } else if (controller.signal.aborted) {
+          setMessage(t('env.cancelled'))
+        } else {
+          const reason2 = reason instanceof Error ? reason.message : String(reason)
+          setError(upgrade ? t('env.failed.upgrade', { reason: reason2 }) : t('env.failed.install', { reason: reason2 }))
+        }
+      } finally {
+        clearTimeout(timer)
+        if (abortRef.current === controller) abortRef.current = null
+        setInstalling('')
+        setInstallWaiting(null)
+      }
+    }
+    void run()
   }
 
   const busy = phase === 'loading' || phase === 'scanning' || installing !== '' || repairing
 
   const repairIpv6 = (): void => {
-    if (!window.confirm(t('env.confirm.ipv6'))) return
     setRepairing(true)
     setError('')
     setMessage('')
@@ -576,7 +673,11 @@ export function EnvPanel({ onAiRepair, t }: { onAiRepair?: () => void; t: Transl
       if (!response.ok || !data) throw new Error(data?.error || `HTTP ${response.status}`)
       if (data.report) setReport(data.report)
       setPhase('ready')
-      setMessage(data.result?.message?.zh || (data.result?.canceled ? t('env.ipv6.canceled') : t('env.ipv6.done')))
+      const rawMessage = data.result?.message
+      const localized = rawMessage
+        ? (isZh() ? (rawMessage.zh || rawMessage.en) : (rawMessage.en || rawMessage.zh))
+        : ''
+      setMessage(localized || (data.result?.canceled ? t('env.ipv6.canceled') : t('env.ipv6.done')))
     }).catch((reason: unknown) => {
       setError(t('env.failed.enable', { reason: reason instanceof Error ? reason.message : String(reason) }))
     }).finally(() => {
@@ -592,7 +693,7 @@ export function EnvPanel({ onAiRepair, t }: { onAiRepair?: () => void; t: Transl
   const actionsOf = (item: EnvCheckItem): ReactElement => (
     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center' }}>
       {item.repair === 'ipv6-enable' && item.status !== 'ok' ? (
-        <button type="button" style={buttonStyle} disabled={busy} onClick={repairIpv6}>
+        <button type="button" style={buttonStyle} disabled={busy} onClick={() => { if (!busy) setConfirmIpv6(true) }}>
           {repairing ? t('env.action.enablingIpv6') : t('env.action.enableIpv6')}
         </button>
       ) : null}
@@ -718,6 +819,14 @@ export function EnvPanel({ onAiRepair, t }: { onAiRepair?: () => void; t: Transl
         </button>
       </div>
       {tab === 'ports' ? <PortsPanel t={t} /> : <>
+        {installWaiting ? (
+          <OpProgress
+            t={t}
+            phase={installWaiting.phase}
+            startedAt={installWaiting.startedAt}
+            onCancel={() => { abortRef.current?.abort() }}
+          />
+        ) : null}
         {error ? <div style={{ ...detailStyle, color: STATUS_COLOR.missing }}>{error}</div> : null}
         {message ? <div style={{ ...detailStyle, color: STATUS_COLOR.ok }}>{message}</div> : null}
         {!report && !error ? <div style={detailStyle}>{t('env.loading')}</div> : null}
@@ -767,6 +876,16 @@ export function EnvPanel({ onAiRepair, t }: { onAiRepair?: () => void; t: Transl
           </>
         ) : null}
       </>}
+      <ConfirmDialog
+        open={confirmIpv6}
+        title={t('env.confirm.ipv6Title')}
+        description={t('env.confirm.ipv6')}
+        confirmLabel={t('env.action.enableIpv6')}
+        cancelLabel={t('confirm.cancel')}
+        closeLabel={t('confirm.close')}
+        onConfirm={() => { setConfirmIpv6(false); repairIpv6() }}
+        onCancel={() => { setConfirmIpv6(false) }}
+      />
     </div>
   )
 }

@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { NS } from '../locales.js'
+import { ConfirmDialog } from '../support/confirm-dialog.tsx'
 
 interface KeyStatus {
   configured: boolean
@@ -55,6 +56,7 @@ export function KeyPanel (props: KeyPanelProps) {
   const [busy, setBusy] = useState('')
   const [message, setMessage] = useState('')
   const [failed, setFailed] = useState(false)
+  const [confirmClear, setConfirmClear] = useState(false)
 
   const load = async (): Promise<void> => {
     try {
@@ -67,6 +69,13 @@ export function KeyPanel (props: KeyPanelProps) {
   useEffect(() => {
     void load()
   }, [])
+
+  useEffect(() => {
+    if (!message || failed) return
+    // 成功提示限时显示，失败提示保留到用户关闭或下次操作。
+    const timer = setTimeout(() => { setMessage('') }, 5000)
+    return () => { clearTimeout(timer) }
+  }, [message, failed])
 
   const run = async (action: string, payload: Record<string, unknown>, okText: string): Promise<void> => {
     setBusy(action)
@@ -113,7 +122,7 @@ export function KeyPanel (props: KeyPanelProps) {
         </div>
       </div>
       <div style={{ fontSize: 12, color: 'var(--dsw-alias-label-tertiary,#6b7280)' }}>
-        {t('api.shared')}：{status?.sharedWith || ''}
+        {t('api.sharedLine', { value: status?.sharedWith || t('api.none') })}
       </div>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
         <input
@@ -130,26 +139,46 @@ export function KeyPanel (props: KeyPanelProps) {
           style={primary}
           disabled={!!busy || key.length === 0}
           onClick={() => void run('key-save', { key }, t('api.saved'))}
-        >{busy === 'key-save' ? '…' : t('api.save')}</button>
+        >{busy === 'key-save' ? t('api.saving') : t('api.save')}</button>
         <button
           type="button"
           style={button}
           disabled={!!busy || status?.configured !== true}
           onClick={() => void run('key-test', {}, t('api.tested'))}
-        >{busy === 'key-test' ? '…' : t('api.test')}</button>
+        >{busy === 'key-test' ? t('api.testing') : t('api.test')}</button>
         <button
           type="button"
           style={danger}
           disabled={!!busy || status?.configured !== true}
           onClick={() => {
-            if (!window.confirm(t('api.clearConfirm'))) return
-            void run('key-clear', {}, t('api.cleared'))
+            if (!busy) setConfirmClear(true)
           }}
-        >{busy === 'key-clear' ? '…' : t('api.clear')}</button>
+        >{busy === 'key-clear' ? t('api.clearing') : t('api.clear')}</button>
       </div>
-      <div style={{ fontSize: 12, lineHeight: 1.6, color: failed ? 'var(--dsw-alias-state-error-primary,#b91c1c)' : 'var(--dsw-alias-state-success-primary,#047857)' }}>
-        {message || t('api.hint')}
+      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 12, lineHeight: 1.6 }}>
+        <span style={{ flex: 1, color: failed ? 'var(--dsw-alias-state-error-primary,#b91c1c)' : 'var(--dsw-alias-state-success-primary,#047857)' }}>
+          {message || t('api.hint')}
+        </span>
+        {message ? (
+          <button
+            type="button"
+            aria-label={t('api.dismiss')}
+            title={t('api.dismiss')}
+            style={{ ...button, padding: '1px 7px', fontSize: 11, lineHeight: 1.4 }}
+            onClick={() => { setMessage(''); setFailed(false) }}
+          >×</button>
+        ) : null}
       </div>
+      <ConfirmDialog
+        open={confirmClear}
+        title={t('api.clearConfirmTitle')}
+        description={t('api.clearConfirm')}
+        confirmLabel={t('api.clear')}
+        cancelLabel={t('confirm.cancel')}
+        closeLabel={t('confirm.close')}
+        onConfirm={() => { setConfirmClear(false); void run('key-clear', {}, t('api.cleared')) }}
+        onCancel={() => { setConfirmClear(false) }}
+      />
     </div>
   )
 }

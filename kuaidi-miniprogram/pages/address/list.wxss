@@ -14,27 +14,27 @@
 .address-region {
   margin-top: 6rpx;
   font-size: 26rpx;
-  color: #4e5461;
+  color: var(--text-secondary, #646a73);
 }
 
 .tag.default {
-  background: #e8f7ee;
-  color: #059669;
+  background: var(--success-bg, #e8f7ee);
+  color: var(--success-text, #059669);
 }
 
 .address-ops {
   display: flex;
   justify-content: flex-end;
-  border-top: 1rpx solid #f0f1f3;
+  border-top: 1rpx solid var(--border-light, #f0f1f3);
   padding: 16rpx 0;
 }
 
 .op {
   font-size: 26rpx;
-  color: #646a73;
+  color: var(--text-secondary, #646a73);
   margin-left: 32rpx;
 }
 
 .op.danger {
-  color: #e5484d;
+  color: var(--danger, #e5484d);
 }

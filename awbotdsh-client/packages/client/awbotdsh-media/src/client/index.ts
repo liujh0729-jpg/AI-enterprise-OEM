@@ -11,10 +11,11 @@ import type { AiSurfaceTab } from '@aipdd/dsh-awbotdsh-api-link/client'
 import { createElement, useCallback, useEffect, useRef, useState } from 'react'
 import * as ComfyUI from './comfyui/client.js'
 import { en, NS, zh } from './locales.js'
-import { comfyOpenStatusMessage, comfyReadinessMessage, localeMessage, PANEL_MESSAGES, parsePanelMessage, themeMessage, type ComfyOpenStatus } from './protocol.js'
+import { comfyOpenStatusMessage, comfyReadinessMessage, localeMessage, PANEL_MESSAGES, parsePanelMessage, pickDirectoryResultMessage, themeMessage, type ComfyOpenStatus } from './protocol.js'
 import { ToolboxPage } from './toolbox/ToolboxPage.js'
 import { ImageEditor } from './editor/ImageEditor.js'
 import { DirectorDesk } from './director/index.js'
+import { GarmentDesk } from './garment/index.js'
 import styles from './index.module.css'
 import { AiAgentButton, type AiAgentToggleInjected } from './ai-agent-button.js'
 
@@ -33,6 +34,7 @@ interface PanelInjected {
     openComfyUI: (report: ComfyOpenReporter) => void,
     openImageEditor: () => void,
     openStage: (projectId: string) => void,
+    openGarment: (projectId: string) => void,
     openComputeSettings: () => void,
     aiAgent?: AiAgentToggleInjected,
   ) => () => void
@@ -81,6 +83,41 @@ function openInBrowser(ctx: Context, url: string): void {
   window.open(url, '_blank', 'noopener')
 }
 
+/**
+ * 在右侧栏的 ComfyUI 页签里打开工作流市场：切到该页签并把视图参数设为 market。
+ *
+ * 停在全局主面板（如「创作」面板）时右栏没有在屏会话，`openTab` 会抛出
+ * 「no session surface is mounted」；此时先切回对话，再用当前会话 `openTabIn`
+ * 打开页签（与 awbotdsh-api-link 的 AI 处理面同一路径）。没有右侧栏服务或当前
+ * 没有会话时静默跳过（面板仍可正常使用其他入口）。
+ */
+function openComfyMarket(ctx: Context): void {
+  const sidebarRight = ctx.get('sidebarRight') as unknown as
+    | {
+      openTab(kind: string, options?: { params?: { view?: string } }): void
+      openTabIn(sessionId: string, kind: string, options?: { params?: { view?: string } }): void
+    }
+    | undefined
+  if (sidebarRight === undefined) return
+  const options = { params: { view: 'market' } }
+  try {
+    sidebarRight.openTab(ComfyUI.TAB_KIND, options)
+    return
+  } catch { /* 右栏没有在屏会话：下面切回对话后再用当前会话打开 */ }
+  const uiSession = ctx.get('uiSession') as
+    | { adapter: { current: { getSnapshot(): { key?: unknown } } } }
+    | undefined
+  const sessionId = uiSession?.adapter.current.getSnapshot().key
+  if (typeof sessionId !== 'string' || sessionId === '') return
+  const layout = ctx.get('layout') as { selectPanel?: (panelId: null) => void } | undefined
+  try {
+    layout?.selectPanel?.(null)
+  } catch { /* 布局服务不可用时仍尝试按会话打开 */ }
+  try {
+    sidebarRight.openTabIn(sessionId, ComfyUI.TAB_KIND, options)
+  } catch { /* 右侧栏不可用时静默，不影响面板其他操作 */ }
+}
+
 function connectFrame(
   ctx: Context,
   frame: HTMLIFrameElement,
@@ -88,6 +125,7 @@ function connectFrame(
   openComfyUI: (report: ComfyOpenReporter) => void = () => undefined,
   openImageEditor: () => void = () => undefined,
   openStage: (projectId: string) => void = () => undefined,
+  openGarment: (projectId: string) => void = () => undefined,
   openComputeSettings: () => void = () => undefined,
   aiAgent?: AiAgentToggleInjected,
 ): () => void {
@@ -135,6 +173,39 @@ function connectFrame(
       }
       return
     }
+    // 面板请求把一段提示词交给 AI Agent（例如点击模板的「使用」）：
+    // 在左侧对话的新会话里预填提示词；模型会按提示词调用 aipdd_vectcut / drama_* 等 MCP 工具。
+    if ((event.data as { type?: unknown } | null)?.type === 'awbotdsh-media:ai-prompt') {
+      const prompt = (event.data as { prompt?: unknown }).prompt
+      if (typeof prompt === 'string' && prompt.trim() !== '') {
+        const workspace = ctx.get('uiWorkspace') as
+          | { startSession?: (workspaceId?: undefined, options?: { prompt?: string; whenDraftExists?: 'replace' | 'append' | 'keep' }) => void }
+          | undefined
+        if (workspace?.startSession !== undefined) {
+          try {
+            workspace.startSession(undefined, { prompt, whenDraftExists: 'append' })
+          } catch { /* 没有会话/工作区时静默，不影响面板 */ }
+        }
+      }
+      return
+    }
+    // 面板请求选择本机文件夹（如设置里的剪辑草稿目录）：调用宿主原生目录选择器，结果回传面板。
+    // 放在最前面单独处理，避免 exhaustive union 收窄后被 lint 判成多余比较。
+    if ((event.data as { type?: unknown } | null)?.type === PANEL_MESSAGES.pickDirectory) {
+      const workspace = ctx.get('uiWorkspace') as { pickDirectory?: () => Promise<string | null> } | undefined
+      const reply = (path: string): void => {
+        frame.contentWindow?.postMessage(pickDirectoryResultMessage(path), window.location.origin)
+      }
+      if (workspace?.pickDirectory === undefined) {
+        reply('')
+      } else {
+        void workspace.pickDirectory().then(
+          (path) => { reply(typeof path === 'string' ? path : '') },
+          () => { reply('') },
+        )
+      }
+      return
+    }
     const message = parsePanelMessage(event.data)
     if (message === null) return
     if (message.type === PANEL_MESSAGES.ready) {
@@ -147,6 +218,8 @@ function connectFrame(
       openComfyUI((status, code, text) => {
         frame.contentWindow?.postMessage(comfyOpenStatusMessage(status, code, text), window.location.origin)
       })
+    } else if (message.type === PANEL_MESSAGES.openComfyMarket) {
+      openComfyMarket(ctx)
     } else if (message.type === PANEL_MESSAGES.comfyProbe) {
       void ComfyUI.probeComfyUI().then((ready) => {
         frame.contentWindow?.postMessage(comfyReadinessMessage(ready), window.location.origin)
@@ -161,6 +234,9 @@ function connectFrame(
       // 面板项目 id 是宿主生成的自由字符串（如 drama-xxxx 或用户命名），不是契约形状；
       // 导演台只把它当成项目目录名，因此原样透传，空串才表示没有项目。
       openStage(message.projectId)
+    } else if (message.type === PANEL_MESSAGES.openGarment) {
+      // 与 openStage 同一约定：项目 id 原样透传，空串表示没有项目（工作台显示空态提示）。
+      openGarment(message.projectId)
     }
   }
   window.addEventListener('message', receive)
@@ -177,7 +253,7 @@ function connectFrame(
   }
 }
 
-function Frame({ src, title, connect, openTools, openComfyUI, openImageEditor, openStage, openComputeSettings, aiAgent }: {
+function Frame({ src, title, connect, openTools, openComfyUI, openImageEditor, openStage, openGarment, openComputeSettings, aiAgent }: {
   src: string
   title: string
   connect: PanelInjected['connectFrame']
@@ -185,19 +261,24 @@ function Frame({ src, title, connect, openTools, openComfyUI, openImageEditor, o
   openComfyUI: (report: ComfyOpenReporter) => void
   openImageEditor: () => void
   openStage: (projectId: string) => void
+  openGarment: (projectId: string) => void
   openComputeSettings: () => void
   aiAgent?: AiAgentToggleInjected
 }) {
   const frame = useRef<HTMLIFrameElement>(null)
   useEffect(() => {
     const element = frame.current
-    return element ? connect(element, openTools, openComfyUI, openImageEditor, openStage, openComputeSettings, aiAgent) : undefined
-  }, [connect, openTools, openComfyUI, openImageEditor, openStage, openComputeSettings, aiAgent])
+    return element
+      ? connect(element, openTools, openComfyUI, openImageEditor, openStage, openGarment, openComputeSettings, aiAgent)
+      : undefined
+  }, [connect, openTools, openComfyUI, openImageEditor, openStage, openGarment, openComputeSettings, aiAgent])
   return createElement('iframe', {
     ref: frame,
     src,
     title,
     className: styles.frame,
+    allow: 'fullscreen',
+    allowFullScreen: true,
   })
 }
 
@@ -207,13 +288,14 @@ type WorkbenchProps = PanelProps & { readonly aiToggleFor?: (kind: string) => Re
 function Settings({ t, connectFrame }: PanelProps) {
   const noop = useCallback(() => undefined, [])
   return createElement('div', { className: styles.settings },
-    createElement(Frame, { src: '/drama/settings', title: t('settings.title'), connect: connectFrame, openTools: noop, openComfyUI: noop, openImageEditor: noop, openStage: noop, openComputeSettings: noop }))
+    createElement(Frame, { src: '/drama/settings', title: t('settings.title'), connect: connectFrame, openTools: noop, openComfyUI: noop, openImageEditor: noop, openStage: noop, openGarment: noop, openComputeSettings: noop }))
 }
 
 function Workbench({ t, connectFrame, getLocale, aiToggleFor, openComfyUI, openComputeSettings }: WorkbenchProps) {
-  const [mode, setMode] = useState<'workbench' | 'tools' | 'image-editor' | 'stage'>('workbench')
+  const [mode, setMode] = useState<'workbench' | 'tools' | 'image-editor' | 'stage' | 'garment'>('workbench')
   const [editorOpened, setEditorOpened] = useState(false)
   const [stageProjectId, setStageProjectId] = useState('')
+  const [garmentProjectId, setGarmentProjectId] = useState('')
   const [toolsProjectId, setToolsProjectId] = useState('')
   const [toolsCategory, setToolsCategory] = useState<'video' | 'image'>('video')
   const openTools = useCallback((projectId: string, category: 'video' | 'image') => {
@@ -229,8 +311,12 @@ function Workbench({ t, connectFrame, getLocale, aiToggleFor, openComfyUI, openC
     setStageProjectId(projectId)
     setMode('stage')
   }, [])
+  const openGarment = useCallback((projectId: string) => {
+    setGarmentProjectId(projectId)
+    setMode('garment')
+  }, [])
   const back = useCallback(() =>{  setMode('workbench') }, [])
-  // 原生模式（图像创作、3D 导演台）由本组件托管页面；音视频工具在 iframe 工作台里，
+  // 原生模式（图像创作、3D 导演台、3D 服装设计）由本组件托管页面；音视频工具在 iframe 工作台里，
   // 按钮经消息桥交给工作台自己的页头渲染。
   // AI Agent 按钮不再浮在右上角（会压住页面自己的按钮），而是交给各页面自己放进页头。
   const aiAgent: AiAgentToggleInjected | undefined = aiToggleFor === undefined
@@ -238,7 +324,7 @@ function Workbench({ t, connectFrame, getLocale, aiToggleFor, openComfyUI, openC
     : { aiAgentButton: kind => aiToggleFor(kind) ?? null }
   return createElement('div', { className: styles.workbench, style: { position: 'relative' } },
     createElement('div', { className: styles.frameHost, style: { display: mode === 'workbench' ? 'flex' : 'none' } },
-      createElement(Frame, { src: '/drama', title: t('workbench.title'), connect: connectFrame, openTools, openComfyUI, openImageEditor, openStage, openComputeSettings, ...(aiAgent === undefined ? {} : { aiAgent }) }),
+      createElement(Frame, { src: '/drama', title: t('workbench.title'), connect: connectFrame, openTools, openComfyUI, openImageEditor, openStage, openGarment, openComputeSettings, ...(aiAgent === undefined ? {} : { aiAgent }) }),
     ),
     editorOpened
       ? createElement('div', { className: styles.editorMode, style: { display: mode === 'image-editor' ? 'flex' : 'none' } },
@@ -251,6 +337,14 @@ function Workbench({ t, connectFrame, getLocale, aiToggleFor, openComfyUI, openC
           projectId: stageProjectId,
           onBack: back,
           ...(aiAgent === undefined ? {} : { aiAgent }),
+        }))
+      : null,
+    mode === 'garment'
+      ? createElement('div', { className: styles.editorMode },
+        createElement(GarmentDesk, {
+          locale: getLocale(),
+          projectId: garmentProjectId,
+          onBack: back,
         }))
       : null,
     mode === 'tools'
@@ -309,8 +403,8 @@ export function apply(ctx: Context): void {
     window.open('/settings', '_blank', 'noopener')
   }
   const panelInject = (): PanelInjected => ({
-    connectFrame: (frame, openTools, openComfy, openImageEditor, openStage, openCompute) =>
-      connectFrame(ctx, frame, openTools, openComfy, openImageEditor, openStage, openCompute),
+    connectFrame: (frame, openTools, openComfy, openImageEditor, openStage, openGarment, openCompute) =>
+      connectFrame(ctx, frame, openTools, openComfy, openImageEditor, openStage, openGarment, openCompute),
     openComfyUI,
     openComputeSettings,
     getLocale: () => ctx.locale.getLocale().active,
@@ -319,10 +413,11 @@ export function apply(ctx: Context): void {
   // 「AI Agent」基座由 awbotdsh-api-link 提供；作为必选注入等待它就绪后再登记页面与按钮，
   // 否则 apply 时服务尚未挂载会拿到 undefined，页面与按钮全部丢失。
   const aiSurface = ctx.aiSurface
-  const nativeTitleKey: Record<string, 'page.imageEditor' | 'page.tools' | 'page.stage'> = {
+  const nativeTitleKey: Record<string, 'page.imageEditor' | 'page.tools' | 'page.stage' | 'page.garment'> = {
     'media-image-editor': 'page.imageEditor',
     'media-tools': 'page.tools',
     'media-stage': 'page.stage',
+    'media-garment': 'page.garment',
   }
   // 原生页的 AI Agent 按钮：kind → 按钮元素；iframe 工作台经消息桥拿到同样的状态。
   const aiToggle = (kind: string): ReturnType<typeof createElement> | undefined => {
@@ -345,12 +440,13 @@ export function apply(ctx: Context): void {
       }, createElement(Frame, {
         src,
         title: t(titleKey),
-        connect: (frame, _openTools, _openComfyUI, _openImageEditor, _openStage, _openComputeSettings) =>
-          connectFrame(ctx, frame, noop, noop, noop, noop, noop),
+        connect: (frame, _openTools, _openComfyUI, _openImageEditor, _openStage, _openGarment, _openComputeSettings) =>
+          connectFrame(ctx, frame, noop, noop, noop, noop, noop, noop),
         openTools: noop,
         openComfyUI: noop,
         openImageEditor: noop,
         openStage: noop,
+        openGarment: noop,
         openComputeSettings: noop,
       })),
     })
@@ -391,6 +487,14 @@ export function apply(ctx: Context): void {
           ref: (element: HTMLDivElement | null) => { rootRef(element) },
           style: { display: 'flex', flexDirection: 'column', minHeight: 0, height: '100%' },
         }, createElement(DirectorDesk, { locale: getLocale(), projectId: '', onBack: noop })),
+      },
+      {
+        kind: 'media-garment',
+        title: () => t('page.garment'),
+        render: ({ rootRef }: { rootRef: (element: Element | null) => void }) => createElement('div', {
+          ref: (element: HTMLDivElement | null) => { rootRef(element) },
+          style: { display: 'flex', flexDirection: 'column', minHeight: 0, height: '100%' },
+        }, createElement(GarmentDesk, { locale: getLocale(), projectId: '', onBack: noop })),
       },
     ]
     for (const page of pageList) {

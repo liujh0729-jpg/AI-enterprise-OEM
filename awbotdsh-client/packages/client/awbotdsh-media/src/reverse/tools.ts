@@ -15,6 +15,9 @@ import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { checkPrompt, type PromptCheckOptions } from './guard-helpers.js'
 import { classifyShot, type ShotSignals } from './visual-class.js'
 import { formatToolbox, toolboxReport } from './toolbox-report.js'
+import { runReversePipeline } from './pipeline.js'
+import { edlCsv, edlClipInputs, recipeToEdl, validateEdl } from './edl-draft.js'
+import { parseRecipe } from './recipe.js'
 
 const tool: typeof defineTool = defineTool
 
@@ -129,6 +132,59 @@ export function reverseTools (_service?: unknown): ToolDefinition[] {
           `复刻路线：${verdict.route}`,
           `未知：${verdict.unknown.length === 0 ? '（无）' : ''}`,
           ...verdict.unknown.map(item => `- ${item}`),
+        ].join('\n')
+      },
+    }),
+    tool({
+      name: 'reverse_analyze',
+      description: 'Measure one local video file end to end: probe it, detect every shot boundary, measure the sound, and write an evidence folder (manifest.json, shots.json, audio.json, summary.md) for later teardown, query or recipe work. Needs ffmpeg/ffprobe; the evidence directory must be new (existing evidence is never overwritten). 中文：对一个本机视频做端到端测量：探测、切镜、声音测量，并写出证据目录（manifest/shots/audio/summary），供后续拆解、查询或配方使用；需要 ffmpeg/ffprobe，证据目录必须是新的，绝不覆盖已有证据。',
+      parameters: {
+        file: { type: 'string' as const, required: true, description: '媒体文件绝对路径 (absolute media path)' },
+        evidenceDir: { type: 'string' as const, required: true, description: '新的证据目录绝对路径 (a new evidence directory)' },
+      },
+      output,
+      timeoutMs: 1_800_000,
+      async execute (rawArgs: Record<string, unknown>, exec) {
+        const args = rawArgs ?? {}
+        const result = await runReversePipeline({
+          file: text(args, 'file'),
+          evidenceDir: text(args, 'evidenceDir'),
+          ...(exec.signal === undefined ? {} : { signal: exec.signal }),
+        })
+        return [
+          `证据目录：${result.evidence.root}`,
+          `时长 ${result.facts.duration.toFixed(2)}s · ${result.facts.width}×${result.facts.height} @ ${result.facts.fps.toFixed(2)}fps`,
+          `镜头 ${result.measure.shots.length} 个 · 平均 ${result.summary.averageShotSec.toFixed(2)}s · 中位 ${result.summary.medianShotSec.toFixed(2)}s`,
+          ...result.audio === undefined ? ['声音：没有音轨或未测量'] : [`响度 ${result.audio.lufs === null ? '未知' : `${result.audio.lufs.toFixed(1)} LUFS`} · 速度 ${result.audio.tempo === null ? '未知' : `${result.audio.tempo.toFixed(0)} BPM`}`],
+          '下一步：读 summary.md 与镜头表，再做拆解或配方。',
+        ].join('\n')
+      },
+    }),
+    tool({
+      name: 'reverse_edl_plan',
+      description: 'Turn a recipe into a reviewable edit-decision list (EDL) before touching any draft: one row per shot with timeline start/end, duration, source and trim, plus CSV text and the list of clip inputs ready for the local VectCut draft. Nothing is edited here - the user confirms the plan first. 中文：把配方变成可审阅的剪辑决策表（EDL）：逐镜给出时间线起止、时长、素材与裁切，并附 CSV 与可直接加入本地剪映草稿的片段输入；本工具不修改任何草稿，先让用户确认计划。',
+      parameters: {
+        recipeJson: { type: 'string' as const, required: true, description: '配方 JSON（与 reverse_verify 相同：premise/duration/shots/rules/referenceSpans）' },
+        sources: { type: 'array', items: { type: 'string' }, description: '与镜头一一对应的素材绝对路径（可选）' },
+        keepGaps: { type: 'boolean', description: '按参考片原始相对时间保留间隙；默认连续排列' },
+      },
+      output,
+      async execute (rawArgs: Record<string, unknown>) {
+        const args = rawArgs ?? {}
+        const recipe = parseRecipe(JSON.parse(text(args, 'recipeJson')))
+        const sources = Array.isArray(args.sources) ? args.sources.filter((item): item is string => typeof item === 'string') : []
+        const entries = recipeToEdl(recipe, { ...sources.length === 0 ? {} : { sources }, ...args.keepGaps === true ? { keepGaps: true } : {} })
+        const problems = validateEdl(entries).filter(problem => !problem.includes('没有素材'))
+        if (problems.length > 0) throw new Error(`EDL 有问题：\n${problems.join('\n')}`)
+        const inputs = edlClipInputs(entries)
+        return [
+          `EDL ${entries.length} 条，总时长 ${(entries.at(-1)?.endMs ?? 0) / 1000}s`,
+          ...entries.slice(0, 40).map(entry => `- #${String(entry.index)} ${(entry.startMs / 1000).toFixed(2)}–${(entry.endMs / 1000).toFixed(2)}s（${(entry.durationMs / 1000).toFixed(2)}s）${entry.source === '' ? '无素材' : entry.source}`),
+          ...entries.length > 40 ? [`…共 ${entries.length} 条，已截断`] : [],
+          inputs.length === 0 ? '没有带素材的条目：只做了时间规划，加入草稿前请提供素材。' : `可加入草稿的片段 ${inputs.length} 个：确认后用 vectcut_create_project + vectcut_add_clip 逐条提交。`,
+          '',
+          'CSV:',
+          edlCsv(entries).slice(0, 3_000),
         ].join('\n')
       },
     }),

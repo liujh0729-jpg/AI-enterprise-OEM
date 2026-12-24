@@ -30,6 +30,16 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
     inspectorOpen: false,
     libraries: null,
     libraryError: '',
+    libraryLoading: false,
+    libOpen: false,
+    libTab: 'systems',
+    libQuery: '',
+    libDetail: null,
+    /** 模板示例页缓存：id → example.html；只取前若干个，避免一次拉全库。 */
+    libExamples: {},
+    libExamplesLoading: false,
+    /** 图片生成进行中：与其它请求分开，避免整页按钮一起变灰。 */
+    imageBusy: false,
     newOpen: false,
     newSystem: '',
     newTemplate: '',
@@ -75,8 +85,11 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
     k().render()
   }
 
-  function errorText (error: unknown): string {
-    return error && (error as any).message ? String((error as any).message) : String(error)
+  /** 错误提示统一格式：消息 + 服务端给的可行动建议（guidance）。 */
+  function errorText (error: any): string {
+    var message = error && error.message ? String(error.message) : String(error)
+    var guidance = error && error.guidance ? String(error.guidance) : ''
+    return guidance && message.indexOf(guidance) < 0 ? message + ' ' + guidance : message
   }
 
   function api (action: string, body?: unknown): Promise<any> {
@@ -255,11 +268,13 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
     if (S.libraries && !force) return
     S.libraryError = ''
     apiGet('prototype/libraries').then(function (result: any) {
-      S.libraries = result || { systems: [], templates: [], craft: [] }
+      S.libraries = result || { systems: [], templates: [], craft: [], skills: [], prompts: [] }
       render()
     }).catch(function (error) {
       S.libraryError = errorText(error)
       render()
+    }).finally(function () {
+      S.libraryLoading = false
     })
   }
 
@@ -272,6 +287,9 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
     var modes = [
       { id: 'prototype', label: t('daily.protoNewModePrototype') },
       { id: 'deck', label: t('daily.protoNewModeDeck') },
+      { id: 'image', label: t('daily.protoNewModeImage') },
+      { id: 'video', label: t('daily.protoNewModeVideo') },
+      { id: 'audio', label: t('daily.protoNewModeAudio') },
     ]
     return h('section', { class: 'proto-new' },
       h('div', { class: 'proto-new-head' },
@@ -291,11 +309,18 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
               return h('option', { value: item.id, selected: S.newMode === item.id ? 'selected' : null }, item.label)
             })))),
       h('div', { class: 'proto-field' }, h('span', null, t('daily.protoTemplate')),
-        h('select', { onchange: function (event: any) { S.newTemplate = event.target.value } },
+        h('select', {
+          onchange: function (event: any) {
+            S.newTemplate = event.target.value
+            render()
+          },
+        },
           h('option', { value: '' }, t('daily.protoBlankCanvas')),
           templates.map(function (item: any) {
             return h('option', { value: item.id, selected: S.newTemplate === item.id ? 'selected' : null }, item.name)
           }))),
+      // 该模式下没有模板时明确说明，而不是只给一个「空白画布」选项。
+      templates.length === 0 ? h('p', { class: 'muted' }, t('daily.protoNoTemplatesForMode')) : null,
       S.newTemplate ? templateHint(templates.filter(function (item: any) { return item.id === S.newTemplate })[0]) : null,
       h('div', { class: 'actions' },
         h('button', { class: 'btn primary', disabled: S.busy, onclick: createFromDialog }, t('daily.protoCreate'))))
@@ -303,7 +328,9 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
 
   function templateHint (item: any): HTMLElement | null {
     if (!item) return null
-    return k().h('p', { class: 'muted' }, item.description || item.name)
+    var h = k().h
+    return h('p', { class: 'muted' },
+      (item.description || item.name) + (item.hasExample === false ? ' · ' + t('daily.protoTemplateNoExample') : ''))
   }
 
   function createFromDialog (): void {
@@ -387,8 +414,8 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
     reader.readAsDataURL(file)
   }
 
-  function removeDoc (id: string): void {
-    if (!window.confirm(t('daily.protoDeleteConfirm'))) return
+  async function removeDoc (id: string): Promise<void> {
+    if (!(await k().confirmDialog(t('daily.protoDeleteConfirm'), { confirmLabel: t('common.delete') }))) return
     api('prototype/remove', { id: id }).then(function () {
       if (S.doc && S.doc.id === id) {
         S.doc = null
@@ -595,9 +622,7 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
     ], true)
   }
 
-  function back (): boolean {
-    if (S.view !== 'edit') return false
-    if (S.sourceDirty && !window.confirm(t('daily.protoUnsavedConfirm'))) return true
+  function leaveEdit (): void {
     S.view = 'list'
     S.doc = null
     S.sourceOpen = false
@@ -605,6 +630,19 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
     S.error = ''
     render()
     void loadList()
+  }
+
+  function back (): boolean {
+    if (S.view !== 'edit') return false
+    if (S.sourceDirty) {
+      // 有未保存源码：确认框是异步的，但 back 的同步契约要立刻表示“已接管返回”，
+      // 用户确认后再真正离编辑页；取消则留在原地。
+      k().confirmDialog(t('daily.protoUnsavedConfirm'), { confirmLabel: t('common.actionContinue') }).then(function (yes) {
+        if (yes) leaveEdit()
+      })
+      return true
+    }
+    leaveEdit()
     return true
   }
 
@@ -633,8 +671,10 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
           h('button', { class: 'btn primary', disabled: S.busy, onclick: function () { S.newOpen = true; loadLibraries(); render() } }, t('daily.protoNew')),
           h('button', { class: 'btn', disabled: S.busy || S.importing || !(S.docs && S.docs.length), onclick: openDesign }, t('daily.protoAiDesign')),
           h('button', { class: 'btn', disabled: S.busy || S.importing, onclick: pickPackage }, S.importing ? t('daily.protoImporting') : t('daily.protoImportPackage')),
+          h('button', { class: 'btn', onclick: function () { S.libOpen = !S.libOpen; if (S.libOpen) render() } }, t('daily.protoLibrary')),
           h('input', { id: 'proto-package-input', class: 'file-input-hidden', type: 'file', accept: '.zip', 'aria-label': t('daily.protoImportPackage'), onchange: packageInput }))),
       S.newOpen ? newDocDialog() : null,
+      S.libOpen ? libraryView() : null,
       S.importing ? h('div', { class: 'notice' }, t('common.labelValue', { label: t('daily.protoImporting'), value: S.importName })) : null,
       S.error ? noticeBox(S.error, {
         kind: 'error',
@@ -654,6 +694,246 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
 
   function thumbUrl (row: any): string {
     return '/api/intelligent-work/daily/prototype/thumbnail?id=' + encodeURIComponent(row.id) + '&v=' + encodeURIComponent(String(row.updatedAt || ''))
+  }
+
+  /**
+   * 设计库：把随包的设计系统、页面模板、craft 规则、功能技能与提示词模板摆到界面上，
+   * 用户点条目即可读详情，模板还能直接带进「新建」对话框。
+   *
+   * 重绘只更新列表与详情两处，搜索框本身不重建：每次输入都整块重绘会让输入框丢焦点。
+   */
+  function libraryView (): HTMLElement {
+    var h = k().h
+    if (!S.libraries && !S.libraryError && !S.libraryLoading) {
+      S.libraryLoading = true
+      loadLibraries()
+    }
+    var tabs = libraryTabs()
+    var active = tabs.filter(function (tab) { return tab.id === S.libTab })[0] || tabs[0]
+    var search = h('input', {
+      class: 'proto-lib-search', type: 'search', value: String(S.libQuery || ''),
+      placeholder: t('daily.protoLibrarySearch'), 'aria-label': t('daily.protoLibrarySearch'),
+      oninput: function (event: any) { S.libQuery = event.target.value; paintLibrary() },
+    })
+    S.libSearch = search
+    return h('section', { class: 'proto-lib' },
+      h('div', { class: 'proto-new-head' },
+        h('strong', null, t('daily.protoLibraryTitle')),
+        h('button', { class: 'btn small ghost', 'aria-label': t('common.close'), onclick: function () { S.libOpen = false; render() } }, '×')),
+      h('p', { class: 'muted' }, t('daily.protoLibraryHint')),
+      S.libraryError ? h('div', { class: 'notice error' }, S.libraryError) : null,
+      h('div', { class: 'proto-lib-tabs' }, tabs.map(function (tab) {
+        return h('button', {
+          class: 'proto-tab' + (tab.id === active.id ? ' active' : ''),
+          'aria-pressed': tab.id === active.id ? 'true' : 'false',
+          onclick: function () { S.libTab = tab.id; S.libDetail = null; S.libQuery = ''; render() },
+        }, tab.label + ' · ' + tab.rows.length)
+      })),
+      search,
+      libraryPanes(active))
+  }
+
+  /** 五个分类及各自的条目（设计库页签与详情共用）。 */
+  function libraryTabs (): Array<{ id: string; label: string; rows: any[] }> {
+    var libs = S.libraries || { systems: [], templates: [], craft: [], skills: [], prompts: [] }
+    return [
+      { id: 'systems', label: t('daily.protoLibSystems'), rows: libs.systems || [] },
+      { id: 'templates', label: t('daily.protoLibTemplates'), rows: libs.templates || [] },
+      { id: 'craft', label: t('daily.protoLibCraft'), rows: libs.craft || [] },
+      { id: 'skills', label: t('daily.protoLibSkills'), rows: libs.skills || [] },
+      { id: 'prompts', label: t('daily.protoLibPrompts'), rows: libs.prompts || [] },
+    ]
+  }
+
+  /** 当前页签下命中的条目：关键词匹配名称、说明、分类等可见字段。 */
+  function libraryRows (active: { id: string; rows: any[] }): any[] {
+    var keyword = String(S.libQuery || '').trim().toLowerCase()
+    if (!keyword) return active.rows
+    return active.rows.filter(function (item: any) {
+      return String([item.id, item.name, item.title, item.description, item.summary, item.category, item.mode, item.surface]
+        .filter(Boolean).join(' ')).toLowerCase().indexOf(keyword) >= 0
+    })
+  }
+
+  /** 列表 + 详情两栏；搜索与页签切换只重跑这一段。 */
+  function libraryPanes (active: { id: string; label: string; rows: any[] }): HTMLElement {
+    var h = k().h
+    var rows = libraryRows(active)
+    var detail = S.libDetail
+    return h('div', { class: 'proto-lib-body', 'data-lib-panes': '' },
+      h('div', { class: 'proto-lib-list', role: 'list' },
+        rows.length
+          ? rows.slice(0, 200).map(function (item: any) {
+            var title = item.name || item.title || item.id
+            var meta = item.description || item.summary || [item.category, item.mode, item.surface].filter(Boolean).join(' · ')
+            // 行是容器：文字是按钮，缩略图是同级的 iframe（button 里不能放 iframe）。
+            var showThumb = active.id === 'templates' && item.hasExample
+            return h('div', { class: 'proto-lib-row', role: 'listitem' },
+              h('button', {
+                type: 'button',
+                class: 'proto-lib-item' + (detail && detail.id === item.id && detail.kind === active.id ? ' active' : ''),
+                'aria-current': detail && detail.id === item.id && detail.kind === active.id ? 'true' : null,
+                onclick: function () { openLibraryItem(active.id, item) },
+              },
+              h('span', { class: 'proto-lib-name' }, title),
+              meta ? h('span', { class: 'proto-lib-meta' }, meta) : null),
+              // 带示例页的模板给一个缩略图，列表里就能分辨内容，而不用逐个点开。
+              showThumb
+                ? h('iframe', {
+                  class: 'proto-lib-thumb', title: title, tabindex: '-1', 'aria-hidden': 'true', loading: 'lazy',
+                  srcdoc: S.libExamples[item.id] || '',
+                  onload: function (event: any) { loadTemplateThumb(item, event.target) },
+                })
+                : null)
+          })
+          : h('p', { class: 'muted' }, t('daily.protoLibraryEmpty'))),
+      h('div', { class: 'proto-lib-detail' }, detail ? libraryDetail(detail) : h('p', { class: 'muted' }, t('daily.protoLibraryPick'))))
+  }
+
+  /** 详情区：标题与操作、正文、配色色块、模板示例预览。 */
+  function libraryDetail (detail: any): HTMLElement {
+    var h = k().h
+    return h('div', null,
+      h('div', { class: 'proto-new-head' },
+        h('strong', null, detail.title + (detail.loading ? ' · ' + t('common.loading') : '')),
+        detail.failed
+          ? h('button', {
+            type: 'button', class: 'btn small',
+            onclick: function () { if (detail.item) openLibraryItem(detail.kind, detail.item) },
+          }, t('common.retry'))
+          : detail.kind === 'templates'
+            ? h('div', { class: 'proto-lib-detail-actions' },
+              detail.example
+                ? h('button', { type: 'button', class: 'btn small', onclick: function () { createFromExample() } }, t('daily.protoFromExample'))
+                : null,
+              h('button', {
+                type: 'button', class: 'btn small primary',
+                onclick: function () { useTemplateFromLibrary(detail.id, detail.mode) },
+              }, t('daily.protoUseTemplate')))
+            : null),
+      h('pre', { class: 'proto-lib-pre' }, detail.text || ''),
+      detail.kind === 'systems' && detail.swatches && detail.swatches.length
+        ? h('div', { class: 'proto-lib-swatches' }, detail.swatches.map(function (sw: any) {
+          return h('span', { class: 'proto-lib-swatch', title: sw.name + ' ' + sw.color },
+            h('i', { style: 'background:' + sw.color }),
+            h('span', null, sw.name))
+        }))
+        : null,
+      detail.kind === 'templates' && detail.example
+        ? h('div', { class: 'proto-lib-preview' },
+          h('strong', null, t('daily.protoTemplatePreview')),
+          h('iframe', { class: 'proto-lib-preview-frame', title: t('daily.protoTemplatePreview'), srcdoc: detail.example }))
+        : null)
+  }
+
+  /** 只重绘列表与详情：搜索框保持原元素，焦点与光标位置不丢。 */
+  function paintLibrary (): void {
+    var section = document.querySelector('.proto-lib') as HTMLElement | null
+    var body = section ? section.querySelector('[data-lib-panes]') as HTMLElement | null : null
+    if (!body || !body.parentNode) { render(); return }
+    var tabs = libraryTabs()
+    var active = tabs.filter(function (tab) { return tab.id === S.libTab })[0] || tabs[0]
+    var next = libraryPanes(active)
+    body.parentNode.replaceChild(next, body)
+  }
+
+  /** 把模板带进新建对话框：模式随模板走，对话框直接显示。 */
+  function useTemplateFromLibrary (id: string, mode: unknown): void {
+    var next = String(mode || '')
+    if (next && next !== 'template') S.newMode = next
+    S.newTemplate = id
+    S.newOpen = true
+    render()
+  }
+
+  /**
+   * 模板缩略图：iframe 加载后取模板示例页写入 srcdoc（同一来源文档，可访问 contentDocument）。
+   * 并发只放行一个请求，并只缓存前 THUMB_LIMIT 个，列表很长时不至于把整个库拉下来。
+   */
+  function loadTemplateThumb (item: any, frame: HTMLIFrameElement): void {
+    if (S.libExamples[item.id] || S.libExamplesLoading || Object.keys(S.libExamples).length >= 24) return
+    S.libExamplesLoading = true
+    apiGet('prototype/template', { id: item.id }).then(function (detail: any) {
+      S.libExamples[item.id] = (detail && detail.example) || ''
+      frame.srcdoc = S.libExamples[item.id]
+    }).catch(function () {
+      S.libExamples[item.id] = ''
+    }).finally(function () {
+      S.libExamplesLoading = false
+    })
+  }
+
+  /**
+   * 从模板示例页新建原型：模板的 example.html 成为新文档的第一页，打开后即可编辑。
+   * 与「用这个模板新建」走同一接口，区别是直接打开结果而不经过新建对话框。
+   */
+  function createFromExample (): void {
+    var detail = S.libDetail
+    if (!detail) return
+    S.busy = true
+    api('prototype/create-from-template', { templateId: detail.id, title: detail.title })
+      .then(function (doc: any) {
+        S.libOpen = false
+        return open(doc.id)
+      })
+      .catch(function (error) { S.error = errorText(error); render() })
+      .finally(function () { S.busy = false })
+  }
+
+  /** 点开设计库条目：按类型读详情（模板带模式与说明，系统带 DESIGN.md 与 tokens）。 */
+  function openLibraryItem (kind: string, item: any): void {
+    var request = kind === 'systems' ? apiGet('prototype/design-system', { id: item.id })
+      : kind === 'templates' ? apiGet('prototype/template', { id: item.id })
+        : kind === 'skills' ? apiGet('prototype/skill', { id: item.id })
+          : kind === 'prompts' ? apiGet('prototype/prompt-template', { id: item.id })
+            : kind === 'craft' ? apiGet('prototype/craft-rule', { id: item.id })
+              : Promise.resolve(null)
+    S.libDetail = { id: item.id, kind: kind, item: item, title: item.name || item.title || item.id, loading: true, text: t('common.loading') }
+    paintLibrary()
+    request.then(function (detail: any) {
+      if (!S.libDetail || S.libDetail.id !== item.id || S.libDetail.kind !== kind) return
+      var text = ''
+      S.libDetail.loading = false
+      if (kind === 'systems') {
+        text = [detail && detail.design, detail && detail.tokens].filter(Boolean).join('\n\n')
+        S.libDetail.swatches = colorSwatchesOf(detail && detail.tokens)
+      } else if (kind === 'templates') {
+        S.libDetail.mode = detail && detail.mode
+        // 模板自带示例页面：详情里直接预览，而不只是给出 SKILL.md 文本。
+        S.libDetail.example = (detail && detail.example) || ''
+        text = [detail && detail.description, detail && detail.skill].filter(Boolean).join('\n\n')
+      } else if (kind === 'craft') {
+        text = (detail && detail.content) || String(item.content || '')
+      } else {
+        text = (detail && (detail.content || detail.prompt)) || ''
+        if (detail && detail.model) text = t('common.labelValue', { label: 'model', value: detail.model }) + '\n\n' + text
+      }
+      S.libDetail.text = text || t('daily.protoLibraryEmpty')
+    }).catch(function (error) {
+      // 失败也留在详情里，并给重试：静默回退会让用户以为条目是空的。
+      if (!S.libDetail || S.libDetail.id !== item.id) return
+      S.libDetail.loading = false
+      S.libDetail.failed = true
+      S.libDetail.text = errorText(error)
+    }).finally(function () { paintLibrary() })
+  }
+
+  /**
+   * 从 tokens.css 里取配色色块：只认浅色主题的文字色、背景色、强调色等，
+   * 跳过字体、尺寸、间距一类非颜色 token，最多 12 个。
+   */
+  function colorSwatchesOf (tokens: string): Array<{ name: string; color: string }> {
+    var out: Array<{ name: string; color: string }> = []
+    var seen: Record<string, boolean> = {}
+    var pattern = /--([a-z0-9-]+)\s*:\s*(#[0-9a-fA-F]{3,8}|rgba?\([^)]*\)|hsla?\([^)]*\))\s*;/g
+    var match: RegExpExecArray | null
+    while ((match = pattern.exec(String(tokens || ''))) !== null && out.length < 12) {
+      var name = match[1] || ''
+      if (!name || seen[match[2] || '']) continue
+      seen[match[2] || ''] = true
+      out.push({ name: name, color: match[2] || '' })
+    }
+    return out
   }
 
   function docCard (row: any): HTMLElement {
@@ -903,11 +1183,12 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
     return (node.name ? node.name + ' · ' : '') + node.type + ' · ' + node.id
   }
 
-  function patchSelected (patch: any): void {
+  function patchSelected (patch: any, after?: () => void): void {
     if (!S.doc || !S.selectedId) return
     void commitOps([{ op: 'updateNode', pageId: S.pageId, nodeId: S.selectedId, patch: patch }]).then(function (ok) {
       // 检查器改的是文档，画布只渲染服务端结果：提交成功后重载画布才能看到变化。
       if (ok) reloadFrame()
+      if (ok && after) after()
     })
   }
 
@@ -1071,35 +1352,48 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
       field(t('daily.protoPromptTemplate'), h('select', {
         id: 'proto-gen-template',
         onchange: function (event: any) {
+          var preview = document.getElementById('proto-gen-preview')
           var picked = prompts.filter(function (item: any) { return item.id === event.target.value })[0]
           var input = document.getElementById('proto-gen-prompt') as HTMLTextAreaElement | null
-          if (!picked || !input) return
+          // 清空选择时把预览恢复成占位提示，而不是留着上一个模板的内容。
+          if (!picked || !input) { if (preview) preview.textContent = t('daily.protoPromptPreviewHint'); return }
           var target = input
+          if (preview) preview.textContent = t('common.loading')
           apiGet('prototype/prompt-template', { id: picked.id }).then(function (detail: any) {
-            if (detail && detail.prompt) target.value = detail.prompt
-          }).catch(function () { /* 读取失败时保留用户已填内容 */ })
+            if (!detail || !detail.prompt) { if (preview) preview.textContent = t('daily.protoPromptPreviewHint'); return }
+            target.value = detail.prompt
+            // 模板详情直接显示在提示词下方，用户能看到模板写了什么再改。
+            if (preview) preview.textContent = [detail.title, detail.model ? detail.model : '', detail.prompt].filter(Boolean).join('\n')
+          }).catch(function () {
+            if (preview) preview.textContent = t('daily.protoPromptPreviewHint')
+          })
         },
       },
-        h('option', { value: '' }, t('daily.protoNone')),
-        prompts.map(function (item: any) {
-          return h('option', { value: item.id }, item.title + ' · ' + item.surface)
-        }))),
+      h('option', { value: '' }, t('daily.protoNone')),
+      prompts.map(function (item: any) {
+        return h('option', { value: item.id }, item.title + ' · ' + item.surface)
+      }))),
       field(t('daily.protoPrompt'), h('textarea', {
         id: 'proto-gen-prompt',
         class: 'proto-textarea',
         placeholder: t('daily.protoGenPlaceholder'),
       })),
+      h('pre', { id: 'proto-gen-preview', class: 'proto-lib-pre muted' }, t('daily.protoPromptPreviewHint')),
       h('div', { class: 'proto-actions-row' },
-        h('button', { class: 'btn small primary', disabled: S.busy, onclick: generateImage }, t('daily.protoGenerate'))))
+        h('button', { class: 'btn small primary', disabled: S.busy || S.imageBusy, onclick: generateImage },
+          S.imageBusy ? t('daily.protoGenerating') : t('daily.protoGenerate'))))
   }
 
   function generateImage (): void {
     if (!S.doc) return
     var input = document.getElementById('proto-gen-prompt') as HTMLTextAreaElement | null
     var prompt = input ? String(input.value || '').trim() : ''
-    if (!prompt) return
-    S.busy = true
+    // 空提示词不静默失败：明确提示需要填写。
+    if (!prompt) { toast(t('daily.protoGenPromptRequired'), 'error'); return }
+    S.imageBusy = true
+    render()
     api('prototype/generate-image', { id: S.doc.id, prompt: prompt, pageId: S.pageId }).then(function (result: any) {
+      // 生成即插入当前页面：选中新节点，画布重载后自动画出选中框，用户能直接看到并调整。
       if (result && result.nodeId) S.selectedId = result.nodeId
       return apiGet('prototype/get', { id: S.doc.id })
     }).then(function (doc: any) {
@@ -1109,7 +1403,7 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
     }).catch(function (error) {
       S.error = errorText(error)
     }).finally(function () {
-      S.busy = false
+      S.imageBusy = false
       render()
     })
   }
@@ -1140,7 +1434,8 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
     } else {
       interactions.push({ id: 'i' + Date.now().toString(36), event: event, cases: [{ id: 'c' + Date.now().toString(36), actions: [action] }] })
     }
-    patchSelected({ interactions: interactions })
+    // 添加后立即把新交互显示在检查器里：提交完成后只刷新检查器内容区，不动画布 iframe。
+    patchSelected({ interactions: interactions }, refreshInspector)
   }
 
   function duplicateSelected (): void {
@@ -1311,9 +1606,9 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
     }).catch(function (error: any) { S.error = errorText(error) }).finally(function () { S.busy = false; render() })
   }
 
-  function removePage (): void {
+  async function removePage (): Promise<void> {
     if (!S.doc || !S.pageId) return
-    if (!window.confirm(t('daily.protoRemovePageConfirm'))) return
+    if (!(await k().confirmDialog(t('daily.protoRemovePageConfirm'), { confirmLabel: t('common.delete') }))) return
     S.busy = true
     api('prototype/apply', { id: S.doc.id, expectedRevision: S.doc.revision, ops: [{ op: 'removePage', pageId: S.pageId }] }).then(function (doc: any) {
       applyDoc(doc)

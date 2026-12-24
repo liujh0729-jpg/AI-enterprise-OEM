@@ -32,8 +32,9 @@
 
 ## 功能
 
+- **数据采集（智慧分析·数据采集）**：统一的数据采集入口，作为其它业务数据采集的基础；含**内容采集**（热点分析 / 电商情报共用，scope hotspot）、**商品采集**（时尚趋势分析，scope trend）、首页推荐流、关键词采集、采集方案、主页作品监控、评论监控、弹幕监控与采集设置。热点分析、电商情报、时尚趋势分析不再有自己的采集页签 / 导入 / 立即采集按钮，统一通过数据采集页采集与导入。数据采集一方面依托爬虫（公开页面采集），另一方面可依托 AIPDD 的 API 市场；采集设置里配置 AIPDD API Key，与模型 → AIPDD、供需服务等共用同一凭据，配置后各处同时生效。hub 视图实现在 `panel/collect-views.ts`，由 `panel/app.ts` 的「数据采集」卡片渲染，其它业务可用 `window.AwbotdshInsightCollectViews.api.registerTab(key, labelKey)` / `register(key, render)` 扩展页签与视图。
 - **全域内容热点分析**：配置关键词搜索页/话题页/博主主页/自定义网站源头，采集公开内容的标题、摘要与互动展示值；按关键词聚合成热点，计算热度分与阶段（萌芽/上升/峰值/衰退），提供大盘、榜单、详情、内容库与 AI 快报。
-- **流行趋势分析**：配置电商列表页/店铺页/自定义网站源头，采集商品价格、销量、评价与元素/色彩标签；计算元素热度、色彩占比、价格带、上新占比与红蓝海四象限。
+- **时尚趋势分析**：配置电商列表页/店铺页/自定义网站源头，采集商品价格、销量、评价与元素/色彩标签；计算元素热度、色彩占比、价格带、上新占比与红蓝海四象限。
 - **采集方式**：宿主网页搜索/抓取 + 宿主模型抽取公开页面；也可粘贴 CSV/JSON 或抓取单个公开链接。按 URL 幂等去重，每一轮都留下采集批次。
 - **媒体接口采集（可选，按次计费）**：设置里开启后，小红书 / 抖音 / 微信公众号的热点搜索源改走 `awbotdsh-api-link` 的媒体接口（`awbotdshMediaApi`），直接得到平台返回的标题、作者与互动量，不再依赖页面结构；默认关闭，每次成功查询计一次（空结果与续页同样计费），定时订阅会持续消耗积分或 AWcoin。接口能力插件未安装或开关关闭时保持网页搜索。
 - **评论信号分析**：一次调用读取一条内容的公开评论，返回需求词频、提问占比与高赞样本，帮助判断受众痛点。规则统计不是情绪判断；公众号只回精选评论、抖音只认 aweme_id；结果不落库，续页另计费。
@@ -46,7 +47,7 @@
 - **资产研究与信用建模**：纯计算工具（指标与相关性、集中度、导入预览、评分卡、ABS 瀑布），不发网络请求、不读第三方数据站；入口在主面板「资产与金融 → 资产研究分析」。
 - **多数据源、同一份库**：本机采集、手动导入/抓取、P2P 共享层都写入同一份本机库；分析只读本机库。共享层是可选来源，停用或不可达时采集、导入、热点、趋势与电商情报照常可用。采集会自动入贡献队列，贡献需来源声明，查询共享层需先完成分片存储与做种义务。
 - **日常工作（工作台）**：面板首页的「日常工作」入口，按用途分组，顺序为 **文档、表格、HTML 等**（Word/Markdown/HTML/社媒编辑器、PPT、Excel、多维表格）、**效率**（编程卡片）、**设计**（原型、思维导图、流程图）、**沟通**（AI 邮箱、会议）、**专业类**（招投标 / 标书）放在最后，因为它是低频的重头业务。工具面按卡片分域：`src/daily/tools.ts` 与 `src/daily/{code,mindmap,flowchart,prototype}/tools.ts` 各自是这些卡片工具的唯一清单。
-  - **编程卡片**：绑定本机工程目录，或从纯静态网页 / Node HTTP / Python CLI / 微信小程序四套模板新建工程，也可从 Git 仓库克隆（`git clone --depth 1`）；支持重命名、移除、在系统文件管理器里打开目录与定位产物。自动识别 Web / 微信小程序 / 安卓 / Flutter / Node / Python 与可执行预设（含 Taro / uni-app / Django 等）；有 `package.json` 时把全部 scripts 列出来一键运行。安装、开发、构建、测试与自定义命令交给宿主 shell 后台运行。**已知 package.json scripts 与模板预设命令直接启动；任何自定义命令必须二次确认（`confirm: true`），否则只返回将执行的命令与 cwd、不启动进程。单次运行默认最长 120 分钟，可在 1-480 分钟内调整；到时强制结束并把运行标记为 `timeout`。** 日志落本机并按输出识别预览端口，日志文本在返回前脱敏（私钥块、JWT、Authorization、`KEY=value` 形式的密钥、`sk-` 令牌）。Web 预览用环境监测报告的本机 Chrome/Chromium 无头截图。可查看 Git 分支 / 最新提交 / 改动列表并在工程里 `git init`；构建后可列出产物并打包为本地 `tar.gz`；小程序工程可用官方 CLI 打开微信开发者工具，通过自动化端口读取指定页面截图、页面路径与控制台错误；安卓工程可用 adb 安装最新 APK 并启动，读取截图/界面文字/可点坐标/闪退与运行日志，按坐标或界面文字点按、输入 ASCII 文字、上下滑动或发送返回/主页/回车键。截图在卡片内直接预览，运行日志可一键复制；提供「修 Bug / 加功能 / 写测试 / 优化界面 / 解释代码」任务模板供复制。不做云端试跑或发布，交付物留在本机。
+  - **编程卡片**：绑定本机工程目录，或从纯静态网页 / Node HTTP / Python CLI / 微信小程序四套模板新建工程，也可从 Git 仓库克隆（`git clone --depth 1`）；支持重命名、移除、在系统文件管理器里打开目录与定位产物。自动识别 Web / 微信小程序 / 安卓 / Flutter / Node / Python 与可执行预设（含 Taro / uni-app / Django 等）；有 `package.json` 时把全部 scripts 列出来一键运行。安装、开发、构建、测试与自定义命令交给宿主 shell 后台运行。**已知 package.json scripts 与模板预设命令直接启动；任何自定义命令必须二次确认（`confirm: true`），否则只返回将执行的命令与 cwd、不启动进程。单次运行默认最长 120 分钟，可在 1-480 分钟内调整；到时强制结束并把运行标记为 `timeout`。** 日志落本机并按输出识别预览端口，日志文本在返回前脱敏（私钥块、JWT、Authorization、`KEY=value` 形式的密钥、`sk-` 令牌）。Web 预览用环境监测报告的本机 Chrome/Chromium 无头截图。可查看 Git 分支 / 最新提交 / 改动列表并在工程里 `git init`；构建后可列出产物并打包为本地 `tar.gz`；小程序工程可用官方 CLI 打开微信开发者工具，通过自动化端口读取指定页面截图、页面路径与控制台错误；安卓工程可用 adb 安装最新 APK 并启动，读取截图/界面文字/可点坐标/闪退与运行日志，按坐标或界面文字点按、输入 ASCII 文字、上下滑动或发送返回/主页/回车键。截图在卡片内直接预览，运行日志可一键复制；提供「修 Bug / 加功能 / 写测试 / 优化界面 / 解释代码」任务模板供复制。不做云端试跑或发布，交付物留在本机。编程卡片还提供 AI 编程三栏工作台（`aiCoding.*`，右栏标签类型 `awbotdsh-ai-coding`，以 id `awbotdsh-intelligent-work-ai-coding`、引导顺序 25 注册在 `sidebarRightTabs`，正文渲染在 `sidebar.right.pane.tab` 槽位）：左栏为内嵌对话（`conversation.content` 工厂，`variant: 'embedded'`），中栏为日常工作面板 `?view=project`（工程切换、运行、内嵌实时预览、设备、AI 助手、Git、产物、逆向工程），右栏为 `?view=workspace`（「Agent 会话工作区」文件树与预览；点击文件会把 `@path` 引用插入输入框）。点击编程卡片里的「AI 编程」（`.code-ai-cta`）会携带已绑定工程的 `path` 发送 `awbotdsh-intelligent-work:open-ai-coding`，由宿主打开 `awbotdsh-ai-coding` 右栏标签；若尚未挂载会话界面，先在该工程工作区（或最近的工作区）对齐或新建会话后重试，并在 `sidebarRightTabs` 可用后确保标签类型已注册（插件 `inject` 现已包含 `sidebarRight` 与 `sidebarRightTabs`）。三栏经宿主双向联动，以活动会话的 cwd 为真源：在中栏选择或绑定工程时发送 `awbotdsh-intelligent-work:ensure-workspace`（`{ path, openSession: true }`），宿主复用或创建该工作区、打开其会话，并向所有已连接的面板帧广播 `awbotdsh-intelligent-work:agent-context`（`{ workspacePath, workspaceId, sessionId, sessionTitle }`）；反过来，宿主上的活动会话或工作区变化时，广播让中栏与右栏跟随匹配的工程（路径比较忽略分隔符、大小写与结尾斜杠）并重新加载文件树。编程工具还包含延迟加载的自愈 MCP 工具 `daily_code_self_heal`（`deferLoading: true`；参数 `action` = `report` | `diagnose` | `fix`、`module?`、`error`、`detail?`、`projectId?`）：`report` 先解释问题并把错误提交到平台管理员后台（经 `platformCall` 调用 `POST /enterprise/client-errors`，端点 `/api/backend/enterprise/client-errors`），设备未绑定或调用失败时把上报内容暂存在 `$DSH_HOME` 插件数据目录的 `self-heal-pending.json`（最多 50 条，超出丢弃最旧），绑定后再补发；`diagnose` 收集本地诊断信息（编程能力、失败/超时的运行、缺失/告警的环境项、待上报条数）并返回带可行动建议的中文摘要；`fix` 通过 `agent.followup` 向当前 Agent 发送修复提示词，并把修复范围限定在 `packages/client/awbotdsh-*` 下的 AWBotDSH 客户端插件包（禁止改动 harness 核心、`vendor/`、`native/`、平台 `backend/`、`frontend/` 与 `packages/contracts/`）。宿主另提供 `POST /api/intelligent-work/daily/code/self-heal`（`action=diagnose|report`），`awbotdshLink.setFixRequester`（在 `src/index.ts` 中通过 `ctx.inject(['awbotdshLink'], ...)` 注册）把 api-link 的 `error-fix-request` 路由接到同一套诊断与修复提示词流程。
   - **环境监测**：编程卡片的工具链状态只读宿主环境监测（`awbotdshEnv`，由 `awbotdsh-api-link` 提供，报告 Node、Python、Git、微信开发者工具、Android JDK/SDK/模拟器、Flutter 与 Chromium 渲染内核），缺项按项安装并回读最新状态；未挂载环境监测时卡片只读并说明缺哪项能力。Windows 支持 Git / JDK 17 / Flutter / 微信开发者工具 / Android SDK / Android 模拟器一键安装（SDK 与模拟器约 2GB、接受官方许可证并创建 AVD）；macOS/Linux 保持检测加官方下载指引。
   - **AI 招投标 · 找项目**：勾选一个或多个公开数据源（内置中国政府采购网、全国公共资源交易平台、中国招标投标公共服务平台等，可自加站点），组合关键词 / 地区 / 时间窗检索，宿主模型把页面抽取成结构化行（项目、采购人、预算、截止时间、来源链接）；结果可按「项目名称 + 采购人」幂等保存到**本地或线上**多维表格，保存时由用户选择去向。
   - **AI 招投标 · 做标书**：粘贴招标文件原文并设定目标字数范围 → 读取应标大纲（招标文件读不到结构时自动生成常规大纲）→ 用户确认大纲（可改章节、权重、目标字数、提示词，绑定技能与知识库）→ 逐章生成或一键生成全部，最后导出 Markdown 或 Word；也可一键把已生成章节复制到 AI Word 继续精修。
@@ -82,7 +83,7 @@ dsh plugin --profile web add /absolute/path/awbotdsh-client/packages/client/awbo
 
 ## 使用
 
-1. 打开侧栏「智慧分析」，选择「热点分析」或「趋势分析」。
+1. 打开侧栏「智慧分析」，选择「热点分析」或「时尚趋势分析」。
 2. 在「采集数据源」新增源头；平台社交页面填关键词，电商/自定义站点填 URL 模板或站点地址。
 3. 「采集订阅」把同目的数据源组合成每天/每周任务，或直接点「立即采集」。
 4. 没有采集通道时用「手动导入」粘贴 CSV/JSON，或「抓取单个链接」。
@@ -154,7 +155,7 @@ MIT
 
 #### What the model sees
 
-按域分前缀的工具声明，每条都带中英双语描述、参数说明与有界结果；运行时技能只在被调用时给出正文。工具名、数量与各域归属以 `src/tools.ts`、`src/**/tools.ts` 与 `src/knowledge/index.ts` 的注册代码为准；技能正文在 `src/skill.ts` 与 `src/awb-marketing/skill.ts`。世界域经 `/api/awbotdsh/small-world` 暴露的动作是客户端发起的 HTTP 调用，不注册为模型工具。应用安装/卸载、P2P 状态与会议控制都是 UI 动作而非模型工具；只有显式工具调用才会追加到会话记录。
+按域分前缀的工具声明，每条都带中英双语描述、参数说明与有界结果；运行时技能只在被调用时给出正文。工具名、数量与各域归属以 `src/tools.ts`、`src/**/tools.ts` 与 `src/knowledge/index.ts` 的注册代码为准；技能正文在 `src/skill.ts` 与 `src/awb-marketing/skill.ts`。世界域经 `/api/awbotdsh/small-world` 暴露的动作是客户端发起的 HTTP 调用，不注册为模型工具。应用安装/卸载、P2P 状态与会议控制都是 UI 动作而非模型工具；只有显式工具调用才会追加到会话记录。编程自愈工具 `daily_code_self_heal` 是延迟加载工具（`deferLoading: true`）。
 
 #### Token effect
 

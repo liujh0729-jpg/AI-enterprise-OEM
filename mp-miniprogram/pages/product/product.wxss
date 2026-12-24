@@ -3,7 +3,7 @@
   border-radius: 20rpx;
   overflow: hidden;
   margin-bottom: 20rpx;
-  background: #ffffff;
+  background: var(--bg-card, #ffffff);
 }
 
 .cover-image {
@@ -32,11 +32,11 @@
 }
 
 .sku-chip {
-  border: 1rpx solid #e5e6eb;
+  border: 1rpx solid var(--border, #e5e6eb);
 }
 
 .sku-chip.active {
-  border-color: #3370ff;
+  border-color: var(--brand-solid, #3370ff);
 }
 
 .sku-chip.soldout {

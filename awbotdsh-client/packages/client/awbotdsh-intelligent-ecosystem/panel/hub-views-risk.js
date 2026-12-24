@@ -40,6 +40,10 @@
   hub.text['hub.rk.perAccountDaily'] = { zh: '每账号每日上限', en: 'Daily per account' }
   hub.text['hub.rk.cooldown'] = { zh: '冷却分钟数', en: 'Cooldown minutes' }
   hub.text['hub.rk.history'] = { zh: '查看变更记录', en: 'Change history' }
+  hub.text['hub.rk.historyTitle'] = { zh: '当前风控配置摘要', en: 'Current risk configuration' }
+  hub.text['hub.rk.historyConfig'] = { zh: '统一风控：{enabled} · 每分钟写操作上限 {writePerMinute} · 每账号每日上限 {perAccountDaily} · 冷却 {cooldownMinutes} 分钟', en: 'Unified risk control: {enabled} · writes/min {writePerMinute} · daily/account {perAccountDaily} · cooldown {cooldownMinutes} min' }
+  hub.text['hub.rk.resetTitle'] = { zh: '恢复默认风控规则', en: 'Reset risk rules' }
+  hub.text['hub.rk.resetConfirm'] = { zh: '会把风控规则恢复为默认（全部关闭），当前的自定义参数将被覆盖，确定继续？', en: 'This restores the default risk rules (all off) and overwrites custom settings. Continue?' }
   hub.text['hub.rk.reset'] = { zh: '恢复默认（全部关闭）', en: 'Reset to defaults' }
   hub.text['hub.rk.save'] = { zh: '保存并立即生效', en: 'Save and apply' }
   hub.text['hub.rk.tableAccount'] = { zh: '账号', en: 'Account' }
@@ -112,7 +116,7 @@
             if (rules && rules.scrollIntoView) rules.scrollIntoView({ behavior: 'smooth' })
           } }, t('hub.rk.adjust')))),
       h('div', { class: 'toolbar' },
-        h('input', { type: 'search', placeholder: t('hub.rk.search'), value: current.keyword, onchange: function (event) { current.keyword = event.target.value.trim(); core.render() } }),
+        h('input', { type: 'search', placeholder: t('hub.rk.search'), 'aria-label': t('hub.rk.search'), value: current.keyword, onchange: function (event) { current.keyword = event.target.value.trim(); core.render() } }),
         h('div', { class: 'spacer' }),
         h('button', { class: 'btn small', onclick: function () { current.data = null; core.render() } }, t('hub.rk.refresh'))),
       accounts.length ? core.table([
@@ -126,8 +130,18 @@
       ], accounts) : h('div', { class: 'notice' }, t('hub.acc.empty')),
       h('h4', { class: 'section-title' }, t('hub.rk.events')),
       h('div', { class: 'toolbar' },
-        h('button', { class: 'btn small', onclick: function () { current.data = null; core.render() } }, t('hub.rk.refresh')),
-        h('button', { class: 'btn small', onclick: function () { core.toast(t('hub.rk.historyEmpty'), 'ok') } }, t('hub.rk.history'))),
+        h('button', { class: 'btn small', onclick: function () { current.data = null; core.render() } }, t('hub.rk.refresh'))),
+      h('details', { style: 'margin:4px 0 8px' },
+        h('summary', { style: 'cursor:pointer' }, t('hub.rk.history')),
+        h('div', { class: 'notice', style: 'margin-top:6px' },
+          h('strong', null, t('hub.rk.historyTitle')),
+          h('div', null, t('hub.rk.historyConfig', {
+            enabled: form.enabled ? t('common.enable') : t('common.disable'),
+            writePerMinute: form.writePerMinute === undefined ? 0 : form.writePerMinute,
+            perAccountDaily: form.perAccountDaily === undefined ? 0 : form.perAccountDaily,
+            cooldownMinutes: form.cooldownMinutes === undefined ? 0 : form.cooldownMinutes
+          })),
+          h('div', { class: 'muted' }, t('hub.rk.historyEmpty')))),
       (data.events || []).length ? core.table([
         { title: t('hub.rk.tableAccount'), render: function (row) { return row.accountName || ('#' + row.accountId) } },
         { title: t('hub.rk.eventKind'), render: function (row) { return row.kind } },
@@ -160,12 +174,18 @@
         h('h5', null, t('hub.rk.advanced')),
         h('div', { class: 'form-grid' },
           [['writePerMinute', t('hub.rk.writePerMinute')], ['perAccountDaily', t('hub.rk.perAccountDaily')], ['cooldownMinutes', t('hub.rk.cooldown')]].map(function (pair) {
+            var inputId = 'hub-risk-' + pair[0]
             return h('div', { class: 'field' },
-              h('label', null, pair[1]),
-              h('input', { type: 'number', min: 0, value: form[pair[0]] === undefined ? 0 : form[pair[0]], onchange: function (event) { set(pair[0], Number(event.target.value) || 0) } }))
+              h('label', { for: inputId }, pair[1]),
+              h('input', { id: inputId, type: 'number', min: 0, 'aria-label': pair[1], value: form[pair[0]] === undefined ? 0 : form[pair[0]], onchange: function (event) { set(pair[0], Number(event.target.value) || 0) } }))
           })),
         h('div', { class: 'toolbar', style: 'margin-top:10px' },
-          h('button', { class: 'btn small', disabled: current.busy, onclick: function () { save('hub/risk/reset', {}) } }, t('hub.rk.reset')),
+          h('button', { class: 'btn small', disabled: current.busy, onclick: function () {
+            core.confirmDialog(t('hub.rk.resetTitle'), t('hub.rk.resetConfirm')).then(function (yes) {
+              if (!yes) return
+              save('hub/risk/reset', {})
+            })
+          } }, t('hub.rk.reset')),
           h('div', { class: 'spacer' }),
           h('button', { class: 'btn primary', disabled: current.busy, onclick: function () { save('hub/risk/save', form) } }, current.busy ? t('common.loading') : t('hub.rk.save'))))
     )

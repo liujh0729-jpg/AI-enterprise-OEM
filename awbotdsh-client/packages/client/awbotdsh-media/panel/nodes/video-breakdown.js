@@ -352,28 +352,28 @@
     var script = scriptText().trim()
     if (!script) { st.error = DP.t('node.vbNoScript'); render(); return Promise.resolve() }
     var episode = Number(cfg('episode')) || 1
-    if (typeof window.confirm === 'function' && !window.confirm(DP.t('node.vbWriteConfirm', { episode: episode }))) {
-      return Promise.resolve()
-    }
-    st.writing = true
-    st.error = ''
-    st.note = ''
-    render()
-    return DP.api('/saveStory', { projectId: project.id, episode: episode, story: script }).then(function () {
-      st.writing = false
-      st.note = DP.t('node.vbWriteDone', { episode: episode })
+    return DP.confirm(DP.t('node.vbWriteConfirm', { episode: episode }), { confirmLabel: DP.t('action.continue') }).then(function (yes) {
+      if (!yes) return
+      st.writing = true
+      st.error = ''
+      st.note = ''
       render()
-    }).catch(function (error) {
-      st.writing = false
-      var message = textOf(error)
-      // 路由未落地时降级为只读，避免按钮反复失败。
-      if (/HTTP 40[45]|not implemented|接口不存在|不支持/i.test(message)) {
-        st.writeOk = false
-        st.note = DP.t('node.vbWriteUnavailable')
-      } else {
-        st.error = message
-      }
-      render()
+      return DP.api('/saveStory', { projectId: project.id, episode: episode, story: script }).then(function () {
+        st.writing = false
+        st.note = DP.t('node.vbWriteDone', { episode: episode })
+        render()
+      }).catch(function (error) {
+        st.writing = false
+        var message = textOf(error)
+        // 路由未落地时降级为只读，避免按钮反复失败。
+        if (/HTTP 40[45]|not implemented|接口不存在|不支持/i.test(message)) {
+          st.writeOk = false
+          st.note = DP.t('node.vbWriteUnavailable')
+        } else {
+          st.error = message
+        }
+        render()
+      })
     })
   }
 

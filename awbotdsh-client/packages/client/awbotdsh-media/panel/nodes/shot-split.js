@@ -234,12 +234,16 @@
   function removeBeat(index) {
     if (!S.beats || S.saving || index < 0 || index >= S.beats.length) return
     var row = S.beats[index]
-    if (typeof window.confirm === 'function' && !window.confirm(DP.t('node.splitConfirmRemove', { beat: row.index }))) return
-    S.beats.splice(index, 1)
-    if (S.removed.indexOf(row.index) < 0) S.removed.push(row.index)
-    S.dirty = true
-    S.saved = ''
-    render()
+    DP.confirm(DP.t('node.splitConfirmRemove', { beat: row.index }), { confirmLabel: DP.t('action.delete') }).then(function (yes) {
+      if (!yes || !S.beats || S.saving) return
+      var at = S.beats.indexOf(row)
+      if (at < 0) return
+      S.beats.splice(at, 1)
+      if (S.removed.indexOf(row.index) < 0) S.removed.push(row.index)
+      S.dirty = true
+      S.saved = ''
+      render()
+    })
   }
 
   /**
@@ -286,13 +290,15 @@
   }
 
   function confirmDiscard() {
-    if (!S.dirty) return true
-    return typeof window.confirm !== 'function' || window.confirm(DP.t('node.splitConfirmDiscard'))
+    if (!S.dirty) return Promise.resolve(true)
+    return DP.confirm(DP.t('node.splitConfirmDiscard'), { confirmLabel: DP.t('action.continue') })
   }
 
   function refresh() {
-    if (!confirmDiscard()) return
-    return load(true)
+    return confirmDiscard().then(function (yes) {
+      if (yes) return load(true)
+      return null
+    })
   }
 
   function regenerate() {
@@ -302,22 +308,24 @@
       render()
       return
     }
-    if (typeof window.confirm === 'function' && !window.confirm(DP.t('node.splitConfirmRegen', { episode: S.episode }))) return
-    if (S.job && (S.job.status === 'running' || S.job.status === 'stopping')) return
-    S.error = ''
-    DP.api('/script', { projectId: project.id, episode: S.episode }).then(function (payload) {
-      var job = payload && payload.job
-      if (!job || !job.id) {
-        S.error = DP.t('node.splitNoJob')
+    DP.confirm(DP.t('node.splitConfirmRegen', { episode: S.episode }), { confirmLabel: DP.t('action.continue') }).then(function (yes) {
+      if (!yes) return
+      if (S.job && (S.job.status === 'running' || S.job.status === 'stopping')) return
+      S.error = ''
+      DP.api('/script', { projectId: project.id, episode: S.episode }).then(function (payload) {
+        var job = payload && payload.job
+        if (!job || !job.id) {
+          S.error = DP.t('node.splitNoJob')
+          render()
+          return
+        }
+        S.job = { id: job.id, status: job.status || 'running', label: job.label || job.type || '', progress: '', error: '' }
         render()
-        return
-      }
-      S.job = { id: job.id, status: job.status || 'running', label: job.label || job.type || '', progress: '', error: '' }
-      render()
-      startPoll(job.id)
-    }).catch(function (error) {
-      S.error = errorText(error)
-      render()
+        startPoll(job.id)
+      }).catch(function (error) {
+        S.error = errorText(error)
+        render()
+      })
     })
   }
 
@@ -428,8 +436,10 @@
       var index = Number(select.value)
       if (!isFinite(index) || !episodeOf(index)) return
       // 切集等于放弃本集的本地预览，先确认；取消时重绘还原下拉框。
-      if (!confirmDiscard()) { render(); return }
-      selectEpisode(index, true)
+      confirmDiscard().then(function (yes) {
+        if (!yes) { render(); return }
+        selectEpisode(index, true)
+      })
     })
   }
 

@@ -11,7 +11,7 @@
 .cube-cell {
   flex: 1;
   min-width: 0;
-  background: #f4f5f7;
+  background: var(--bg-placeholder, #f4f5f7);
   overflow: hidden;
 }
 

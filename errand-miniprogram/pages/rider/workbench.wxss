@@ -5,7 +5,7 @@
 }
 .stat {
   flex: 1;
-  background: #f7f8fa;
+  background: var(--bg-subtle, #f7f8fa);
   border-radius: 14rpx;
   padding: 16rpx;
   display: grid;
@@ -18,10 +18,10 @@
   flex-wrap: wrap;
 }
 .field {
-  border: 1rpx solid #eef0f3;
+  border: 1rpx solid var(--border, #eef0f3);
   border-radius: 12rpx;
   padding: 14rpx 18rpx;
-  background: #fafbfc;
+  background: var(--bg-input, #fafbfc);
 }
 .short {
   width: 180rpx;
@@ -32,7 +32,7 @@
 }
 .order {
   padding: 20rpx 0;
-  border-bottom: 1rpx solid #f2f3f5;
+  border-bottom: 1rpx solid var(--border-light, #f2f3f5);
 }
 .order:last-child {
   border-bottom: none;
@@ -57,7 +57,7 @@
 .cards {
   margin-top: 16rpx;
   padding-top: 12rpx;
-  border-top: 1rpx solid #f2f3f5;
+  border-top: 1rpx solid var(--border-light, #f2f3f5);
 }
 .card-form {
   display: grid;
@@ -69,23 +69,23 @@
   align-items: center;
   gap: 16rpx;
   padding: 14rpx 0;
-  border-bottom: 1rpx solid #f5f6f8;
+  border-bottom: 1rpx solid var(--border-light, #f5f6f8);
 }
 .income {
-  color: #059669;
+  color: var(--success-text, #059669);
   font-weight: 600;
 }
 .danger {
-  color: #dc2626;
+  color: var(--danger, #dc2626);
   font-size: 24rpx;
 }
 .link {
-  color: #1f6feb;
+  color: var(--brand, #1f6feb);
   font-size: 26rpx;
 }
 .wd {
   display: flex;
   justify-content: space-between;
   padding: 12rpx 0;
-  border-bottom: 1rpx solid #f5f6f8;
+  border-bottom: 1rpx solid var(--border-light, #f5f6f8);
 }

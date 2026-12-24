@@ -14,7 +14,7 @@
         <image class="image" src="{{item}}" mode="aspectFill" />
         <view data-index="{{index}}" bindtap="removeImage" style="position:absolute;right:12rpx;top:12rpx;background:rgba(0,0,0,.6);color:#fff;border-radius:50%;width:40rpx;height:40rpx;text-align:center;line-height:40rpx">×</view>
       </view>
-      <view class="image" style="display:flex;align-items:center;justify-content:center;color:#8a8f99" bindtap="pickImages" wx:if="{{images.length < 9}}">+</view>
+      <view class="image" style="display:flex;align-items:center;justify-content:center;color:var(--text-muted, #8a8f99)" bindtap="pickImages" wx:if="{{images.length < 9}}">+</view>
     </view>
 
     <view class="muted" style="margin-top:20rpx">话题（最多 5 个）</view>

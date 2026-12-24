@@ -34,9 +34,24 @@ interface McpOAuthAttemptView {
 }
 
 /** 一条 MCP 服务器运行视图（只声明本文件读取的字段）。 */
+interface McpServerStatusView {
+  readonly state: string
+  readonly reason?: string
+  readonly lastError?: string
+  /** connected 时已注册的工具数。 */
+  readonly toolCount?: number
+  /** connected 时连接完成的时间（epoch ms）。 */
+  readonly connectedAt?: number
+  /** connecting/reconnecting 时的尝试次数与上限。 */
+  readonly attempt?: number
+  readonly maxAttempts?: number
+  /** reconnecting 时下一次重试时间（epoch ms）。 */
+  readonly nextRetryAtMs?: number
+}
+
 interface McpServerView {
   readonly name: string
-  readonly status: { readonly state: string; readonly reason?: string; readonly lastError?: string }
+  readonly status: McpServerStatusView
   readonly authorization?: McpOAuthAttemptView
 }
 
@@ -54,6 +69,16 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+/**
+ * 把未知值读成安全文本：字符串原样，数字与布尔转文本，对象与数组等得到空串。
+ * 用于宽松 JSON 边界，避免 `String(object)` 产出 `[object Object]`。
+ */
+function textOf(value: unknown): string {
+  if (typeof value === 'string') return value
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+  return ''
+}
+
 /** 宿主市场路由 `/awbotdsh-market` 上 `mcp.tools` 的返回项（只声明本文件读取的字段）。 */
 interface McpToolPayload {
   readonly name?: unknown
@@ -64,7 +89,7 @@ interface McpToolPayload {
 
 /** 解开 Remote 结果；失败时带出服务给出的可读信息。 */
 function unwrap<T>(result: RemoteResult<T>): T {
-  if (result?.ok !== true) throw new Error(result?.error?.message || 'MCP 服务调用失败')
+  if (!result.ok) throw new Error(result.error?.message || 'MCP 服务调用失败')
   return result.value
 }
 
@@ -75,10 +100,45 @@ function bounded(value: unknown, max = 600): string {
     .slice(0, max)
 }
 
-/** 运行状态的一行摘要。 */
-function statusText(status: McpServerView['status']): string {
+/** 一次 OAuth 授权进度的可读摘要：阶段、授权链接或失败原因。 */
+function authorizationText(attempt: McpOAuthAttemptView): string {
+  const phase: Record<string, string> = {
+    starting: '正在准备授权',
+    'waiting-browser': '等待浏览器完成登录',
+    exchanging: '正在换取令牌',
+    committing: '正在保存授权',
+    authorized: '已授权',
+    cancelled: '授权已取消',
+    failed: '授权失败',
+  }
+  const label = phase[attempt.phase] ?? attempt.phase
+  const detail = attempt.authorizationUrl !== undefined
+    ? `打开 ${attempt.authorizationUrl}`
+    : attempt.lastError ?? ''
+  return detail === '' ? `授权：${label}` : `授权：${label}（${detail}）`
+}
+
+/** 运行状态的一行摘要：带上后端给出的工具数、尝试次数、重试时间等统计。 */
+function statusText(status: McpServerStatusView): string {
+  const parts: string[] = [status.state]
+  if (status.state === 'connected') {
+    if (typeof status.toolCount === 'number') parts.push(`${status.toolCount} 个工具`)
+    if (typeof status.connectedAt === 'number' && status.connectedAt > 0) {
+      parts.push(`连接于 ${new Date(status.connectedAt).toLocaleTimeString()}`)
+    }
+  } else if (status.state === 'connecting' && typeof status.attempt === 'number') {
+    parts.push(`第 ${status.attempt + 1} 次尝试`)
+  } else if (status.state === 'reconnecting') {
+    if (typeof status.attempt === 'number' && typeof status.maxAttempts === 'number') {
+      parts.push(`第 ${status.attempt}/${status.maxAttempts} 次重连`)
+    }
+    if (typeof status.nextRetryAtMs === 'number' && status.nextRetryAtMs > 0) {
+      parts.push(`下次重试 ${new Date(status.nextRetryAtMs).toLocaleTimeString()}`)
+    }
+  }
   const detail = status.reason ?? status.lastError
-  return detail ? `${status.state}: ${detail}` : status.state
+  if (detail !== undefined && detail !== '') parts.push(detail)
+  return parts.join(' · ')
 }
 
 /**
@@ -95,7 +155,11 @@ export function createMcpHubFace(ctx: Context): McpHubFace {
     if (remote === undefined || settings === undefined || mcpManager === undefined) throw new Error('MCP 服务未挂载：请确认 MCP 管理器已随应用启动')
     return { settings, mcpManager }
   }
-  const readNamespace = async (): Promise<{ ns: string; servers: Record<string, Record<string, unknown>>; revision: number | undefined }> => {
+  const readNamespace = async (): Promise<{
+    ns: string
+    servers: Record<string, Record<string, unknown>>
+    revision: number | undefined
+  }> => {
     const described = unwrap(await services().settings.describe())
     const candidates = described.namespaces
       .map(item => ({ item, servers: isObject(item.value) && isObject(item.value.servers) ? item.value.servers : undefined }))
@@ -109,17 +173,27 @@ export function createMcpHubFace(ctx: Context): McpHubFace {
     }
     return { ns: chosen.item.ns, servers, revision: chosen.item.revision }
   }
-  const readRuntime = async (): Promise<{ statuses: Record<string, string>; registered: string[]; note: string }> => {
+  const readRuntime = async (): Promise<{
+    statuses: Record<string, string>
+    registered: string[]
+    authorizations: Record<string, string>
+    note: string
+  }> => {
     const controller = new AbortController()
     try {
       for await (const servers of services().mcpManager.watch(controller.signal)) {
         const statuses: Record<string, string> = {}
-        for (const server of servers) statuses[server.name] = statusText(server.status)
-        return { statuses, registered: servers.map(server => server.name), note: `${servers.length} 个 MCP 服务器由 MCP 管理器托管` }
+        const authorizations: Record<string, string> = {}
+        for (const server of servers) {
+          statuses[server.name] = statusText(server.status)
+          const attempt = server.authorization
+          if (attempt !== undefined) authorizations[server.name] = authorizationText(attempt)
+        }
+        return { statuses, registered: servers.map(server => server.name), authorizations, note: `${servers.length} 个 MCP 服务器由 MCP 管理器托管` }
       }
-      return { statuses: {}, registered: [], note: '' }
+      return { statuses: {}, registered: [], authorizations: {}, note: '' }
     } catch {
-      return { statuses: {}, registered: [], note: '运行状态暂不可用' }
+      return { statuses: {}, registered: [], authorizations: {}, note: '运行状态暂不可用' }
     } finally {
       controller.abort()
     }
@@ -129,17 +203,20 @@ export function createMcpHubFace(ctx: Context): McpHubFace {
       const { servers } = await readNamespace()
       const runtime = await readRuntime()
       const rows: McpServerRow[] = Object.entries(servers).map(([name, entry]) => {
-        const transport = String(entry.transport ?? 'stdio')
-        const command = String(entry.command ?? '')
-        const args = Array.isArray(entry.args) ? entry.args.map(String) : []
+        const transport = textOf(entry.transport) || 'stdio'
+        const command = textOf(entry.command)
+        const args = Array.isArray(entry.args) ? entry.args.map(item => textOf(item)) : []
         return {
           name,
           transport,
           command,
           args,
-          target: transport === 'stdio' ? [command, ...args].filter(Boolean).join(' ') : String(entry.url ?? ''),
+          target: transport === 'stdio' ? [command, ...args].filter(Boolean).join(' ') : textOf(entry.url),
           enabled: entry.enabled !== false,
           status: runtime.statuses[name] ?? null,
+          ...runtime.authorizations[name] === undefined ? {} : { authorization: runtime.authorizations[name] },
+          // 只有配置了 OAuth 的服务器才能授权/退出授权：界面据此隐藏按钮，而不是让人点了必然失败。
+          hasOAuth: entry.oauth !== undefined,
         }
       })
       // 插件注册的服务器（例如内置 MCP）不在 settings 里：以「内置」行补上，状态取自管理器。
@@ -290,12 +367,15 @@ function parseServerImport(raw: string, fallbackName: string): Array<{
     try { parsed = JSON.parse(text) } catch { throw new Error('JSON 格式不合法') }
     const block = isObject(parsed) ? parsed : {}
     const source = isObject(block.mcpServers) ? block.mcpServers : block
-    const entries = Object.entries(source).filter((pair): pair is [string, Record<string, unknown>] => isObject(pair[1]) && (pair[1].command !== undefined || pair[1].url !== undefined))
+    const entries = Object.entries(source).filter(
+      (pair): pair is [string, Record<string, unknown>] =>
+        isObject(pair[1]) && (pair[1].command !== undefined || pair[1].url !== undefined),
+    )
     if (entries.length === 0) throw new Error('JSON 里没有可识别的服务器条目')
     return entries.map(([name, entry]) => {
-      const parts = split(String(entry.command ?? ''))
-      const args = Array.isArray(entry.args) ? entry.args.map(String) : []
-      const url = String(entry.url ?? '')
+      const parts = split(textOf(entry.command))
+      const args = Array.isArray(entry.args) ? entry.args.map(item => textOf(item)) : []
+      const url = textOf(entry.url)
       const http = url !== '' || entry.type === 'http' || entry.transport === 'streamable-http'
       const enabled = entry.enabled !== false && entry.disabled !== true
       const headers = stringMap(entry.headers)

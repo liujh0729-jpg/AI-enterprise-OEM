@@ -14,9 +14,10 @@ export const zh = {
   'page.tools': '音视频工具',
   'page.canvas': '影视画布',
   'page.auto': 'AI 剪映自动化',
-  'page.pro3d': '3D 导演台',
+  'page.pro3d': '3D',
   'page.comfyui': 'ComfyUI',
-  'page.stage': '3D 导演台',
+  'page.stage': '3D',
+  'page.garment': '3D 服装设计',
 } satisfies Record<string, string>
 
 /** 文案键集合：本包内部与调用方都应使用这个名字。 */
@@ -40,9 +41,10 @@ export const en = {
   'page.tools': 'Video & audio tools',
   'page.canvas': 'Film canvas',
   'page.auto': 'AI CapCut automation',
-  'page.pro3d': '3D director desk',
+  'page.pro3d': '3D',
   'page.comfyui': 'ComfyUI',
-  'page.stage': '3D director',
+  'page.stage': '3D',
+  'page.garment': '3D garment design',
 } satisfies Record<CreationKey, string>
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {

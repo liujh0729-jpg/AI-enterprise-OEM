@@ -1,6 +1,16 @@
 const api = require("../../utils/api");
 const session = require("../../utils/session");
 
+/** 暗色模式下保留 theme.json 的暗色导航栏，不再用品牌色覆盖。 */
+function isDarkTheme() {
+  try {
+    const info = wx.getAppBaseInfo ? wx.getAppBaseInfo() : wx.getSystemInfoSync();
+    return !!(info && info.theme === "dark");
+  } catch (e) {
+    return false;
+  }
+}
+
 function wxLogin() {
   return new Promise((resolve, reject) => {
     wx.login({
@@ -29,12 +39,14 @@ Page({
 
   onLoad() {
     const app = getApp();
-    wx.setNavigationBarColor({
-      frontColor: "#ffffff",
-      backgroundColor: app.globalData.bootstrap
-        ? app.globalData.bootstrap.themeColor
-        : "#3370ff",
-    });
+    if (!isDarkTheme()) {
+      wx.setNavigationBarColor({
+        frontColor: "#ffffff",
+        backgroundColor: app.globalData.bootstrap
+          ? app.globalData.bootstrap.themeColor
+          : "#3370ff",
+      });
+    }
     this.setData({
       apiBase: session.getApiBase(),
       appName: app.bootstrap().appName || "AIworkin",

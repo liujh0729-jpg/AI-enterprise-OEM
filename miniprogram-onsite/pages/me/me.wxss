@@ -13,14 +13,14 @@
   border-radius: 50%;
   margin-right: 24rpx;
   flex-shrink: 0;
-  background: #eef3ff;
+  background: var(--brand-soft, #eef3ff);
 }
 
 .head-avatar-empty {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #3370ff;
+  color: var(--brand, #3370ff);
   font-size: 32rpx;
 }
 
@@ -43,8 +43,8 @@
   height: 60rpx;
   line-height: 60rpx;
   font-size: 26rpx;
-  color: #fff;
-  background: #3370ff;
+  color: var(--text-inverse, #fff);
+  background: var(--brand, #3370ff);
   border-radius: 30rpx;
 }
 
@@ -60,7 +60,7 @@
   flex: 1;
   text-align: center;
   padding: 20rpx 0;
-  background: #f7f8fa;
+  background: var(--bg-input, #f7f8fa);
   border-radius: 12rpx;
   margin-right: 12rpx;
 }
@@ -71,7 +71,7 @@
 
 .grid-label {
   font-size: 26rpx;
-  color: #1f2329;
+  color: var(--text-primary, #1f2329);
 }
 
 .grid-tip {
@@ -83,7 +83,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 24rpx 0;
-  border-bottom: 1rpx solid #f2f3f5;
+  border-bottom: 1rpx solid var(--divider, #f2f3f5);
 }
 
 .entry:last-child {
@@ -110,17 +110,17 @@
 }
 
 .entry-arrow {
-  color: #b7bcc4;
+  color: var(--text-muted, #b7bcc4);
   font-size: 32rpx;
 }
 
 .link {
-  color: #3370ff;
+  color: var(--brand, #3370ff);
 }
 
 .logout {
-  background: #fff;
-  color: #f5413d;
+  background: var(--bg-card, #fff);
+  color: var(--danger, #e5484d);
   font-size: 28rpx;
   border: none;
 }

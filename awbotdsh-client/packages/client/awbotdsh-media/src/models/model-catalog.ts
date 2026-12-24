@@ -160,6 +160,7 @@ const CAPABILITY_LABEL: Record<CatalogCapability, string> = {
   vision: '视觉理解',
   embedding: '向量',
   enhance: '超清增强',
+  threeD: '3D 模型',
 }
 
 const IMAGE_SIZES: readonly CatalogOption[] = [

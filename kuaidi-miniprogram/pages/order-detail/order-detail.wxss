@@ -1,5 +1,5 @@
 .status-card {
-  background: #ffffff;
+  background: var(--bg-card, #ffffff);
 }
 
 .status-text {
@@ -32,7 +32,7 @@
 .timeline {
   margin-top: 20rpx;
   padding-top: 16rpx;
-  border-top: 1rpx solid #eef0f3;
+  border-top: 1rpx solid var(--border, #eef0f3);
 }
 
 .timeline-item {
@@ -49,7 +49,7 @@
   width: 14rpx;
   height: 14rpx;
   border-radius: 50%;
-  background: #1f6feb;
+  background: var(--brand-solid, #1f6feb);
   margin: 12rpx 16rpx 0 0;
   flex: none;
 }
@@ -71,8 +71,8 @@
   bottom: 0;
   display: flex;
   padding: 18rpx 24rpx calc(18rpx + env(safe-area-inset-bottom));
-  background: #ffffff;
-  box-shadow: 0 -2rpx 12rpx rgba(31, 35, 41, 0.06);
+  background: var(--bg-card, #ffffff);
+  box-shadow: var(--shadow-bar, 0 -2rpx 12rpx rgba(31, 35, 41, 0.06));
 }
 
 .action-btn {
@@ -84,5 +84,5 @@
 }
 
 .link {
-  color: #1f6feb;
+  color: var(--brand, #1f6feb);
 }

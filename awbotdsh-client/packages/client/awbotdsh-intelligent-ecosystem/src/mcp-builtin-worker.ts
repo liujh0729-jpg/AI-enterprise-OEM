@@ -11,6 +11,7 @@ import { KnowledgeService } from './knowledge/service.js'
 import { LocalTableStore } from './daily/local-tables.js'
 import { PresentationService } from './daily/presentation/service.js'
 import { PdfService } from './daily/pdf/service.js'
+import { FlowchartService } from './daily/flowchart/service.js'
 import { BUILTIN_MCP_SERVER, BUILTIN_MCP_TOOLS, callBuiltinMcpTool, type BuiltinMcpDeps } from './mcp-builtin.js'
 
 interface JsonRpcMessage {
@@ -45,8 +46,11 @@ async function openDeps(): Promise<{ deps: BuiltinMcpDeps; close(): Promise<void
   // PDF 文档库是纯本地 JSON 库：内置 MCP 与主进程读同一份数据目录。
   const pdf = new PdfService()
   await pdf.init()
+  // 流程图与主进程共用同一数据根（$DSH_HOME 下的插件目录），不复制第二份存储。
+  const flowchart = new FlowchartService()
+  await flowchart.init()
   return {
-    deps: { knowledge, tables, presentation, pdf },
+    deps: { knowledge, tables, presentation, pdf, flowchart },
     close: async () => { await knowledge.dispose() },
   }
 }

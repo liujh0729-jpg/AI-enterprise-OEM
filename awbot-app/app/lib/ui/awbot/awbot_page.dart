@@ -12,6 +12,7 @@ import '../../link/peer_link.dart';
 import '../common/app_dialog.dart';
 import '../common/app_sheet.dart';
 import '../common/brief_notice.dart';
+import '../common/danger_confirm_dialog.dart';
 import '../common/overview_card.dart';
 import '../common/sheet_title_bar.dart';
 import '../settings/settings_widgets.dart';
@@ -209,30 +210,28 @@ class AWBotPage extends ConsumerWidget {
     final l10n = context.l10n;
     final ok = await showAppDialog<bool>(
       context: context,
-      builder: (dialog) => AlertDialog(
-        title: Text(l10n.awbotUnbindTitle),
-        content: Text(l10n.awbotUnbindBody),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialog, false), child: Text(l10n.commonCancel)),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: DshColors.of(dialog).danger,
-              foregroundColor: DshColors.of(dialog).onDanger,
-            ),
-            onPressed: () => Navigator.pop(dialog, true),
-            child: Text(l10n.awbotUnbind),
-          ),
-        ],
+      builder: (_) => DangerConfirmDialog(
+        title: l10n.awbotUnbindTitle,
+        content: l10n.awbotUnbindBody,
+        confirmLabel: l10n.awbotUnbind,
       ),
     );
     if (ok != true || !context.mounted) return;
-    await ref.read(awbotProvider.notifier).unbind();
-    if (context.mounted) showBriefNotice(context, l10n.awbotUnbound);
+    try {
+      await ref.read(awbotProvider.notifier).unbind();
+      if (context.mounted) showBriefNotice(context, l10n.awbotUnbound);
+    } on Object catch (error) {
+      if (context.mounted) showBriefNotice(context, l10n.awbotUnbindFailed(_describe(error)));
+    }
   }
 }
 
 /// The message the person can act on, not the exception's type name.
-String _describe(Object error) => error is AWBotApiException ? error.message : '$error';
+String _describe(Object error) => switch (error) {
+  AWBotApiException(:final message) => message,
+  StateError(:final message) => message.toString(),
+  _ => appL10n.commonFailedTryAgain,
+};
 
 /// 指令状态的说法：手机发给电脑的（[inbound] 为 false）与电脑发来在手机执行的
 /// 各用一套——`blocked` 在前者是等电脑确认，在后者是等这块屏幕确认。
@@ -316,7 +315,7 @@ class _DirectSectionState extends ConsumerState<_DirectSection> {
     try {
       await ref.read(awbotProvider.notifier).acceptPlatformOffer();
     } on Object catch (error) {
-      messenger?.showSnackBar(SnackBar(content: Text('$error')));
+      messenger?.showSnackBar(SnackBar(content: Text(_describe(error))));
     }
   }
 

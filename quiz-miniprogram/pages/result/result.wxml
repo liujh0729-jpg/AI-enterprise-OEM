@@ -48,7 +48,7 @@
 
     <view class="card">
       <view class="subtitle">答题明细</view>
-      <view wx:for="{{answers}}" wx:key="questionId" class="list-row" style="box-shadow:none;padding:18rpx 0;border-bottom:1rpx solid #f0f2f5;">
+      <view wx:for="{{answers}}" wx:key="questionId" class="list-row" style="box-shadow:none;padding:18rpx 0;border-bottom:1rpx solid var(--border-light, #f0f2f5);">
         <view class="between">
           <text class="tag {{item.correct ? 'green' : 'red'}}">{{item.correct ? '正确' : '错误'}}</text>
           <text class="muted">你的答案：{{item.yourAnswer}} · 正确：{{item.correctAnswer}}</text>

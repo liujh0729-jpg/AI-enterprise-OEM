@@ -13,6 +13,7 @@ import '../../state/settings_state.dart';
 import '../common/app_dialog.dart';
 import '../common/app_sheet.dart';
 import '../common/brief_notice.dart';
+import '../common/danger_confirm_dialog.dart';
 import '../common/overview_card.dart';
 import '../onboarding/api_key_page.dart';
 import '../settings/credential_recovery_dialog.dart';
@@ -54,18 +55,20 @@ class _ScanAccountCard extends ConsumerWidget {
     final l10n = context.l10n;
     final ok = await showAppDialog<bool>(
       context: context,
-      builder: (dialog) => AlertDialog(
-        title: Text(l10n.awbotUnbindTitle),
-        content: Text(l10n.awbotUnbindBody),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialog, false), child: Text(l10n.commonCancel)),
-          FilledButton(onPressed: () => Navigator.pop(dialog, true), child: Text(l10n.awbotUnbind)),
-        ],
+      builder: (_) => DangerConfirmDialog(
+        title: l10n.awbotUnbindTitle,
+        content: l10n.awbotUnbindBody,
+        confirmLabel: l10n.awbotUnbind,
       ),
     );
     if (ok != true || !context.mounted) return;
-    await ref.read(awbotProvider.notifier).unbind();
-    if (context.mounted) showBriefNotice(context, l10n.awbotUnbound);
+    try {
+      await ref.read(awbotProvider.notifier).unbind();
+      if (context.mounted) showBriefNotice(context, l10n.awbotUnbound);
+    } on Object catch (error) {
+      final message = error is AWBotApiException ? error.message : '$error';
+      if (context.mounted) showBriefNotice(context, l10n.awbotUnbindFailed(message));
+    }
   }
 
   @override
@@ -284,20 +287,10 @@ Future<void> manageApiKey(BuildContext context, WidgetRef ref) async {
     case 'clear':
       final ok = await showAppDialog<bool>(
         context: context,
-        builder: (dialog) => AlertDialog(
-          title: Text(l10n.engineAccountClearKeyTitle),
-          content: Text(l10n.engineAccountClearKeyBody),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(dialog, false), child: Text(l10n.commonCancel)),
-            FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: DshColors.of(dialog).danger,
-                foregroundColor: DshColors.of(dialog).onDanger,
-              ),
-              onPressed: () => Navigator.pop(dialog, true),
-              child: Text(l10n.commonClear),
-            ),
-          ],
+        builder: (_) => DangerConfirmDialog(
+          title: l10n.engineAccountClearKeyTitle,
+          content: l10n.engineAccountClearKeyBody,
+          confirmLabel: l10n.commonClear,
         ),
       );
       if (ok != true) return;

@@ -10,6 +10,13 @@ export function inboxRoutes(deps: RouteDeps): RouteTable {
   const { ctx, store } = deps
   return {
     'feedback-send': ({ body }) => store.suggest(body.module, body.content, body.clientRequestId),
+    'error-report': ({ body }) => store.reportError(body),
+    // 只返回绑定布尔、待上报数量与脱敏队列，不泄漏令牌和平台地址。
+    'error-report-status': () => {
+      const binding = store.errorReporter.binding()
+      return { bound: binding.bound, pending: store.errorReporter.pendingCount(), queued: store.errorReporter.pending() }
+    },
+    'error-fix-request': ({ body }) => store.requestFix(body),
     messages: () => readMessageCenter(ctx),
     'messages/read': async ({ body }) => {
       await markMessageRead(ctx, strOf(body.id))

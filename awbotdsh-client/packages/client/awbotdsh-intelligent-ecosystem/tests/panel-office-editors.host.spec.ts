@@ -52,6 +52,7 @@ interface OfficeKit {
   formatTime: (value: unknown) => string
   render: () => void
   showModal: () => { close: () => void }
+  askAiAgent?: (input: { kind: string; title?: string; prompt: string; what?: string; id?: number }) => boolean
 }
 
 /** 承载自由属性（value / checked / selected / disabled）的表单节点。 */
@@ -132,7 +133,7 @@ interface OfficeHarness {
   mount: (handle: OfficeEditorHandle) => void
 }
 
-function createOfficeKit (): OfficeHarness {
+function createOfficeKit (extras: Partial<OfficeKit> = {}): OfficeHarness {
   const queued = new Map<string, unknown[]>()
   const dequeue = (action: string, fallback: unknown): Promise<unknown> => {
     const pending = queued.get(action)
@@ -161,6 +162,7 @@ function createOfficeKit (): OfficeHarness {
     formatTime: (value: unknown) => officeTextValue(value ?? ''),
     render,
     showModal: () => ({ close: () => undefined }),
+    ...extras,
   }
   return {
     kit,
@@ -202,6 +204,7 @@ async function bootOfficeList (
   script: OfficeScript,
   prefix: 'daily/excel' | 'daily/ppt',
   fixture: OfficeRow,
+  extras: Partial<OfficeKit> = {},
 ): Promise<{ harness: OfficeHarness; create: HTMLButtonElement }> {
   const dir = panelDir()
   runScript(await readFile(join(dir, 'locales.ts'), 'utf8'))
@@ -212,7 +215,7 @@ async function bootOfficeList (
   }
   const extension = script === 'excel-editor.ts' ? globals.AwbotdshInsightExcelEditor : globals.AwbotdshInsightPptEditor
   if (!extension) throw new Error(`panel script did not register: ${script}`)
-  const harness = createOfficeKit()
+  const harness = createOfficeKit(extras)
   harness.mount(extension.install(harness.kit))
   await flush()
   // 新建后编辑器按 id 再拉一次文档：create 与 GET 都回同一份。
@@ -590,5 +593,103 @@ describe('office UI enhancements', () => {
     await flush()
     expect(harness.api).toHaveBeenCalledWith('daily/ppt/check', { id: 1 })
     expect(document.querySelector('.office-check-box')?.textContent).toContain('字号偏小示例')
+  })
+})
+
+describe('AI buttons hand the document to the host agent', () => {
+  it('labels the Excel AI button with "AI" and asks the host agent with the workbook id', async () => {
+    type AskInput = { kind: string; title?: string; prompt: string; what?: string; id?: number }
+    const askAiAgent = vi.fn((_input: AskInput) => true)
+    const { create } = await bootOfficeList('excel-editor.ts', 'daily/excel', workbookFixture(), { askAiAgent })
+    create.click()
+    await flush()
+    const aiTab = [...document.querySelectorAll<HTMLButtonElement>('.xls2-ribbon-tab')].find(node => node.textContent === 'AI')
+    if (!aiTab) throw new Error('excel AI tab missing')
+    aiTab.click()
+    await flush()
+    const aiButton = [...document.querySelectorAll<HTMLButtonElement>('.xls2-ribbon-btn')].find(node => node.textContent === 'AI')
+    if (!aiButton) throw new Error('excel AI ribbon button missing')
+    aiButton.click()
+    await flush()
+    expect(askAiAgent).toHaveBeenCalledOnce()
+    const input = askAiAgent.mock.calls[0]?.[0]
+    expect(input).toMatchObject({ kind: 'daily-excel', what: 'excel', id: 1 })
+    expect(input?.prompt).toContain('工作簿')
+  })
+
+  it('labels the PPT AI button with "AI" and asks the host agent with the deck id', async () => {
+    type AskInput = { kind: string; title?: string; prompt: string; what?: string; id?: number }
+    const askAiAgent = vi.fn((_input: AskInput) => true)
+    const { create } = await bootOfficeList('ppt-editor.ts', 'daily/ppt', deckFixture(), { askAiAgent })
+    create.click()
+    await flush()
+    const aiTab = [...document.querySelectorAll<HTMLButtonElement>('.pp2-ribbon-tab')].find(node => node.textContent === 'AI')
+    if (!aiTab) throw new Error('ppt AI tab missing')
+    aiTab.click()
+    await flush()
+    const aiButton = [...document.querySelectorAll<HTMLButtonElement>('.pp2-ribbon-btn')].find(node => node.textContent === 'AI')
+    if (!aiButton) throw new Error('ppt AI ribbon button missing')
+    aiButton.click()
+    await flush()
+    expect(askAiAgent).toHaveBeenCalledOnce()
+    const input = askAiAgent.mock.calls[0]?.[0]
+    expect(input).toMatchObject({ kind: 'daily-ppt', what: 'ppt', id: 1 })
+    expect(input?.prompt).toContain('演示')
+  })
+
+  it('falls back to the in-page AI panel when no host is available', async () => {
+    const askAiAgent = vi.fn(() => false)
+    const { create } = await bootOfficeList('excel-editor.ts', 'daily/excel', workbookFixture(), { askAiAgent })
+    create.click()
+    await flush()
+    const aiTab = [...document.querySelectorAll<HTMLButtonElement>('.xls2-ribbon-tab')].find(node => node.textContent === 'AI')
+    if (!aiTab) throw new Error('excel AI tab missing')
+    aiTab.click()
+    await flush()
+    const aiButton = [...document.querySelectorAll<HTMLButtonElement>('.xls2-ribbon-btn')].find(node => node.textContent === 'AI')
+    if (!aiButton) throw new Error('excel AI ribbon button missing')
+    aiButton.click()
+    await flush()
+    expect(askAiAgent).toHaveBeenCalledOnce()
+    expect(document.querySelector('.xls2-ai')).not.toBeNull()
+  })
+})
+
+describe('PPT style import from a slide deck', () => {
+  it('shows an import-style entry next to the style picker and posts the pptx to the host', async () => {
+    const { harness, create } = await bootOfficeList('ppt-editor.ts', 'daily/ppt', deckFixture())
+    create.click()
+    await flush()
+
+    const importLabel = [...document.querySelectorAll<HTMLElement>('label')].find(node => node.textContent === '导入风格')
+    if (!importLabel) throw new Error('style import entry missing')
+    const input = importLabel.querySelector<HTMLInputElement>('input[type="file"]')
+    if (!input) throw new Error('style import file input missing')
+    expect(input.getAttribute('accept')).toBe('.pptx,.ppt')
+
+    harness.answer('daily/ppt/style/import', {
+      style: { id: 'custom-demo', name: '模板', colors: {}, fonts: {} },
+    })
+    harness.answer('daily/ppt/styles', [
+      { id: 'custom-demo', name: '模板', colors: { background: '#FFFFFF', text: '#111111', accent: '#AA0000', primary: '#112233', secondary: '#445566' }, fonts: { heading: 'Georgia', body: 'Microsoft YaHei' } },
+      { id: 'swiss-minimal', name: '瑞士极简', colors: { background: '#FFFFFF', text: '#111111', accent: '#E0322B', primary: '#111111', secondary: '#555555' }, fonts: { heading: 'Arial', body: 'Arial' } },
+    ])
+    harness.answer('daily/ppt/project/update', {
+      ...deckFixture(), styleId: 'custom-demo',
+    })
+    const file = new File(['fake-pptx-bytes'], '模板.pptx', { type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' })
+    Object.defineProperty(input, 'files', { value: [file], configurable: true })
+    input.dispatchEvent(new Event('change'))
+    for (let index = 0; index < 5; index += 1) await flush()
+
+    const apiMock = vi.mocked(harness.api)
+    const importCall = apiMock.mock.calls.find(call => call[0] === 'daily/ppt/style/import')?.[1] as Record<string, unknown> | undefined
+    expect(importCall).toMatchObject({ name: '模板', filename: '模板.pptx' })
+    expect(typeof importCall?.base64).toBe('string')
+    expect(typeof importCall?.base64 === 'string' ? importCall.base64.length : 0).toBeGreaterThan(0)
+    expect(harness.api).toHaveBeenCalledWith('daily/ppt/project/update', { id: 1, styleId: 'custom-demo' })
+    const select = document.querySelector<HTMLSelectElement>('.pp2-style-select')
+    expect([...select?.options ?? []].map(option => option.value)).toEqual(['custom-demo', 'swiss-minimal'])
+    expect(select?.value).toBe('custom-demo')
   })
 })

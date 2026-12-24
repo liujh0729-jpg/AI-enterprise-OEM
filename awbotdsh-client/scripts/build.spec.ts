@@ -13,6 +13,7 @@ const artifactGraph = {
   'desktop-bundle': ['host-bundle'],
   'client-src': ['desktop-bundle'],
   'client-bundle': ['client-src'],
+  'client-package-artifacts': ['client-bundle'],
   'web': ['client-bundle'],
 }
 

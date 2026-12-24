@@ -1,8 +1,45 @@
 page {
-  background: #f5f6f8;
-  color: #1f2329;
+  --bg-page: #f5f6f8;
+  --bg-card: #ffffff;
+  --bg-subtle: #f3f4f6;
+  --bg-placeholder: #e5e7eb;
+  --bg-active: #eef4ff;
+  --text-primary: #1f2329;
+  --text-secondary: #6b7280;
+  --text-muted: #8a8f99;
+  --border: #eef0f3;
+  --brand: #1677ff;
+  --brand-solid: #1677ff;
+  --brand-soft: #eef4ff;
+  --danger: #de350b;
+  --shadow-card: 0 4rpx 16rpx rgba(15, 23, 42, 0.04);
+  --shadow-fab: 0 8rpx 24rpx rgba(22, 119, 255, 0.35);
+  --mask: rgba(0, 0, 0, 0.45);
+  background: var(--bg-page, #f5f6f8);
+  color: var(--text-primary, #1f2329);
   font-size: 28rpx;
   font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", "PingFang SC", sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  page {
+    --bg-page: #111318;
+    --bg-card: #1b1e25;
+    --bg-subtle: #252a33;
+    --bg-placeholder: #2c313b;
+    --bg-active: #1d2c47;
+    --text-primary: #e7e9ec;
+    --text-secondary: #a8afbc;
+    --text-muted: #8f96a3;
+    --border: #2c313b;
+    --brand: #4d9bff;
+    --brand-solid: #1677ff;
+    --brand-soft: #1d2c47;
+    --danger: #ff6b6b;
+    --shadow-card: 0 4rpx 16rpx rgba(0, 0, 0, 0.3);
+    --shadow-fab: 0 8rpx 24rpx rgba(0, 0, 0, 0.4);
+    --mask: rgba(0, 0, 0, 0.6);
+  }
 }
 
 .container {
@@ -11,11 +48,11 @@ page {
 }
 
 .card {
-  background: #ffffff;
+  background: var(--bg-card, #ffffff);
   border-radius: 20rpx;
   padding: 24rpx;
   margin-bottom: 20rpx;
-  box-shadow: 0 4rpx 16rpx rgba(15, 23, 42, 0.04);
+  box-shadow: var(--shadow-card, 0 4rpx 16rpx rgba(15, 23, 42, 0.04));
 }
 
 .row {
@@ -33,7 +70,7 @@ page {
   width: 72rpx;
   height: 72rpx;
   border-radius: 50%;
-  background: #e5e7eb;
+  background: var(--bg-placeholder, #e5e7eb);
   flex-shrink: 0;
 }
 
@@ -41,7 +78,7 @@ page {
   width: 52rpx;
   height: 52rpx;
   border-radius: 50%;
-  background: #e5e7eb;
+  background: var(--bg-placeholder, #e5e7eb);
   flex-shrink: 0;
 }
 
@@ -51,7 +88,7 @@ page {
 }
 
 .muted {
-  color: #8a8f99;
+  color: var(--text-muted, #8a8f99);
   font-size: 24rpx;
 }
 
@@ -72,13 +109,13 @@ page {
   height: 210rpx;
   margin: 0 10rpx 10rpx 0;
   border-radius: 12rpx;
-  background: #eef0f3;
+  background: var(--border, #eef0f3);
 }
 
 .actions {
   display: flex;
   margin-top: 20rpx;
-  color: #6b7280;
+  color: var(--text-secondary, #6b7280);
   font-size: 26rpx;
 }
 
@@ -87,11 +124,11 @@ page {
 }
 
 .action.active {
-  color: #1677ff;
+  color: var(--brand, #1677ff);
 }
 
 .btn {
-  background: #1677ff;
+  background: var(--brand-solid, #1677ff);
   color: #ffffff;
   border-radius: 999rpx;
   padding: 16rpx 32rpx;
@@ -100,24 +137,24 @@ page {
 }
 
 .btn.ghost {
-  background: #ffffff;
-  color: #1677ff;
-  border: 1rpx solid #1677ff;
+  background: var(--bg-card, #ffffff);
+  color: var(--brand, #1677ff);
+  border: 1rpx solid var(--brand, #1677ff);
 }
 
 .btn.danger {
-  background: #de350b;
+  background: var(--danger, #de350b);
 }
 
 .input {
-  background: #f3f4f6;
+  background: var(--bg-subtle, #f3f4f6);
   border-radius: 12rpx;
   padding: 16rpx 20rpx;
   min-height: 44rpx;
 }
 
 .textarea {
-  background: #f3f4f6;
+  background: var(--bg-subtle, #f3f4f6);
   border-radius: 12rpx;
   padding: 20rpx;
   width: 100%;
@@ -127,14 +164,14 @@ page {
 
 .empty {
   text-align: center;
-  color: #8a8f99;
+  color: var(--text-muted, #8a8f99);
   padding: 80rpx 0;
 }
 
 .tag {
   display: inline-block;
-  background: #eef4ff;
-  color: #1677ff;
+  background: var(--brand-soft, #eef4ff);
+  color: var(--brand, #1677ff);
   border-radius: 8rpx;
   padding: 4rpx 12rpx;
   font-size: 22rpx;
@@ -148,19 +185,19 @@ page {
   width: 96rpx;
   height: 96rpx;
   border-radius: 50%;
-  background: #1677ff;
+  background: var(--brand-solid, #1677ff);
   color: #ffffff;
   display: flex;
   align-items: center;
   justify-content: center;
   font-size: 48rpx;
-  box-shadow: 0 8rpx 24rpx rgba(22, 119, 255, 0.35);
+  box-shadow: var(--shadow-fab, 0 8rpx 24rpx rgba(22, 119, 255, 0.35));
   z-index: 20;
 }
 
 .tabs {
   display: flex;
-  background: #ffffff;
+  background: var(--bg-card, #ffffff);
   margin-bottom: 20rpx;
   border-radius: 16rpx;
   overflow: hidden;
@@ -170,10 +207,10 @@ page {
   flex: 1;
   text-align: center;
   padding: 20rpx 0;
-  color: #6b7280;
+  color: var(--text-secondary, #6b7280);
 }
 
 .tab.active {
-  color: #1677ff;
+  color: var(--brand, #1677ff);
   font-weight: 600;
 }

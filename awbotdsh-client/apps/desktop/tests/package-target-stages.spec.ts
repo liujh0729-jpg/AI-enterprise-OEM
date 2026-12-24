@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs'
+import { rmSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { setImmediate } from 'node:timers/promises'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -22,6 +22,8 @@ vi.mock('../scripts/macos-notarization-proxy.ts', () => ({
 }))
 vi.mock('../scripts/notarize-macos.mjs', () => ({ notarizeMacOS: vi.fn(async () => {}) }))
 vi.mock('../scripts/package-macos.ts', () => ({ packageMacOSArtifacts: vi.fn(async () => {}) }))
+vi.mock('../scripts/desktop-douyin-cli.mjs', () => ({ prepareDouyinCli: vi.fn(() => ({ staged: false, path: '', sha256: '', version: '' })) }))
+vi.mock('../scripts/desktop-lark-cli.mjs', () => ({ prepareLarkCli: vi.fn(() => ({ staged: false, path: '', sha256: '', version: '' })) }))
 
 vi.mock('../scripts/windows-signing-stage.mjs', () => ({
   withWindowsSigningStage: vi.fn(async (_options: object, operation: () => Promise<void>) => operation()),
@@ -215,7 +217,9 @@ it('initializes shared storage only after acquiring the preflight stage lock', a
   await packageTarget(parseDesktopPackageInvocation(['win-x64'], 'win32', 'x64'), environment, run)
 })
 
-it.each(['preflight:windows-signing', 'run build:official', 'run sign:primary-runtime', 'run prepare:dsh --defer-runtime-smoke', 'run sign:primary-runtime --dsh',
+it.each(['preflight:windows-signing', 'run build:official', 'run sign:primary-runtime',
+  'exec tsx scripts/publish-plugin-packages.ts win-x64 --release plugins --verify',
+  'run prepare:dsh --defer-runtime-smoke', 'run sign:primary-runtime --dsh',
   'exec tsx scripts/smoke-packaged-runtime.ts',
   'exec electron-builder --config electron-builder.config.mjs --win --x64 --publish never'])
 ('never continues or records a release after %s fails', async (failure) => {
@@ -311,6 +315,18 @@ it.each([
   expect(withMacOSNotarizationProxy).not.toHaveBeenCalled()
   expect(packageMacOSArtifacts).not.toHaveBeenCalled()
   expect(writeFileSync).not.toHaveBeenCalled()
+})
+
+it('cleans stale staged outputs and verifies the remote plugin index before preparing dsh', async () => {
+  const { run, stages } = supervisor()
+  await packageTarget(parseDesktopPackageInvocation(['win-x64'], 'win32', 'x64'), environment, run)
+  const removed = vi.mocked(rmSync).mock.calls.map(([path]) => String(path).replaceAll('\\', '/'))
+  for (const suffix of ['/packed/dsh', '/packed/vendor', '/packed/landlock', '/package-set', '/targets/win-x64/dsh']) {
+    expect(removed.some(path => path.endsWith(suffix)), suffix).toBe(true)
+  }
+  const verify = 'exec tsx scripts/publish-plugin-packages.ts win-x64 --release plugins --verify'
+  expect(stages.indexOf(verify)).toBeGreaterThan(stages.indexOf('run prepare:packages'))
+  expect(stages.indexOf(verify)).toBeLessThan(stages.indexOf('run prepare:dsh --defer-runtime-smoke'))
 })
 
 it('fails unsigned macOS packaging when the assembled runtime cannot run', async () => {

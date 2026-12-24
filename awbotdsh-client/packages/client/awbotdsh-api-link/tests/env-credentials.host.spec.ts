@@ -32,7 +32,7 @@ describe('环境监测凭据分组', () => {
       release: async () => null,
       ipv6: (async () => null) as never,
     })
-    expect(report.items.filter(item => item.group === 'credentials').map(item => item.id)).toEqual(['key-aipdd', 'key-mediakit', 'key-tos'])
+    expect(report.items.filter(item => item.group === 'credentials').map(item => item.id)).toEqual(['key-aipdd', 'key-mediakit', 'key-tos', 'media-api'])
     expect(hasCredential.mock.calls.map(call => call[0]).sort()).toEqual(['AIPDD_API_KEY', 'VOLCENGINE_MEDIAKIT_API_KEY', 'VOLC_TOS_ACCESS_KEY_ID'])
     const byId = new Map(report.items.map(item => [item.id, item]))
     expect(byId.get('key-mediakit')).toMatchObject({ status: 'ok', required: false })

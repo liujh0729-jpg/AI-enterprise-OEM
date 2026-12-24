@@ -1,4 +1,4 @@
 {
   "navigationBarTitleText": "查看详情",
-  "backgroundColor": "#ffffff"
+  "backgroundColor": "@bgCardColor"
 }

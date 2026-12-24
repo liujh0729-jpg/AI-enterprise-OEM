@@ -1,5 +1,5 @@
 {
   "navigationBarTitleText": "卡密商城",
   "enablePullDownRefresh": true,
-  "backgroundTextStyle": "dark"
+  "backgroundTextStyle": "@bgTxtStyle"
 }

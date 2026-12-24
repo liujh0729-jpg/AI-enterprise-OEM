@@ -566,17 +566,33 @@ function normalizeRecord(raw: unknown): ExcelRecord | null {
   const future = Array.isArray(input.future)
     ? input.future.map(normalizeSnapshot).filter((item): item is ExcelSnapshot => Boolean(item)).slice(-MAX_HISTORY)
     : []
+  const definedNames = definedNamesOf(input.definedNames)
   return {
     id,
     title: typeof input.title === 'string' && input.title.trim() ? input.title.trim().slice(0, 200) : `工作簿 ${id}`,
     sheets,
     activeSheet,
+    ...(definedNames ? { definedNames } : {}),
     revision: Math.max(0, Math.floor(Number(input.revision) || 0)),
     createdAt: typeof input.createdAt === 'string' ? input.createdAt : '',
     updatedAt: typeof input.updatedAt === 'string' ? input.updatedAt : '',
     history,
     future,
   }
+}
+
+/** 定义名称：合法的 A1/区域引用或常量公式，名称以字母/下划线/中文开头。 */
+export function definedNamesOf(raw: unknown): Record<string, string> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const out: Record<string, string> = {}
+  for (const [key, value] of Object.entries(raw)) {
+    const name = key.trim().slice(0, 100)
+    const ref = typeof value === 'string' ? value.trim().slice(0, 500) : ''
+    if (!/^[A-Za-z_\u4e00-\u9fff][A-Za-z0-9_.\u4e00-\u9fff]*$/.test(name) || !ref) continue
+    if (/^(?:[A-Z]{1,3}\d+)$/i.test(name)) continue
+    out[name] = ref
+  }
+  return Object.keys(out).length ? out : undefined
 }
 
 function normalizeDb(raw: unknown): ExcelDb {
@@ -2286,6 +2302,7 @@ export class ExcelService {
         title,
         sheets: parsed.sheets,
         activeSheet: parsed.sheets[0]?.id ?? '',
+        ...(parsed.definedNames ? { definedNames: parsed.definedNames } : {}),
         revision: 0,
         createdAt: now,
         updatedAt: now,
@@ -2318,7 +2335,7 @@ export class ExcelService {
     } catch {
       original = null
     }
-    const generated = buildXlsx(record.sheets)
+    const generated = buildXlsx(record.sheets, record.definedNames)
     if (!original) {
       return { filename, type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', body: generated }
     }
@@ -2620,6 +2637,24 @@ export class ExcelService {
     })
   }
 
+  /** 定义或删除工作簿级名称；ref 为空表示删除。 */
+  setDefinedName(id: number, name: string, ref: string): Promise<ExcelWorkbook> {
+    const clean = name.trim()
+    if (!/^[A-Za-z_\u4e00-\u9fff][A-Za-z0-9_.\u4e00-\u9fff]*$/.test(clean)) throw new Error('名称必须以字母、下划线或中文开头，只能包含字母、数字、下划线、点和中文')
+    if (/^[A-Z]{1,3}\d+$/i.test(clean)) throw new Error('名称不能与单元格地址相同（如 A1）')
+    return this.db.mutate((db) => {
+      const project = findRecord(db, id)
+      pushHistory(project, ref.trim() ? `定义名称 ${clean}` : `删除名称 ${clean}`)
+      const next = { ...(project.definedNames ?? {}) }
+      if (ref.trim()) next[clean] = ref.trim().slice(0, 500)
+      else delete next[clean]
+      if (Object.keys(next).length) project.definedNames = next
+      else delete project.definedNames
+      project.future = []
+      return this.finishEdit(project)
+    })
+  }
+
   /** 重命名工作表（按名称或 id 定位）。 */
   renameSheet(id: number, sheet: unknown, name: unknown): Promise<ExcelWorkbook> {
     const record = this.record(id)
@@ -2822,7 +2857,7 @@ export class ExcelService {
     return {
       filename: `${safeFilename(record.title)}.xlsx`,
       type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      body: buildXlsx(record.sheets),
+      body: buildXlsx(record.sheets, record.definedNames),
     }
   }
 
@@ -2858,7 +2893,7 @@ export class ExcelService {
     const record = this.record(id)
     if (!this.deps.office) throw new Error('当前环境没有可用的 LibreOffice 引擎，无法重算公式')
     if (!record.sheets.length) throw new Error('工作簿没有工作表')
-    const recalculated = await this.deps.office.recalculateXlsx(buildXlsx(record.sheets))
+    const recalculated = await this.deps.office.recalculateXlsx(buildXlsx(record.sheets, record.definedNames))
     const parsed = readXlsx(recalculated)
     return this.db.mutate((db) => {
       const project = findRecord(db, id)
@@ -3080,6 +3115,7 @@ function publicView(record: ExcelRecord): ExcelWorkbook {
     title: record.title,
     sheets: structuredClone(record.sheets),
     activeSheet: record.activeSheet,
+    ...(record.definedNames ? { definedNames: { ...record.definedNames } } : {}),
     revision: record.revision,
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,

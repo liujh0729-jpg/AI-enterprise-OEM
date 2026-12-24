@@ -15,14 +15,14 @@
 }
 
 .link {
-  color: #fa3534;
+  color: var(--brand, #fa3534);
   font-size: 24rpx;
 }
 
 .goods {
   display: flex;
   align-items: center;
-  background: #fff;
+  background: var(--bg-card, #fff);
   border-radius: 16rpx;
   padding: 20rpx;
   margin-bottom: 16rpx;
@@ -32,7 +32,7 @@
   width: 44rpx;
   height: 44rpx;
   border-radius: 50%;
-  border: 1rpx solid #d0d3d9;
+  border: 1rpx solid var(--border-strong, #d0d3d9);
   color: #fff;
   font-size: 26rpx;
   text-align: center;
@@ -46,19 +46,19 @@
 }
 
 .check.on {
-  background: #fa3534;
-  border-color: #fa3534;
+  background: var(--brand-solid, #fa3534);
+  border-color: var(--brand, #fa3534);
 }
 
 .check.dis {
-  background: #f2f3f5;
+  background: var(--bg-subtle, #f2f3f5);
 }
 
 .pic {
   width: 160rpx;
   height: 160rpx;
   border-radius: 12rpx;
-  background: #f4f5f7;
+  background: var(--bg-placeholder, #f4f5f7);
   flex-shrink: 0;
 }
 
@@ -82,8 +82,8 @@
   margin-top: 6rpx;
   padding: 2rpx 12rpx;
   border-radius: 999rpx;
-  background: #f2f3f5;
-  color: #8a8f99;
+  background: var(--bg-subtle, #f2f3f5);
+  color: var(--text-muted, #8a8f99);
   font-size: 20rpx;
 }
 
@@ -95,7 +95,7 @@
 }
 
 .price {
-  color: #fa3534;
+  color: var(--brand, #fa3534);
   font-size: 30rpx;
   font-weight: 600;
 }
@@ -103,7 +103,7 @@
 .stepper {
   display: flex;
   align-items: center;
-  border: 1rpx solid #eaecef;
+  border: 1rpx solid var(--border, #eaecef);
   border-radius: 8rpx;
   overflow: hidden;
 }
@@ -113,7 +113,7 @@
   height: 48rpx;
   line-height: 48rpx;
   text-align: center;
-  background: #f7f8fa;
+  background: var(--bg-soft, #f7f8fa);
   font-size: 28rpx;
 }
 
@@ -124,14 +124,14 @@
 }
 
 .muted {
-  color: #8a8f99;
+  color: var(--text-muted, #8a8f99);
   font-size: 22rpx;
 }
 
 .empty {
   padding: 140rpx 24rpx;
   text-align: center;
-  color: #8a8f99;
+  color: var(--text-muted, #8a8f99);
   font-size: 26rpx;
 }
 
@@ -142,7 +142,7 @@
   padding: 0 32rpx;
   align-items: center;
   border-radius: 999rpx;
-  background: #fa3534;
+  background: var(--brand-solid, #fa3534);
   color: #fff;
   font-size: 26rpx;
 }
@@ -159,8 +159,8 @@
   height: 100rpx;
   display: flex;
   align-items: center;
-  background: #fff;
-  border-top: 1rpx solid #eaecef;
+  background: var(--bg-card, #fff);
+  border-top: 1rpx solid var(--border, #eaecef);
   padding: 0 24rpx;
   box-sizing: border-box;
   z-index: 20;
@@ -173,7 +173,7 @@
 
 .bar-all {
   font-size: 24rpx;
-  color: #4d5159;
+  color: var(--text-secondary, #4d5159);
 }
 
 .bar-total {
@@ -186,7 +186,7 @@
 
 .bar-price {
   margin-left: 10rpx;
-  color: #fa3534;
+  color: var(--brand, #fa3534);
   font-size: 34rpx;
   font-weight: 600;
 }
@@ -197,12 +197,12 @@
   line-height: 72rpx;
   text-align: center;
   border-radius: 999rpx;
-  background: #fa3534;
+  background: var(--brand-solid, #fa3534);
   color: #fff;
   font-size: 26rpx;
   padding: 0 20rpx;
 }
 
 .bar-btn.dis {
-  background: #d8d8d8;
+  background: var(--bg-disabled, #d8d8d8);
 }

@@ -267,14 +267,17 @@ describe('ui-settings-models apply', () => {
     const fiber = b.ctx.plugin({ inject: [...inject], apply }, syncedConfig({}))
     await fiber.await()
     expect(b.locale.bind('settings.models')('nav')).toBe('模型')
+    // Other built-in locales expose an explicit English fallback seat.
+    expect(() => b.locale.register('settings.model-defaults', 'ja', {})).toThrow('already has locale')
     await fiber.dispose()
     expect(b.slots.entries('settings.section')).toHaveLength(0)
     expect(b.slots.entries('settings.onboarding')).toHaveLength(0)
     // The (ns, locale) seats are free again — the dictionary disposers ran.
     expect(() => b.locale.register('settings.models', 'zh', {})).not.toThrow()
     expect(() => b.locale.register('settings.models', 'en', {})).not.toThrow()
-    expect(() => b.locale.register('settings.model-defaults', 'zh', {})).not.toThrow()
-    expect(() => b.locale.register('settings.model-defaults', 'en', {})).not.toThrow()
+    for (const locale of ['zh', 'en', 'ja', 'es', 'fr', 'de', 'ru', 'pt']) {
+      expect(() => b.locale.register('settings.model-defaults', locale, {})).not.toThrow()
+    }
   })
 
   it('registers the category defaults editor in the footer with the api-link form', async () => {

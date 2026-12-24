@@ -16,18 +16,18 @@
     "pages/webview/webview"
   ],
   "window": {
-    "navigationBarBackgroundColor": "#FFFFFF",
+    "navigationBarBackgroundColor": "@navBgColor",
     "navigationBarTitleText": "卡密商城",
-    "navigationBarTextStyle": "black",
-    "backgroundColor": "#f5f6f8",
-    "backgroundTextStyle": "dark",
+    "navigationBarTextStyle": "@navTxtStyle",
+    "backgroundColor": "@bgColor",
+    "backgroundTextStyle": "@bgTxtStyle",
     "enablePullDownRefresh": false
   },
   "tabBar": {
-    "color": "#8a8f99",
-    "selectedColor": "#3370ff",
-    "backgroundColor": "#ffffff",
-    "borderStyle": "black",
+    "color": "@tabColor",
+    "selectedColor": "@tabSelectedColor",
+    "backgroundColor": "@tabBgColor",
+    "borderStyle": "@tabBorderStyle",
     "list": [
       {
         "pagePath": "pages/index/index",
@@ -44,6 +44,8 @@
     ]
   },
   "style": "v2",
+  "darkmode": true,
+  "themeLocation": "theme.json",
   "sitemapLocation": "sitemap.json",
   "lazyCodeLoading": "requiredComponents"
 }

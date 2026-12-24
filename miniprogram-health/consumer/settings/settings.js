@@ -77,7 +77,7 @@ Page({
       return;
     }
     this.refreshBase();
-    wx.showToast({ title: value ? "已保存" : "已恢复出包地址" });
+    wx.showToast({ title: value ? "已保存" : "已恢复出包地址", icon: "none" });
   },
 
   onResetBase() {
@@ -88,7 +88,7 @@ Page({
       return;
     }
     this.refreshBase();
-    wx.showToast({ title: "已恢复出包地址" });
+    wx.showToast({ title: "已恢复出包地址", icon: "none" });
   },
 
   onToggleAgreement(e) {
@@ -119,7 +119,7 @@ Page({
         if (!res.confirm) return;
         auth.logout();
         this.setData({ loggedIn: false });
-        wx.showToast({ title: "已退出" });
+        wx.showToast({ title: "已退出", icon: "none" });
         setTimeout(() => wx.navigateBack(), 600);
       },
     });

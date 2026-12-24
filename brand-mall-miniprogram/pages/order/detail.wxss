@@ -5,7 +5,7 @@
 }
 
 .hero {
-  background: #fa3534;
+  background: var(--brand-solid, #fa3534);
   color: #fff;
   padding: 40rpx 24rpx;
 }
@@ -22,7 +22,7 @@
 }
 
 .card {
-  background: #fff;
+  background: var(--bg-card, #fff);
   border-radius: 16rpx;
   margin: 16rpx 24rpx;
   padding: 24rpx;
@@ -42,13 +42,13 @@
 
 .phone {
   font-size: 26rpx;
-  color: #7b8089;
+  color: var(--text-muted, #7b8089);
 }
 
 .addr {
   margin-top: 8rpx;
   font-size: 24rpx;
-  color: #7b8089;
+  color: var(--text-muted, #7b8089);
   line-height: 36rpx;
 }
 
@@ -61,34 +61,34 @@
 
 .label {
   width: 150rpx;
-  color: #4d5159;
+  color: var(--text-secondary, #4d5159);
   flex-shrink: 0;
 }
 
 .value {
   flex: 1;
   min-width: 0;
-  color: #1f2329;
+  color: var(--text-primary, #1f2329);
   text-align: right;
   word-break: break-all;
 }
 
 .link {
-  color: #fa3534;
+  color: var(--brand, #fa3534);
   font-size: 24rpx;
   margin-left: 16rpx;
   flex-shrink: 0;
 }
 
 .muted {
-  color: #8a8f99;
+  color: var(--text-muted, #8a8f99);
   font-size: 22rpx;
 }
 
 .goods {
   display: flex;
   padding: 16rpx 0;
-  border-bottom: 1rpx solid #eaecef;
+  border-bottom: 1rpx solid var(--border, #eaecef);
 }
 
 .goods:last-child {
@@ -99,7 +99,7 @@
   width: 140rpx;
   height: 140rpx;
   border-radius: 12rpx;
-  background: #f4f5f7;
+  background: var(--bg-placeholder, #f4f5f7);
   flex-shrink: 0;
 }
 
@@ -122,7 +122,7 @@
 }
 
 .price {
-  color: #fa3534;
+  color: var(--brand, #fa3534);
   font-size: 28rpx;
   font-weight: 600;
 }
@@ -135,15 +135,15 @@
   display: inline-block;
   margin-right: 16rpx;
   padding: 6rpx 20rpx;
-  border: 1rpx solid #d0d3d9;
+  border: 1rpx solid var(--border-strong, #d0d3d9);
   border-radius: 999rpx;
   font-size: 22rpx;
-  color: #4d5159;
+  color: var(--text-secondary, #4d5159);
 }
 
 .refund-state {
   font-size: 22rpx;
-  color: #d98200;
+  color: var(--warning-text, #d98200);
 }
 
 .amounts .row-line {
@@ -156,22 +156,22 @@
   justify-content: space-between;
   padding: 12rpx 0;
   font-size: 26rpx;
-  color: #4d5159;
+  color: var(--text-secondary, #4d5159);
 }
 
 .amount-row .minus {
-  color: #fa3534;
+  color: var(--brand, #fa3534);
 }
 
 .amount-row.total {
-  border-top: 1rpx solid #eaecef;
+  border-top: 1rpx solid var(--border, #eaecef);
   margin-top: 8rpx;
   padding-top: 16rpx;
-  color: #1f2329;
+  color: var(--text-primary, #1f2329);
 }
 
 .total-line {
-  border-top: 1rpx solid #eaecef;
+  border-top: 1rpx solid var(--border, #eaecef);
   margin-top: 8rpx;
   padding-top: 16rpx;
 }
@@ -184,7 +184,7 @@
 
 .refund-item {
   padding: 16rpx 0;
-  border-bottom: 1rpx solid #eaecef;
+  border-bottom: 1rpx solid var(--border, #eaecef);
 }
 
 .refund-item:last-child {
@@ -200,7 +200,7 @@
   width: 16rpx;
   height: 16rpx;
   border-radius: 50%;
-  background: #fa3534;
+  background: var(--brand-solid, #fa3534);
   margin: 10rpx 16rpx 0 0;
   flex-shrink: 0;
 }
@@ -212,12 +212,12 @@
 
 .log-title {
   font-size: 26rpx;
-  color: #1f2329;
+  color: var(--text-primary, #1f2329);
 }
 
 .log-text {
   font-size: 22rpx;
-  color: #7b8089;
+  color: var(--text-muted, #7b8089);
   margin-top: 4rpx;
 }
 
@@ -230,8 +230,8 @@
   align-items: center;
   justify-content: flex-end;
   gap: 16rpx;
-  background: #fff;
-  border-top: 1rpx solid #eaecef;
+  background: var(--bg-card, #fff);
+  border-top: 1rpx solid var(--border, #eaecef);
   padding: 16rpx 24rpx;
   box-sizing: border-box;
   z-index: 20;
@@ -248,18 +248,18 @@
 }
 
 .bar-plain {
-  border: 1rpx solid #d0d3d9;
-  color: #4d5159;
+  border: 1rpx solid var(--border-strong, #d0d3d9);
+  color: var(--text-secondary, #4d5159);
 }
 
 .bar-main {
-  background: #fa3534;
+  background: var(--brand-solid, #fa3534);
   color: #fff;
 }
 
 .empty {
   padding: 140rpx 24rpx;
   text-align: center;
-  color: #8a8f99;
+  color: var(--text-muted, #8a8f99);
   font-size: 26rpx;
 }

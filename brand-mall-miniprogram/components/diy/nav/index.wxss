@@ -22,13 +22,13 @@
 
 .icon-empty {
   border-radius: 50%;
-  background: #f4f5f7;
+  background: var(--bg-placeholder, #f4f5f7);
 }
 
 .text {
   margin-top: 8rpx;
   font-size: 24rpx;
-  color: #333;
+  color: var(--text-primary, #333);
   max-width: 96%;
   text-align: center;
 }

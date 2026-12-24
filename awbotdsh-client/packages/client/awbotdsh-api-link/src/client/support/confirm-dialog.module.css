@@ -1,0 +1,15 @@
+.dialog {
+  width: min(440px, 100%);
+}
+
+/* Outline danger confirmation matching the workspace/provider delete style. */
+.danger:not(:disabled) {
+  color: var(--dsw-alias-state-error-primary);
+  --dsh-button-outline-color: var(--dsw-alias-state-error-primary);
+}
+
+@media (hover: hover) {
+  .danger:hover:not(:disabled) {
+    background: var(--dsw-alias-interactive-bg-hover-danger);
+  }
+}

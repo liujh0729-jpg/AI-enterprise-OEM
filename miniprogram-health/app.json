@@ -77,18 +77,18 @@
     }
   },
   "window": {
-    "navigationBarBackgroundColor": "#1a73e8",
+    "navigationBarBackgroundColor": "@navBgColor",
     "navigationBarTitleText": "健康管理",
-    "navigationBarTextStyle": "white",
-    "backgroundColor": "#f5f6f8",
-    "backgroundTextStyle": "dark",
+    "navigationBarTextStyle": "@navTextStyle",
+    "backgroundColor": "@pageBgColor",
+    "backgroundTextStyle": "@bgTextStyle",
     "enablePullDownRefresh": false
   },
   "tabBar": {
-    "color": "#8a8f99",
-    "selectedColor": "#1a73e8",
-    "backgroundColor": "#ffffff",
-    "borderStyle": "black",
+    "color": "@tabColor",
+    "selectedColor": "@tabSelectedColor",
+    "backgroundColor": "@tabBgColor",
+    "borderStyle": "@tabBorderStyle",
     "list": [
       {
         "pagePath": "pages/home/home",
@@ -109,6 +109,8 @@
     ]
   },
   "style": "v2",
+  "darkmode": true,
+  "themeLocation": "theme.json",
   "sitemapLocation": "sitemap.json",
   "lazyCodeLoading": "requiredComponents"
 }

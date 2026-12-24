@@ -42,7 +42,7 @@ Page({
     wx.setClipboardData({
       data: link,
       success() {
-        wx.showToast({ title: "已复制链接", icon: "success" });
+        wx.showToast({ title: "已复制链接", icon: "none" });
       },
     });
   },

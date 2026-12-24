@@ -64,23 +64,20 @@ function parseHarnessVersion(version: string | undefined): ParsedHarnessVersion 
 
 /**
  * Select the Typert Session wire generation used by supported DSH builds.
- * An unknown version is not treated as "old": it keeps the current v3 profile,
- * and a mismatch surfaces as a runtime error from the protocol itself rather
- * than as a silently downgraded feature set.
+ * Unknown builds stay on the established v0.1.2 profile; package peer ranges
+ * prevent them from being presented as supported installations.
  */
 export function harnessSessionGeneration(version: string | undefined): HarnessSessionGeneration {
   const parsed = parseHarnessVersion(version)
-  // Only a build known to predate the v3 profile selects it.
-  if (parsed !== undefined && parsed.major === 0 && parsed.minor === 1 && parsed.patch < 5) return 'legacy'
-  return 'v3'
+  if (parsed === undefined) return 'legacy'
+  // 0.2.0 retains the existing Remote carrier; its on-disk format is unrelated.
+  return parsed.major === 0 && ((parsed.minor === 1 && parsed.patch >= 5) || parsed.minor === 2) ? 'v3' : 'legacy'
 }
-/**
- * Whether to subscribe to `api-session/*` events. Every build is probed: an
- * unsupported host simply never emits them, so the subscription costs nothing
- * while an unknown newer host keeps its live events.
- */
-export function isLiveSessionEventsHarnessVersion(_version: string | undefined): boolean {
-  return true
+/** True on DSH 0.2.x+ hosts whose Session Controller emits `api-session/*` events. */
+export function isLiveSessionEventsHarnessVersion(version: string | undefined): boolean {
+  const parsed = parseHarnessVersion(version)
+  if (parsed === undefined) return false
+  return parsed.major > 0 || (parsed.major === 0 && parsed.minor >= 2)
 }
 
 /** Read a candidate manifest, ignoring every package other than the expected runtime package. */

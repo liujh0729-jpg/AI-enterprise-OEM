@@ -35,6 +35,13 @@
   --bui-radius: 3px;
   --bui-radius-lg: 5px;
   --bui-row: 22px;
+  /* 别名：导演台等旧样式沿用这些名字，统一指向本主题 token。 */
+  --bui-text: var(--bui-fg);
+  --bui-text-dim: var(--bui-fg-dim);
+  --bui-panel: var(--bui-bg-panel);
+  --bui-hover: var(--bui-bg-hover);
+  --bui-button: var(--bui-bg-input);
+  --bui-button-hover: var(--bui-bg-hover);
   color: var(--bui-fg);
   background: var(--bui-bg);
   font: var(--bui-font);

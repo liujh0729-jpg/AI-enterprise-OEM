@@ -1930,6 +1930,11 @@ class L10nZh extends L10n {
   String get awbotUnbound => '已断开连接';
 
   @override
+  String awbotUnbindFailed(String message) {
+    return '断开连接失败：$message';
+  }
+
+  @override
   String get awbotCommandsEmpty => '还没有执行过平台指令。';
 
   @override
@@ -2059,6 +2064,20 @@ class L10nZh extends L10n {
   String get awbotDirectUnpair => '断开直连';
 
   @override
+  String get awbotDirectUnpairTitle => '断开与这台电脑的直连？';
+
+  @override
+  String get awbotDirectUnpairBody => '断开后这台电脑的指令台账会被删除、当前连接会断开，之后需要重新扫码配对。';
+
+  @override
+  String get awbotDirectUnpaired => '已断开与这台电脑的直连';
+
+  @override
+  String awbotDirectUnpairFailed(String message) {
+    return '断开直连失败：$message';
+  }
+
+  @override
   String get awbotDirectEmpty => '暂无消息。电脑发来的消息会显示在这里。';
 
   @override
@@ -2174,7 +2193,7 @@ class L10nZh extends L10n {
   String get awbotComputerWorkspaces => '电脑上的工作区';
 
   @override
-  String get awbotComputerSessions => '最近会话';
+  String get awbotComputerSessions => '最近对话';
 
   @override
   String get awbotComputerTranscript => '文本记录';
@@ -2189,10 +2208,10 @@ class L10nZh extends L10n {
   String get awbotComputerNoWorkspaces => '电脑上还没有工作区。';
 
   @override
-  String get awbotComputerNoSessions => '这个工作区里还没有会话。';
+  String get awbotComputerNoSessions => '这个工作区里还没有对话。';
 
   @override
-  String get awbotComputerNoTranscript => '这条会话还没有文本记录。';
+  String get awbotComputerNoTranscript => '这条对话还没有文本记录。';
 
   @override
   String get awbotComputerReadFailed => '读取失败';
@@ -2205,7 +2224,7 @@ class L10nZh extends L10n {
 
   @override
   String awbotHostConversationTitle(String host) {
-    return '与 $host 的会话';
+    return '与 $host 的对话';
   }
 
   @override

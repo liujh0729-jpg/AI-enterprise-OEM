@@ -15,19 +15,19 @@
 .tag {
   margin-left: 12rpx;
   padding: 2rpx 12rpx;
-  background: #f2f3f5;
+  background: var(--bg-subtle, #f2f3f5);
   border-radius: 8rpx;
   font-size: 22rpx;
-  color: #5c6068;
+  color: var(--text-secondary, #5c6068);
 }
 
 .default-tag {
   margin-left: 12rpx;
   padding: 2rpx 12rpx;
-  background: #eef3ff;
+  background: var(--brand-soft, #eef3ff);
   border-radius: 8rpx;
   font-size: 22rpx;
-  color: #3370ff;
+  color: var(--brand, #3370ff);
 }
 
 .address {
@@ -40,17 +40,17 @@
   justify-content: flex-end;
   margin-top: 16rpx;
   padding-top: 16rpx;
-  border-top: 1rpx solid #f0f1f5;
+  border-top: 1rpx solid var(--divider, #f0f1f5);
 }
 
 .action {
   margin-left: 32rpx;
   font-size: 26rpx;
-  color: #3370ff;
+  color: var(--brand, #3370ff);
 }
 
 .action.danger {
-  color: #d4380d;
+  color: var(--danger, #e5484d);
 }
 
 .footer {

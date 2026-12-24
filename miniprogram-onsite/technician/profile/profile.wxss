@@ -8,7 +8,7 @@
   height: 104rpx;
   border-radius: 52rpx;
   margin-right: 20rpx;
-  background: #eef1f6;
+  background: var(--bg-subtle, #eef1f6);
 }
 
 .avatar-empty {
@@ -16,7 +16,7 @@
   align-items: center;
   justify-content: center;
   font-size: 26rpx;
-  color: #8a8f99;
+  color: var(--text-muted, #8a8f99);
   overflow: hidden;
 }
 
@@ -28,8 +28,8 @@
 .badge {
   padding: 6rpx 16rpx;
   border-radius: 18rpx;
-  background: #e9f7ef;
-  color: #1f9d55;
+  background: var(--success-soft, #e9f7ef);
+  color: var(--success-text, #1f9d55);
   font-size: 24rpx;
 }
 
@@ -41,7 +41,7 @@
 
 .label {
   width: 180rpx;
-  color: #8a8f99;
+  color: var(--text-muted, #8a8f99);
   flex-shrink: 0;
 }
 
@@ -59,20 +59,20 @@
   margin-top: 16rpx;
   padding: 16rpx;
   border-radius: 12rpx;
-  background: #fff7e8;
-  color: #b26a00;
+  background: var(--warning-soft, #fff7e8);
+  color: var(--warning-text, #b26a00);
   font-size: 24rpx;
   line-height: 1.6;
 }
 
 .action {
-  color: #3370ff;
+  color: var(--brand, #3370ff);
   font-size: 26rpx;
 }
 
 .entry {
   padding: 22rpx 0;
-  border-bottom: 1rpx solid #eef0f3;
+  border-bottom: 1rpx solid var(--divider, #eef0f3);
   font-size: 28rpx;
 }
 
@@ -81,12 +81,12 @@
 }
 
 .arrow {
-  color: #c9cdd4;
+  color: var(--text-muted, #c9cdd4);
 }
 
 .button-ghost {
-  background: #fdecec;
-  color: #c62828;
+  background: var(--danger-soft, #fdecec);
+  color: var(--danger, #e5484d);
   border-radius: 12rpx;
   font-size: 28rpx;
 }

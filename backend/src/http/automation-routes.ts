@@ -1426,6 +1426,9 @@ export function registerAutomationRoutes(
     moduleHandlers('AdminIndustry_', c.industryController),
     // AWBotDSH 提建议：任意登录账号提交，自动投递到平台管理员 AI 客服。
     moduleHandlers('Feedback_', c.feedbackController),
+    // AWBotDSH 问题反馈：客户端报错上报（ClientError_）+ 后台合并列表（AdminAppIssue_，管理员）。
+    moduleHandlers('ClientError_', c.appIssuesController),
+    moduleHandlers('AdminAppIssue_', c.appIssuesController),
     moduleHandlers('Crm_', c.crmController),
     // Remote 设备绑定：发码 / 设备清单 / 解绑。
     moduleHandlers('RemoteBind_', c.remoteBindController),

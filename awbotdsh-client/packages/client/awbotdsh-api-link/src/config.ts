@@ -7,9 +7,10 @@
 import type { Volatile } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { DigitalAssetsConfig } from './assets/service.ts'
+import { localComputeConfigFields, type LocalComputeConfig } from './local-compute/config.ts'
 
 /** 与 Host Config 同形的接口类型：volatile 字段在 Host 侧是实时引用。 */
-export interface Config {
+export interface Config extends LocalComputeConfig {
   /** 通道偏好：auto（已绑定平台则平台优先，否则 AIPDD 优先）或显式 points / awcoin。 */
   billing: Volatile<'auto' | 'points' | 'awcoin'>
   /** 接口能力总开关。 */
@@ -30,7 +31,7 @@ export interface Config {
   mediaProviders: Volatile<Record<string, { apiKeyEnv: string }>>
   /** 平台只允许使用模型广场下发的算力（由模型同步写入，界面只读）。 */
   platformComputeOnly: Volatile<boolean>
-  /** 设置 → 模型的分类默认：分类键 → { provider, model }（text|vision|…|enhance）。 */
+  /** 设置 → 模型的分类默认：分类键 → { provider, model }（text|vision|…|enhance|threeD）。 */
   modelDefaults: Volatile<Record<string, { provider: string; model: string }>>
   /**
    * Remote 子 fiber 的条目配置（serverUrl、acp、reconnect 等）。
@@ -88,4 +89,5 @@ export const Config = z.object({
   })).default({}).volatile(),
   /** Remote 子 fiber 的条目配置；结构不在这里约束，由 Remote 挂载时按自己的 schema 校验。 */
   remote: z.dict(z.any()).default({}).volatile(),
+  ...localComputeConfigFields,
 })

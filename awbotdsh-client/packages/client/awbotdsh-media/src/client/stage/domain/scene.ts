@@ -5,7 +5,7 @@
  * 名称在同镜头内自动去重，与参考实现一致。
  */
 
-import type { StageActor, StageDocument, StagePose, StageShot, Vec3 } from '../../../contract/stage.ts'
+import type { StageActor, StageDocument, StagePose, StageShot, StagePrimitive, Vec3 } from '../../../contract/stage.ts'
 import { withActiveShot } from './keyframes.ts'
 
 /** 人形默认姿态：自然站立。 */
@@ -26,7 +26,12 @@ function actorId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`
 }
 
-export function addActor(document: StageDocument, kind: 'humanoid' | 'primitive', color?: string): StageDocument {
+export function addActor(
+  document: StageDocument,
+  kind: 'humanoid' | 'primitive',
+  color?: string,
+  primitive: StagePrimitive = 'box',
+): StageDocument {
   return withActiveShot(document, (shot) => {
     const actor: StageActor = kind === 'humanoid'
       ? {
@@ -44,7 +49,7 @@ export function addActor(document: StageDocument, kind: 'humanoid' | 'primitive'
         id: actorId('prop'),
         name: uniqueName(shot, '物体'),
         kind: 'primitive',
-        primitive: 'box',
+        primitive,
         position: [1.5, 0.5, 0],
         rotation: [0, 0, 0],
         scale: [1, 1, 1],
@@ -52,6 +57,27 @@ export function addActor(document: StageDocument, kind: 'humanoid' | 'primitive'
       }
     return { ...shot, actors: [...shot.actors, actor] }
   })
+}
+
+/** 往活动镜头加一个模型 actor（模型文件在项目内，经 /drama-media 提供）。 */
+export function addModelActor(document: StageDocument, name: string, file: string, color = '#ddd8cc'): { document: StageDocument; actor: StageActor } {
+  let actor: StageActor | null = null
+  const next = withActiveShot(document, (shot) => {
+    const created: StageActor = {
+      id: actorId('model'),
+      name: uniqueName(shot, name.replace(/\.[^./\\]+$/u, '') || '模型'),
+      kind: 'model',
+      modelRef: { type: 'file', file },
+      position: [0, 0, 0],
+      rotation: [0, 0, 0],
+      scale: [1, 1, 1],
+      color,
+    }
+    actor = created
+    return { ...shot, actors: [...shot.actors, created] }
+  })
+  if (actor === null) throw new Error('没有可用的镜头：请先新建或打开一个 3D 场景')
+  return { document: next, actor }
 }
 
 /** 删除对象并级联删除轨道；引用了它的关键帧剪贴板由调用方负责。 */

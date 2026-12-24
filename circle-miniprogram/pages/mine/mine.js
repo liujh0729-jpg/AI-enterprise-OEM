@@ -9,14 +9,17 @@ Page({
     myPosts: [],
     favorites: [],
     tab: "posts",
-    loading: true
+    loading: true,
+    error: ""
   },
 
   onShow: function () {
     var that = this;
     var app = getApp();
     this.setData({
-      community: (app.globalData.bootstrap && app.globalData.bootstrap.community) || null
+      community: (app.globalData.bootstrap && app.globalData.bootstrap.community) || null,
+      loading: true,
+      error: ""
     });
     auth
       .ensureLogin()
@@ -28,12 +31,20 @@ Page({
           viewer: result[0],
           myPosts: (result[1].list || []).map(that.decorate),
           favorites: (result[2].list || []).map(that.decorate),
-          loading: false
+          loading: false,
+          error: ""
         });
       })
-      .catch(function () {
-        that.setData({ loading: false });
+      .catch(function (error) {
+        that.setData({
+          loading: false,
+          error: (error && error.message) || "加载失败"
+        });
       });
+  },
+
+  retry: function () {
+    this.onShow();
   },
 
   decorate: function (item) {
@@ -118,6 +129,9 @@ Page({
               .then(function (data) {
                 that.setData({ viewer: data });
                 wx.showToast({ title: "已保存", icon: "none" });
+              })
+              .catch(function (error) {
+                wx.showToast({ title: (error && error.message) || "保存失败，请重试", icon: "none" });
               });
           }
         });

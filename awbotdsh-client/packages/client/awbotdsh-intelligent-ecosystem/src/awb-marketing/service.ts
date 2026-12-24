@@ -27,17 +27,29 @@ import { createGrowthModule } from './hub/hub-growth.ts'
 import { createRiskModule, normalizeRisk } from './hub/hub-risk.ts'
 import { createNotifyModule } from './hub/hub-notify.ts'
 import { createTranscriptModule, createMediaLibraryRoutes } from './hub/hub-transcript.ts'
-import { createAiModule } from './hub/hub-ai.ts'
+
 import { createMcpModule } from './hub/hub-mcp.ts'
 import { createTalentModule } from './hub/hub-talent.ts'
 import { createDownloadModule } from './hub/hub-download.ts'
-import { createDouyinCliModule, findDouyinCli, DOUYIN_CLI_GUIDE_URL } from './hub/hub-douyin-cli.ts'
+import { createDouyinCliModule, findDouyinCli, bundledDouyinCliDirs, DOUYIN_CLI_GUIDE_URL } from './hub/hub-douyin-cli.ts'
 import { createCredentialsModule } from './hub/hub-credentials.ts'
 import { createAssetsModule } from './hub/hub-assets.ts'
 import { createAnalyticsModule } from './hub/hub-analytics.ts'
 import { createEngagementModule } from './hub/hub-engagement.ts'
 import { createDraftsModule } from './hub/hub-drafts.ts'
 import { createMatrixPlanModule } from './hub/hub-matrix-plan.ts'
+import { createLeadIntelModule } from './hub/hub-lead-intel.ts'
+import { createComplianceModule } from './hub/hub-compliance.ts'
+import { createGrowthPlaybookModule } from './hub/hub-growth-playbook.ts'
+import { createTradeModule } from './hub/hub-trade.ts'
+import { createProjectSalesModule } from './hub/hub-project-sales.ts'
+import { createContentEngineModule } from './hub/hub-content-engine.ts'
+import { createVideoPackageModule } from './hub/hub-video-package.ts'
+import { createVideoScriptModule } from './hub/hub-video-script.ts'
+import { createVideoBriefModule } from './hub/hub-video-brief.ts'
+import { createProductionCardModule } from './hub/hub-production-card.ts'
+import { createLocalGeoModule } from './hub/hub-local-geo.ts'
+import { createCollectionBriefModule } from './hub/hub-collection-brief.ts'
 import { createAiDraftModule } from './hub/hub-ai-draft.ts'
 import { createHubSkillsModule } from './hub/hub-skills.ts'
 import { createSnifferModule } from './hub/hub-sniffer.ts'
@@ -413,6 +425,18 @@ export class MarketingService {
       { name: 'engagement', create: () => createEngagementModule() },
       { name: 'drafts', create: () => createDraftsModule() },
       { name: 'matrix-plan', create: () => createMatrixPlanModule() },
+      { name: 'leads', create: () => createLeadIntelModule() },
+      { name: 'compliance', create: () => createComplianceModule() },
+      { name: 'growth-playbook', create: () => createGrowthPlaybookModule() },
+      { name: 'trade', create: () => createTradeModule() },
+      { name: 'project-sales', create: () => createProjectSalesModule() },
+      { name: 'content-engine', create: () => createContentEngineModule() },
+      { name: 'video-package', create: () => createVideoPackageModule() },
+      { name: 'video-script', create: () => createVideoScriptModule() },
+      { name: 'video-brief', create: () => createVideoBriefModule() },
+      { name: 'production-card', create: () => createProductionCardModule() },
+      { name: 'local-geo', create: () => createLocalGeoModule() },
+      { name: 'collection-brief', create: () => createCollectionBriefModule() },
       { name: 'ai-draft', create: () => createAiDraftModule() },
       { name: 'hub-skills', create: () => createHubSkillsModule() },
       { name: 'sniff', create: () => createSnifferModule() },
@@ -421,7 +445,6 @@ export class MarketingService {
       { name: 'repack', create: () => createRepackModule() },
       { name: 'insights', create: () => createInsightsModule() },
       { name: 'ytdlp', create: () => createYtDlpModule() },
-      { name: 'ai', create: () => createAiModule() },
       { name: 'mcp', create: () => createMcpModule({
         overview: async () => {
           const db = this.hubStore.snapshot()
@@ -446,7 +469,7 @@ export class MarketingService {
           return { channels: db.notifications.slice(-50), webhooks: db.webhooks }
         },
         douyinStatus: async () => {
-          const cli = findDouyinCli(String(this.settings.hub?.douyinCliPath ?? ''))
+          const cli = findDouyinCli(String(this.settings.hub?.douyinCliPath ?? ''), process.env, process.platform, bundledDouyinCliDirs(this.resolvePackageRootPath()))
           return cli ? { installed: true, binary: cli } : { installed: false, guide: DOUYIN_CLI_GUIDE_URL }
         },
         douyinVideoText: async videoId => ({ videoId, hint: '请在「新媒体矩阵运营 → 账号矩阵」授权抖音官方 CLI 后，在面板里提取文案' }),
@@ -511,6 +534,131 @@ export class MarketingService {
 
   /** 新媒体矩阵运营的统一接口面：路由按 hub/<domain>/<op> 转给各子模块。 */
   hubApi(): HubService { return this.hubService }
+
+  /**
+   * 知识库写入桥：把营销产出的知识（品牌上下文、技能正文、方法模板）沉淀到宿主本地知识库
+   * （`awbotdshKnowledge` 服务），不在营销目录之外另建一套存储。
+   * 按 sourceRef 幂等更新；知识库不可用或写入失败时只记日志，不影响营销主流程。
+   */
+  private async writeKnowledge (
+    inputs: Array<{ title: string; body: string; type?: 'note' | 'method' | 'pitfall' | 'project'; tags?: string[]; source: string; sourceTitle: string; sourceRef: string }>,
+    project = '营销工具',
+  ): Promise<{ added: number; skipped: number } | null> {
+    const knowledge = this.ctx.get('awbotdshKnowledge') as {
+      importEntries?: (inputs: unknown[], options?: { project?: string }) => Promise<{ added: number; skipped: number }>
+    } | undefined
+    if (!knowledge || typeof knowledge.importEntries !== 'function') return null
+    try {
+      const result = await knowledge.importEntries(inputs.map(item => ({ ...item, project })), { project })
+      return { added: Number(result?.added || 0), skipped: Number(result?.skipped || 0) }
+    } catch (error) {
+      this.ctx.logger.warn(`营销知识写入知识库失败：${error instanceof Error ? error.message : String(error)}`)
+      return null
+    }
+  }
+
+  /** 品牌上下文 → 知识库里的「品牌档案」条目（固定 sourceRef，重复保存时原地更新）。 */
+  private async syncBrandContextToKnowledge (context: BrandContext | null): Promise<void> {
+    if (!context) return
+    const lines: string[] = []
+    if (context.brandName) lines.push(`- 品牌名称：${context.brandName}`)
+    if (context.industry) lines.push(`- 所属行业：${context.industry}`)
+    if (context.positioning) lines.push(`- 品牌定位：${context.positioning}`)
+    if (context.tone) lines.push(`- 语气风格：${context.tone}`)
+    if (context.audiences.length) lines.push(`- 目标人群：${context.audiences.join('、')}`)
+    if (context.keywords.length) lines.push(`- 关键词：${context.keywords.join('、')}`)
+    if (context.competitors.length) lines.push(`- 竞品：${context.competitors.join('、')}`)
+    const body = [
+      `# 品牌上下文 · ${context.brandName || '未命名品牌'}`,
+      '',
+      lines.join('\n'),
+      '',
+      `> 来源：营销工具 → 品牌上下文（更新于 ${context.updatedAt || nowIso()}）。营销技能运行时会把这份档案附加到提示词中。`
+    ].join('\n')
+    await this.writeKnowledge([{
+      title: `品牌上下文 · ${context.brandName || '未命名品牌'}`,
+      body,
+      type: 'note',
+      tags: ['品牌上下文', '营销工具'],
+      source: 'marketing:brand-context',
+      sourceTitle: '营销工具 · 品牌上下文',
+      sourceRef: 'marketing:brand-context',
+    }])
+  }
+
+  /** 技能运行结果（内容资产）→ 知识库条目。 */
+  private async syncArtifactToKnowledge (artifact: MktArtifact): Promise<void> {
+    if (!artifact.body) return
+    await this.writeKnowledge([{
+      title: artifact.title || `内容资产 #${artifact.id}`,
+      body: artifact.body,
+      type: 'note',
+      tags: ['内容资产', '营销工具'],
+      source: 'marketing:artifact',
+      sourceTitle: '营销工具 · 内容资产',
+      sourceRef: `marketing:artifact:${artifact.id}`,
+    }])
+  }
+
+  /** 内置方法模板（如「广告投放文案 A/B」「竞品调研提纲」）→ 知识库条目（固定 sourceRef，幂等）。 */
+  private async syncSkillTemplateToKnowledge (skillKey: string, extraTags: string[] = []): Promise<void> {
+    const skill = BUILTIN_SKILLS.find(item => item.key === skillKey)
+    if (!skill) return
+    const inputs = skill.inputs.map(field => `- ${field.label}${field.required ? '（必填）' : ''}${field.options.length ? `：${field.options.join(' / ')}` : ''}`)
+    const body = [
+      `# ${skill.name}`,
+      '',
+      skill.description,
+      '',
+      `- 分类：${skill.category}`,
+      `- 适用渠道：${skill.channel}`,
+      `- 输出形态：${skill.outputFormat}`,
+      '',
+      '## 输入字段',
+      inputs.length ? inputs.join('\n') : '- 无',
+      '',
+      '## 提示词模板',
+      '',
+      '```',
+      skill.promptTemplate,
+      '```',
+      '',
+      `> 来源：营销工具内置技能 \`${skill.key}\`（在营销工具中填写参数即可运行，运行结果会同步到本知识库）。`
+    ].join('\n')
+    await this.writeKnowledge([{
+      title: `方法 · ${skill.name}`,
+      body,
+      type: 'method',
+      tags: ['方法模板', '营销工具'].concat(extraTags),
+      source: 'marketing:skill-template',
+      sourceTitle: '营销工具 · 内置技能',
+      sourceRef: `marketing:skill:${skill.key}`,
+    }])
+  }
+
+  /**
+   * 同步营销工具迁入知识库的业务能力：品牌上下文、内置方法模板
+   * （「广告投放文案 A/B」「竞品调研提纲」），以及历史上已生成的内容资产。
+   * 幂等，可重复调用；知识库不可用时返回 null。
+   */
+  async syncMarketingKnowledge (): Promise<Record<string, number> | null> {
+    const db = this.store.snapshot()
+    const knowledge = this.ctx.get('awbotdshKnowledge') as { importEntries?: unknown } | undefined
+    if (!knowledge || typeof knowledge.importEntries !== 'function') return null
+    await this.syncBrandContextToKnowledge(db.brandContext)
+    const methodTemplates: Array<[string, string[]]> = [
+      ['ads-copy', ['广告投放文案']],
+      ['market-research', ['竞品调研', '调研提纲']],
+    ]
+    for (const [skillKey, tags] of methodTemplates) await this.syncSkillTemplateToKnowledge(skillKey, tags)
+    let artifacts = 0
+    for (const artifact of db.artifacts) {
+      if (!artifact.body) continue
+      await this.syncArtifactToKnowledge(artifact)
+      artifacts += 1
+    }
+    return { brandContext: db.brandContext ? 1 : 0, skillTemplates: methodTemplates.length, artifacts }
+  }
 
   /** 包根目录（文件系统路径）：源码树为包目录，打包后为 lib 所在目录；按 panel/marketing.html 定位。 */
   private resolvePackageRootPath(): string {
@@ -2212,6 +2360,10 @@ export class MarketingService {
           own.updatedAt = nowIso()
         }
         return structuredClone({ run: target, artifact })
+      }).then(async (saved) => {
+        // 内容资产同步沉淀到本地知识库（知识库不可用时静默跳过，不影响运行结果）。
+        await this.syncArtifactToKnowledge(saved.artifact)
+        return saved
       })
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
@@ -2286,7 +2438,7 @@ export class MarketingService {
   }
 
   async saveContext(body: Record<string, unknown>): Promise<unknown> {
-    return this.store.mutate((db) => {
+    const saved = await this.store.mutate((db) => {
       const context: BrandContext = {
         brandName: asText(body.brandName).slice(0, 80),
         industry: asText(body.industry).slice(0, 60),
@@ -2302,6 +2454,9 @@ export class MarketingService {
       db.brandContext = empty ? null : context
       return db.brandContext ? structuredClone(db.brandContext) : null
     })
+    // 品牌上下文同时沉淀为知识库里的「品牌档案」条目（固定 sourceRef，重复保存时原地更新）。
+    await this.syncBrandContextToKnowledge(saved)
+    return saved
   }
 
   async removeArtifact(id: number): Promise<unknown> {

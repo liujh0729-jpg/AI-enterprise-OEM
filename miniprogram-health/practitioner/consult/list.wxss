@@ -1,46 +1,46 @@
 .tabs {
   display: flex;
   padding: 0 24rpx;
-  background: #fff;
+  background: var(--bg-card, #fff);
 }
 
 .tab {
   flex: 1;
   padding: 24rpx 0;
   text-align: center;
-  color: #5c6068;
+  color: var(--text-secondary, #5c6068);
   font-size: 28rpx;
   border-bottom: 4rpx solid transparent;
 }
 
 .tab.active {
-  color: #1a73e8;
+  color: var(--brand-text, #1a73e8);
   font-weight: 600;
-  border-bottom-color: #1a73e8;
+  border-bottom-color: var(--brand-text, #1a73e8);
 }
 
 .tag {
   padding: 4rpx 12rpx;
   border-radius: 8rpx;
-  background: #eef3ff;
-  color: #2b5bd7;
+  background: var(--brand-soft, #eef3ff);
+  color: var(--brand-emphasis, #2b5bd7);
   font-size: 22rpx;
 }
 
 .tag.IN_SESSION {
-  background: #eaf7ef;
-  color: #1a9b5c;
+  background: var(--success-soft, #eaf7ef);
+  color: var(--success, #1a9b5c);
 }
 
 .tag.CANCELLED,
 .tag.REFUNDED {
-  background: #f2f3f5;
-  color: #8a8f99;
+  background: var(--bg-subtle, #f2f3f5);
+  color: var(--text-tertiary, #8a8f99);
 }
 
 .tag.COMPLETED {
-  background: #eef7ff;
-  color: #1a73e8;
+  background: var(--brand-soft, #eef7ff);
+  color: var(--brand-text, #1a73e8);
 }
 
 .actions {
@@ -59,12 +59,12 @@
 }
 
 .approve {
-  background: #1a73e8;
-  color: #fff;
+  background: var(--brand, #1a73e8);
+  color: var(--text-on-brand, #fff);
 }
 
 .reject {
-  background: #fff;
-  color: #f5413d;
-  border: 1rpx solid #f5b5b3;
+  background: var(--bg-card, #fff);
+  color: var(--danger-text, #e5484d);
+  border: 1rpx solid var(--danger-border, #f5b5b3);
 }

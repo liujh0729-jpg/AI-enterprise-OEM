@@ -6,7 +6,7 @@
  * color, so adding a theme is a stylesheet change only.
  */
 
-import { createElement, type ReactNode } from 'react'
+import { createElement, type CSSProperties, type ReactNode } from 'react'
 import styles from './blender-ui.module.css'
 import { cx } from './shared.ts'
 
@@ -16,13 +16,18 @@ export interface ThemeRootProps {
   readonly theme?: BlenderTheme
   /** Extra class names for the host layout. */
   readonly className?: string
+  /** Inline styles for the host layout (e.g. explicit full height). */
+  readonly style?: CSSProperties
   readonly children?: ReactNode
 }
 
 /** Wrap a subtree in the Blender-style token scope. */
-export function ThemeRoot({ theme = 'dark', className, children }: ThemeRootProps): ReturnType<typeof createElement> {
+export function ThemeRoot({ theme = 'dark', className, style, children }: ThemeRootProps): ReturnType<typeof createElement> {
+  // className 来自调用方自己的 CSS 模块，不能过 cx 查本模块的映射表（查不到会被丢掉）。
+  const themeClass = cx(styles, 'theme')
   return createElement('div', {
-    className: cx(styles, 'theme', className),
+    className: className ? `${themeClass} ${className}` : themeClass,
+    style,
     'data-bui-theme': theme,
   }, children)
 }

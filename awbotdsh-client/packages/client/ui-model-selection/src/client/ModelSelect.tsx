@@ -645,7 +645,7 @@ export function ModelSelect(
                 )}
               </div>}
               {state.status === 'loading' && (
-                <div className={css.status}>{t('status.loading')}</div>
+                <div className={css.status} role="status">{t('status.loading')}</div>
               )}
               {state.error !== null && lastActionRef.current === 'load' && (
                 <div className={css.error}>
@@ -726,7 +726,7 @@ export function ModelSelect(
               )}
               <div className={clsx(css.groups, 'scrollable')}>
                 {effortChoices.length === 0
-                  ? <div className={css.empty}>{t('empty.efforts')}</div>
+                  ? <div className={css.empty} role="status">{t('empty.efforts')}</div>
                   : effortChoices.map(level => (
                     <button
                       ref={itemRef()}

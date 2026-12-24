@@ -22,7 +22,7 @@
   width: 92rpx;
   height: 92rpx;
   border-radius: 50%;
-  background: #f4f5f7;
+  background: var(--bg-placeholder, #f4f5f7);
 }
 
 .ph {
@@ -30,7 +30,7 @@
   align-items: center;
   justify-content: center;
   font-size: 22rpx;
-  color: #adb2bb;
+  color: var(--text-placeholder, #adb2bb);
   padding: 0 6rpx;
   box-sizing: border-box;
 }
@@ -38,7 +38,7 @@
 .name {
   margin-top: 8rpx;
   font-size: 22rpx;
-  color: #666;
+  color: var(--text-secondary, #666);
   max-width: 110rpx;
   text-align: center;
 }

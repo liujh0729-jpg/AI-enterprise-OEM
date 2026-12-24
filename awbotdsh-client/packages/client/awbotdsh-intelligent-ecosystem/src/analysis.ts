@@ -6,15 +6,23 @@ import {
 import { STAGE_KEYS } from './contracts.generated.ts'
 import type {
   InsightAnalysis,
+  InsightAttributeDimension,
+  InsightAttributeMetric,
+  InsightCategoryMetric,
   InsightColorMetric,
+  InsightCompetitorMetric,
   InsightContent,
+  InsightCrossTab,
   InsightDatabase,
   InsightElementMetric,
   InsightHotspot,
   InsightHotspotMember,
+  InsightHotWord,
   InsightPriceBand,
+  InsightPriceTrendPoint,
   InsightProduct,
   InsightQuadrantPoint,
+  InsightRankingItem,
   InsightScope,
   InsightStage,
 } from './types.ts'
@@ -425,6 +433,291 @@ export function analyzeQuadrant(
     .slice(0, 16)
 }
 
+// ---------------- 知衣式趋势升级：品类结构 / 属性分析 / 交叉分析 / 价格趋势 / 热词 / 竞店对比 / 爆款榜 ----------------
+// 全部基于用户自己采集或导入的商品行做统计：缺失字段跳过该维度，不补造数字。
+
+/** 属性分析维度（与 InsightAttributeDimension 一一对应）。 */
+export const ATTRIBUTE_DIMENSIONS: ReadonlyArray<{ key: InsightAttributeDimension; label: string }> = [
+  { key: 'brand', label: '品牌' },
+  { key: 'style', label: '风格' },
+  { key: 'fabric', label: '面料' },
+  { key: 'silhouette', label: '廓形' },
+  { key: 'pattern', label: '图案' },
+  { key: 'craft', label: '工艺' },
+  { key: 'length', label: '衣长' },
+]
+
+export function categoryOf(product: InsightProduct): string {
+  const value = (product.category ?? '').trim()
+  return value || '未分类'
+}
+
+function shopOf(product: InsightProduct): string {
+  const shop = product.shop.trim()
+  if (shop) return shop
+  const brand = (product.brand ?? '').trim()
+  return brand || '未知店铺'
+}
+
+function round1(value: number): number {
+  return Math.round(value * 10) / 10
+}
+
+function round2(value: number): number {
+  return Math.round(value * 100) / 100
+}
+
+function avgPriceOf(products: InsightProduct[]): number {
+  const priced = products.filter(product => product.price !== null)
+  return priced.length ? round2(priced.reduce((sum, product) => sum + (product.price ?? 0), 0) / priced.length) : 0
+}
+
+function avgSalesOf(products: InsightProduct[]): number {
+  const withSales = products.filter(product => product.sales !== null)
+  return withSales.length ? round1(withSales.reduce((sum, product) => sum + (product.sales ?? 0), 0) / withSales.length) : 0
+}
+
+function freshRatioOf(products: InsightProduct[], now: number): number {
+  if (!products.length) return 0
+  const fresh = products.filter((product) => {
+    const time = timeOf(product.listedAt) || timeOf(product.collectedAt)
+    return time > 0 && now - time <= 30 * DAY
+  }).length
+  return fresh / products.length
+}
+
+/** 品类结构：每个品类的款数、占比、均价、平均销量与热度分。 */
+export function analyzeCategories(products: InsightProduct[], now = Date.now()): InsightCategoryMetric[] {
+  const groups = new Map<string, InsightProduct[]>()
+  for (const product of products) {
+    const key = categoryOf(product)
+    const bucket = groups.get(key)
+    if (bucket) bucket.push(product)
+    else groups.set(key, [product])
+  }
+  const total = products.length || 1
+  return [...groups.entries()]
+    .map(([category, members]) => {
+      const share = round1((members.length / total) * 100)
+      const avgSales = avgSalesOf(members)
+      const newRatio = freshRatioOf(members, now)
+      const hotScore = round1(Math.min(1, Math.log10(avgSales + 1) / 4) * 45 + (share / 100) * 25 + newRatio * 30)
+      return { category, count: members.length, share, avgPrice: avgPriceOf(members), avgSales, hotScore }
+    })
+    .sort((left, right) => right.count - left.count || right.hotScore - left.hotScore || left.category.localeCompare(right.category))
+}
+
+/** 属性分布：品牌 / 风格 / 面料 / 廓形 / 图案 / 工艺 / 衣长逐维统计，缺失的维度跳过。 */
+export function analyzeAttributes(products: InsightProduct[]): InsightAttributeMetric[] {
+  const rows: InsightAttributeMetric[] = []
+  for (const dimension of ATTRIBUTE_DIMENSIONS) {
+    const key = dimension.key
+    const groups = new Map<string, InsightProduct[]>()
+    for (const product of products) {
+      const raw = product[key]
+      const value = typeof raw === 'string' ? raw.trim() : ''
+      if (!value) continue
+      const bucket = groups.get(value)
+      if (bucket) bucket.push(product)
+      else groups.set(value, [product])
+    }
+    if (!groups.size) continue
+    const total = [...groups.values()].reduce((sum, members) => sum + members.length, 0) || 1
+    const dimensionRows = [...groups.entries()]
+      .map(([value, members]) => ({
+        dimension: key,
+        value,
+        count: members.length,
+        share: round1((members.length / total) * 100),
+        avgPrice: avgPriceOf(members),
+        avgSales: avgSalesOf(members),
+      }))
+      .sort((left, right) => right.count - left.count || left.value.localeCompare(right.value))
+    rows.push(...dimensionRows)
+  }
+  return rows
+}
+
+function buildCrossTab(
+  id: string,
+  title: string,
+  rowLabel: string,
+  colLabel: string,
+  products: InsightProduct[],
+  rowOf: (product: InsightProduct) => string,
+  colOf: (product: InsightProduct) => string,
+  maxRows = 8,
+  maxCols = 8,
+): InsightCrossTab | null {
+  const pairs = products.map(product => ({ row: rowOf(product), col: colOf(product), product }))
+  const rowCounts = new Map<string, number>()
+  const colCounts = new Map<string, number>()
+  for (const pair of pairs) {
+    rowCounts.set(pair.row, (rowCounts.get(pair.row) ?? 0) + 1)
+    colCounts.set(pair.col, (colCounts.get(pair.col) ?? 0) + 1)
+  }
+  const rows = [...rowCounts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, maxRows).map(([value]) => value)
+  const cols = [...colCounts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, maxCols).map(([value]) => value)
+  if (!rows.length || !cols.length) return null
+  const cells = rows.flatMap(row => cols.map((col) => {
+    const members = pairs.filter(pair => pair.row === row && pair.col === col).map(pair => pair.product)
+    if (!members.length) return null
+    return { row, col, count: members.length, avgPrice: avgPriceOf(members), avgSales: avgSalesOf(members) }
+  })).filter((cell): cell is { row: string; col: string; count: number; avgPrice: number; avgSales: number } => cell !== null)
+  return { id, title, rowLabel, colLabel, rows, cols, cells }
+}
+
+/** 交叉分析：品类 × 色彩、品类 × 价格带、品牌 × 价格带（品牌为空时跳过）。 */
+export function analyzeCrossTabs(products: InsightProduct[]): InsightCrossTab[] {
+  const tabs: InsightCrossTab[] = []
+  const colorOf = (product: InsightProduct): string => {
+    const first = product.colors.map(item => item.trim()).find(Boolean)
+    return first || '未知色'
+  }
+  const bandOf = (product: InsightProduct): string => priceBandOf(product.price)
+  const byColor = buildCrossTab('category-color', '品类 × 色彩', '品类', '色彩', products, categoryOf, colorOf)
+  if (byColor) tabs.push(byColor)
+  const byBand = buildCrossTab('category-price', '品类 × 价格带', '品类', '价格带', products, categoryOf, bandOf)
+  if (byBand) tabs.push(byBand)
+  const brands = products.filter(product => (product.brand ?? '').trim())
+  if (brands.length) {
+    const byBrand = buildCrossTab('brand-price', '品牌 × 价格带', '品牌', '价格带', brands, product => (product.brand ?? '').trim(), bandOf)
+    if (byBrand) tabs.push(byBrand)
+  }
+  return tabs
+}
+
+/** 价格趋势：按上架月份（缺则采集月份）聚合平均价格、平均销量与款数。 */
+export function analyzePriceTrend(products: InsightProduct[]): InsightPriceTrendPoint[] {
+  const groups = new Map<string, InsightProduct[]>()
+  for (const product of products) {
+    const time = timeOf(product.listedAt) || timeOf(product.collectedAt)
+    if (!time) continue
+    const period = new Date(time).toISOString().slice(0, 7)
+    const bucket = groups.get(period)
+    if (bucket) bucket.push(product)
+    else groups.set(period, [product])
+  }
+  return [...groups.entries()]
+    .map(([period, members]) => ({ period, count: members.length, avgPrice: avgPriceOf(members), avgSales: avgSalesOf(members) }))
+    .sort((left, right) => left.period.localeCompare(right.period))
+}
+
+const HOT_WORD_STOPWORDS = new Set([
+  '新款', '上衣', '女装', '男装', '包邮', '现货', '百搭', '时尚', '潮流', '爆款', '热卖', '正品',
+  '官方', '旗舰店', '品牌', '春季', '夏季', '秋季', '冬季', '春秋', '四季', '中国', '其他', '全部', '未知',
+])
+
+/**
+ * 标题热词候选：中文连续串取 2–4 字 n-gram，英文/数字取长度 ≥3 的单词，外加元素标签。
+ * 不引入分词依赖；后续按出现款数剪枝（同频的子串只保留更长的词）。
+ */
+function hotWordCandidates(title: string, elementTags: string[]): string[] {
+  const tokens = new Set<string>()
+  for (const tag of elementTags) {
+    const clean = tag.trim()
+    if (clean) tokens.add(clean)
+  }
+  for (const match of title.matchAll(/[A-Za-z][A-Za-z0-9-]{2,}/g)) {
+    tokens.add(match[0].toLowerCase())
+  }
+  for (const run of title.match(/[\u4e00-\u9fa5]+/g) ?? []) {
+    const chars = run.split('')
+    for (let len = 2; len <= 4; len += 1) {
+      for (let start = 0; start + len <= chars.length; start += 1) {
+        tokens.add(chars.slice(start, start + len).join(''))
+      }
+    }
+  }
+  return [...tokens]
+}
+
+/** 标题热词：忽略纯数字与停用词，统计出现商品数、平均销量与热度分。 */
+export function analyzeHotWords(products: InsightProduct[]): InsightHotWord[] {
+  const map = new Map<string, { count: number; sales: number[] }>()
+  for (const product of products) {
+    const words = new Set(hotWordCandidates(product.title, product.elementTags))
+    for (const word of words) {
+      if (HOT_WORD_STOPWORDS.has(word) || /^\d+$/.test(word)) continue
+      const entry = map.get(word)
+      if (entry) {
+        entry.count += 1
+        entry.sales.push(product.sales ?? 0)
+      } else {
+        map.set(word, { count: 1, sales: [product.sales ?? 0] })
+      }
+    }
+  }
+  const all = [...map.entries()].map(([word, entry]) => {
+    const avgSales = round1(entry.sales.reduce((sum, value) => sum + value, 0) / entry.sales.length)
+    const hotScore = round1(entry.count * (1 + Math.log10(avgSales + 1)))
+    return { word, count: entry.count, avgSales, hotScore }
+  })
+  // 有重复出现的词时只保留至少出现 2 次的（避免长尾 n-gram 噪声）；全部只出现 1 次时全保留。
+  const minCount = all.some(entry => entry.count >= 2) ? 2 : 1
+  const kept: InsightHotWord[] = []
+  for (const entry of all.filter(item => item.count >= minCount).sort((left, right) =>
+    right.count - left.count
+    || right.word.length - left.word.length
+    || right.hotScore - left.hotScore
+    || left.word.localeCompare(right.word))) {
+    // 同频的子串只保留更长的词：有了「连衣裙」就不再保留「连衣」「衣裙」。
+    if (kept.some(word => word.count === entry.count && word.word.includes(entry.word))) continue
+    kept.push(entry)
+  }
+  return kept
+    .sort((left, right) =>
+      right.count - left.count
+      || right.hotScore - left.hotScore
+      || right.word.length - left.word.length
+      || left.word.localeCompare(right.word))
+    .slice(0, 30)
+}
+
+/** 店铺 / 品牌对比：款数、均价、总销量、平均评价、上新占比与热分。 */
+export function analyzeCompetitors(products: InsightProduct[], now = Date.now()): InsightCompetitorMetric[] {
+  const groups = new Map<string, InsightProduct[]>()
+  for (const product of products) {
+    const key = shopOf(product)
+    const bucket = groups.get(key)
+    if (bucket) bucket.push(product)
+    else groups.set(key, [product])
+  }
+  const total = products.length || 1
+  return [...groups.entries()]
+    .map(([shop, members]) => {
+      const totalSales = members.reduce((sum, product) => sum + (product.sales ?? 0), 0)
+      const avgReviews = round1(members.reduce((sum, product) => sum + (product.reviews ?? 0), 0) / members.length)
+      const newRatio = round1(freshRatioOf(members, now) * 100)
+      const hotScore = round1(
+        Math.min(1, Math.log10(totalSales + 1) / 6) * 50
+        + (newRatio / 100) * 30
+        + Math.min(1, members.length / total) * 100 * 0.2,
+      )
+      return { shop, count: members.length, avgPrice: avgPriceOf(members), totalSales, avgReviews, newRatio, hotScore }
+    })
+    .sort((left, right) => right.hotScore - left.hotScore || right.totalSales - left.totalSales || left.shop.localeCompare(right.shop))
+    .slice(0, 20)
+}
+
+/** 爆款榜：按商业热度分（销量、评价、上新）降序。 */
+export function analyzeRankings(products: InsightProduct[], now = Date.now()): InsightRankingItem[] {
+  return [...products]
+    .map(product => ({
+      id: product.id,
+      title: product.title,
+      shop: shopOf(product),
+      url: product.url,
+      price: product.price,
+      sales: product.sales,
+      reviews: product.reviews,
+      hotScore: round1(commercialScore(product, now)),
+      listedAt: product.listedAt,
+    }))
+    .sort((left, right) => right.hotScore - left.hotScore || right.id - left.id)
+    .slice(0, 20)
+}
+
 function distributionOf(values: string[]): Array<{ platform: string; count: number }> {
   const counts = new Map<string, number>()
   for (const value of values) {
@@ -445,6 +738,13 @@ export function buildAnalysis(db: InsightDatabase, scope: InsightScope, days: nu
   const colors = scope === 'trend' ? analyzeColors(products, now, period) : []
   const priceBands = scope === 'trend' ? analyzePriceBands(products, now) : []
   const quadrant = scope === 'trend' ? analyzeQuadrant(contents, products, elements, now) : []
+  const categories = scope === 'trend' ? analyzeCategories(products, now) : []
+  const attributes = scope === 'trend' ? analyzeAttributes(products) : []
+  const crossTabs = scope === 'trend' ? analyzeCrossTabs(products) : []
+  const priceTrend = scope === 'trend' ? analyzePriceTrend(products) : []
+  const hotWords = scope === 'trend' ? analyzeHotWords(products) : []
+  const competitors = scope === 'trend' ? analyzeCompetitors(products, now) : []
+  const rankings = scope === 'trend' ? analyzeRankings(products, now) : []
   const stageCounts = new Map<InsightStage, number>()
   for (const stage of STAGE_KEYS) stageCounts.set(stage, 0)
   for (const hotspot of hotspots) stageCounts.set(hotspot.stage, (stageCounts.get(hotspot.stage) ?? 0) + 1)
@@ -460,6 +760,13 @@ export function buildAnalysis(db: InsightDatabase, scope: InsightScope, days: nu
     colors,
     priceBands,
     quadrant,
+    categories,
+    attributes,
+    crossTabs,
+    priceTrend,
+    hotWords,
+    competitors,
+    rankings,
     platformDistribution: distributionOf(
       scope === 'hotspot' ? contents.map(content => content.platform) : products.map(product => product.platform),
     ),

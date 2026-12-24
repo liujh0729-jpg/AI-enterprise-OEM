@@ -33,6 +33,8 @@
   hub.text['hub.gr.runNow'] = { zh: '立即执行一次实时采集', en: 'Run a live sample now' }
   hub.text['hub.gr.edit'] = { zh: '编辑', en: 'Edit' }
   hub.text['hub.gr.delete'] = { zh: '删除', en: 'Delete' }
+  hub.text['hub.gr.deleteTitle'] = { zh: '删除增长监控任务', en: 'Delete growth monitor' }
+  hub.text['hub.gr.deleteConfirm'] = { zh: '删除增长监控任务「{name}」？此操作不可恢复。', en: 'Delete growth monitor "{name}"? This cannot be undone.' }
   hub.text['hub.gr.pause'] = { zh: '暂停', en: 'Pause' }
   hub.text['hub.gr.resume'] = { zh: '恢复', en: 'Resume' }
   hub.text['hub.gr.newWatch'] = { zh: '新建增长监控', en: 'New growth monitor' }
@@ -53,6 +55,7 @@
   hub.text['hub.gr.colMetric'] = { zh: '指标', en: 'Metric' }
   hub.text['hub.gr.colDetail'] = { zh: '详情', en: 'Detail' }
   hub.text['hub.gr.colPushed'] = { zh: '已推送', en: 'Pushed' }
+  hub.text['hub.gr.bindAccount'] = { zh: '绑定账号', en: 'Bind account' }
 
   function state (S) {
     if (!S.hubGrowth) S.hubGrowth = { data: null, tab: 'tasks', keyword: '', platform: '', status: '', form: false, rules: [{ metric: 'plays', condition: 'deltaOver', threshold: 1000, windowMinutes: 60 }], selected: {} }
@@ -77,8 +80,10 @@
       return h('div', { class: 'panel' }, h('div', { class: 'notice' }, t('common.loading')))
     }
     var data = current.data
+    var scope = (ctx && ctx.platform && ctx.platform !== 'all') ? ctx.platform : ''
     var kpi = data.kpi || {}
     var tasks = (data.tasks || []).filter(function (row) {
+      if (scope && row.platform !== scope) return false
       if (current.platform && row.platform !== current.platform) return false
       if (current.status && row.status !== current.status) return false
       if (current.keyword && (row.title + ' ' + row.workUrl).indexOf(current.keyword) < 0) return false
@@ -119,7 +124,13 @@
             h('button', { class: 'btn small', onclick: function () { current.form = true; core.S.hubGrowthUrl = task.workUrl; core.render() } }, t('hub.gr.edit')),
             h('button', { class: 'btn small', onclick: function () { runAction('hub/growth/toggle', { id: task.id }) } }, task.status === 'RUNNING' ? t('hub.gr.pause') : t('hub.gr.resume')),
             h('button', { class: 'btn small danger', onclick: function () {
-              core.confirmDialog(t('hub.gr.delete'), task.title).then(function (yes) { if (yes) runAction('hub/growth/delete', { id: task.id }) })
+              core.confirmDialog(t('hub.gr.deleteTitle'), t('hub.gr.deleteConfirm', { name: task.title || task.workUrl || ('#' + task.id) })).then(function (yes) {
+                if (!yes) return
+                core.api('hub/growth/delete', { id: task.id }).then(function () {
+                  core.toast(t('common.deleted'), 'ok')
+                  reload()
+                }).catch(function (error) { core.reportError(t('common.error'), error) })
+              })
             } }, t('hub.gr.delete'))),
           h('div', { class: 'muted', style: 'margin-top:4px' }, t('hub.gr.colAt') + ' ' + ((task.lastRunAt || '').slice(0, 16) || '—') + ' · ' + (task.rules || []).length + ' 条规则'))
       }))
@@ -161,18 +172,28 @@
       return h('div', { class: 'panel', style: 'margin-top:10px' },
         h('h3', { style: 'margin:0 0 8px' }, t('hub.gr.newWatch')),
         h('div', { class: 'form-grid' },
-          h('div', { class: 'field full' }, h('label', null, t('hub.gr.workUrl')),
-            h('input', { type: 'text', value: workUrl, onchange: function (event) { core.S.hubGrowthUrl = event.target.value } })),
-          h('div', { class: 'field' }, h('label', null, t('hub.gr.interval')),
-            h('input', { type: 'text', value: core.S.hubGrowthInterval || '每 30 分钟', onchange: function (event) { core.S.hubGrowthInterval = event.target.value } })),
-          h('div', { class: 'field' }, h('label', null, t('hub.gr.ruleMetric')),
-            core.singleSelect((data.metrics || []).map(function (item) { return { value: item.value, label: item.label } }), rule.metric, function (value) { setRule('metric', value) })),
-          h('div', { class: 'field' }, h('label', null, t('hub.gr.ruleCondition')),
-            core.singleSelect((data.conditions || []).map(function (item) { return { value: item.value, label: item.label } }), rule.condition, function (value) { setRule('condition', value) })),
-          h('div', { class: 'field' }, h('label', null, t('hub.gr.ruleThreshold')),
-            h('input', { type: 'number', min: 0, value: rule.threshold, onchange: function (event) { setRule('threshold', Number(event.target.value) || 0) } })),
-          h('div', { class: 'field' }, h('label', null, t('hub.gr.ruleWindow')),
-            h('input', { type: 'number', min: 1, value: rule.windowMinutes, onchange: function (event) { setRule('windowMinutes', Number(event.target.value) || 60) } }))),
+          h('div', { class: 'field full' }, h('label', { 'for': 'growth-work-url' }, t('hub.gr.workUrl')),
+            h('input', { id: 'growth-work-url', type: 'text', 'aria-label': t('hub.gr.workUrl'), value: workUrl, onchange: function (event) { core.S.hubGrowthUrl = event.target.value } })),
+          h('div', { class: 'field' }, h('label', { 'for': 'growth-interval' }, t('hub.gr.interval')),
+            h('input', { id: 'growth-interval', type: 'text', 'aria-label': t('hub.gr.interval'), value: core.S.hubGrowthInterval || '每 30 分钟', onchange: function (event) { core.S.hubGrowthInterval = event.target.value } })),
+          h('div', { class: 'field' }, h('label', { 'for': 'growth-rule-metric' }, t('hub.gr.ruleMetric')),
+            (function () {
+              var metricSelect = core.singleSelect((data.metrics || []).map(function (item) { return { value: item.value, label: item.label } }), rule.metric, function (value) { setRule('metric', value) })
+              metricSelect.id = 'growth-rule-metric'
+              metricSelect.setAttribute('aria-label', t('hub.gr.ruleMetric'))
+              return metricSelect
+            })()),
+          h('div', { class: 'field' }, h('label', { 'for': 'growth-rule-condition' }, t('hub.gr.ruleCondition')),
+            (function () {
+              var conditionSelect = core.singleSelect((data.conditions || []).map(function (item) { return { value: item.value, label: item.label } }), rule.condition, function (value) { setRule('condition', value) })
+              conditionSelect.id = 'growth-rule-condition'
+              conditionSelect.setAttribute('aria-label', t('hub.gr.ruleCondition'))
+              return conditionSelect
+            })()),
+          h('div', { class: 'field' }, h('label', { 'for': 'growth-rule-threshold' }, t('hub.gr.ruleThreshold')),
+            h('input', { id: 'growth-rule-threshold', type: 'number', 'aria-label': t('hub.gr.ruleThreshold'), min: 0, value: rule.threshold, onchange: function (event) { setRule('threshold', Number(event.target.value) || 0) } })),
+          h('div', { class: 'field' }, h('label', { 'for': 'growth-rule-window' }, t('hub.gr.ruleWindow')),
+            h('input', { id: 'growth-rule-window', type: 'number', 'aria-label': t('hub.gr.ruleWindow'), min: 1, value: rule.windowMinutes, onchange: function (event) { setRule('windowMinutes', Number(event.target.value) || 60) } }))),
         h('div', { class: 'toolbar', style: 'margin-top:8px' },
           h('button', { class: 'btn small', onclick: function () { current.form = false; core.render() } }, t('common.cancel')),
           h('button', { class: 'btn primary', onclick: function () {
@@ -189,7 +210,7 @@
       h('div', { class: 'toolbar' },
         h('h3', { style: 'margin:0' }, t('hub.gr.title')),
         h('div', { class: 'spacer' }),
-        h('input', { type: 'search', placeholder: t('hub.gr.search'), value: current.keyword, onchange: function (event) { current.keyword = event.target.value.trim(); core.render() } }),
+        h('input', { type: 'search', placeholder: t('hub.gr.search'), 'aria-label': t('hub.gr.search'), value: current.keyword, onchange: function (event) { current.keyword = event.target.value.trim(); core.render() } }),
         h('button', { class: 'btn small primary', onclick: function () { current.form = true; core.render() } }, t('hub.gr.newWatch'))),
       h('div', { class: 'stat-grid' },
         core.statCard(t('hub.gr.kpiRunning'), String(kpi.running || 0), t('hub.gr.kpiRunningHint', { total: kpi.tracked || 0, paused: kpi.paused || 0 })),
@@ -271,6 +292,16 @@
   hub.text['hub.mp.valid'] = { zh: '可用', en: 'Available' }
   hub.text['hub.mp.invalid'] = { zh: '不可用：{reason}', en: 'Unavailable: {reason}' }
   hub.text['hub.mp.generated'] = { zh: '已生成 {count} 条发布记录', en: '{count} publish records created' }
+  hub.text['hub.mp.deleteConfirm'] = { zh: '确定删除计划「{name}」？', en: 'Delete plan "{name}"?' }
+  hub.text['hub.mp.deleted'] = { zh: '计划已删除', en: 'Plan deleted' }
+  hub.text['hub.mp.boundAccounts'] = { zh: '已绑定账号', en: 'Bound accounts' }
+  hub.text['hub.mp.noBound'] = { zh: '还没有绑定账号。', en: 'No accounts bound yet.' }
+  hub.text['hub.mp.unbind'] = { zh: '解绑', en: 'Unbind' }
+  hub.text['hub.mp.unbound'] = { zh: '已解绑', en: 'Unbound' }
+  hub.text['hub.mp.unbindConfirm'] = { zh: '把账号「{name}」从本矩阵计划解绑？已生成的发布记录不受影响。', en: 'Unbind account "{name}" from this matrix plan? Existing publish records are kept.' }
+  hub.text['hub.mp.noCandidates'] = { zh: '没有可绑定的账号：先在账号矩阵里接入账号。', en: 'No accounts to bind: add accounts in the account matrix first.' }
+  hub.text['hub.mp.bindSelected'] = { zh: '绑定所选', en: 'Bind selected' }
+  hub.text['hub.mp.bound'] = { zh: '已绑定', en: 'Bound' }
 
   hub.register('matrix-plan', function (ctx) {
     var core = window.__AWBHUB__.core
@@ -352,10 +383,20 @@
             h('button', { class: 'btn small', onclick: function () {
               core.api('hub/matrix-plan/get?id=' + row.id).then(function (detail) {
                 state.detail = detail
+                state.bindPick = {}
                 core.render()
               }).catch(function (error) { core.reportError(t('common.error'), error) })
             } }, t('hub.mp.detail')),
-            h('button', { class: 'btn small danger', disabled: true, onclick: function () {} }, t('hub.mp.delete')))
+            h('button', { class: 'btn small danger', onclick: function () {
+              core.confirmDialog(t('common.delete'), t('hub.mp.deleteConfirm', { name: row.name || ('#' + row.id) }), { confirmLabel: t('common.delete'), danger: true }).then(function (yes) {
+                if (!yes) return
+                return core.api('hub/matrix-plan/delete', { id: row.id }).then(function () {
+                  if (state.detail && state.detail.plan && state.detail.plan.id === row.id) state.detail = null
+                  core.toast(t('hub.mp.deleted'), 'ok')
+                  reload()
+                }).catch(function (error) { core.reportError(t('common.error'), error) })
+              })
+            } }, t('hub.mp.delete')))
         } }
       ], plans) : h('div', { class: 'notice', style: 'margin-top:8px' }, h('div', null, t('hub.mp.empty')), h('div', { class: 'muted' }, t('hub.mp.emptyHint'))),
       state.detail ? h('div', { class: 'notice', style: 'margin-top:8px' },
@@ -373,7 +414,46 @@
           ? h('div', null, ((state.detail.validation.accounts) || []).map(function (row) {
             return h('div', { class: 'muted' }, row.name + '：' + (row.valid ? t('hub.mp.valid') : t('hub.mp.invalid', { reason: row.reason || '未知' })))
           }))
-          : null) : null
+          : null,
+        // 已绑定账号：逐个解绑；下方按平台列出未绑定账号，勾选后一次绑定。
+        h('div', { style: 'margin-top:8px' },
+          h('h4', { class: 'section-title' }, t('hub.mp.boundAccounts')),
+          (state.detail.accounts || []).length
+            ? h('div', null, (state.detail.accounts || []).map(function (account) {
+              return h('div', { class: 'row-between', style: 'padding:2px 0' },
+                h('span', null, account.name || ('#' + account.id) + (account.platform ? ' · ' + account.platform : '')),
+                h('button', { class: 'btn small danger', onclick: function () {
+                  core.confirmDialog(t('hub.mp.unbind'), t('hub.mp.unbindConfirm', { name: account.name || ('#' + account.id) })).then(function (yes) {
+                    if (!yes) return
+                    core.api('hub/matrix-plan/unbind', { id: state.detail.plan.id, accountId: account.id }).then(function (result) {
+                      core.toast(t('hub.mp.unbound'), 'ok')
+                      core.api('hub/matrix-plan/get?id=' + result.id).then(function (detail) { state.detail = detail; core.render() }).catch(function (error) { core.reportError(t('common.error'), error) })
+                    }).catch(function (error) { core.reportError(t('common.error'), error) })
+                  })
+                } }, t('hub.mp.unbind')))
+            }))
+            : h('div', { class: 'muted' }, t('hub.mp.noBound')),
+          (function () {
+            var bound = {};
+            (state.detail.accounts || []).forEach(function (account) { bound[account.id] = true })
+            var candidates = (state.accounts || []).filter(function (account) { return !bound[account.id] })
+            if (!candidates.length) return h('div', { class: 'muted' }, t('hub.mp.noCandidates'))
+            if (!state.bindPick) state.bindPick = {}
+            var picked = Object.keys(state.bindPick).filter(function (id) { return state.bindPick[id] })
+            return h('div', { style: 'margin-top:6px' },
+              h('div', null, candidates.map(function (account) {
+                return h('label', { class: 'check', style: 'margin-right:10px' },
+                  h('input', { type: 'checkbox', 'aria-label': t('hub.gr.bindAccount') + ' ' + (account.name || ('#' + account.id)), checked: !!state.bindPick[account.id], onchange: function (event) { state.bindPick[account.id] = event.target.checked } }),
+                  account.name || ('#' + account.id) + (account.platform ? ' · ' + account.platform : ''))
+              })),
+              h('button', { class: 'btn small primary', disabled: !picked.length, onclick: function () {
+                core.api('hub/matrix-plan/bind', { id: state.detail.plan.id, accountIds: picked.map(Number) }).then(function (result) {
+                  core.toast(t('hub.mp.bound'), 'ok')
+                  core.api('hub/matrix-plan/get?id=' + result.id).then(function (detail) { state.detail = detail; state.bindPick = {}; core.render() }).catch(function (error) { core.reportError(t('common.error'), error) })
+                }).catch(function (error) { core.reportError(t('common.error'), error) })
+              } }, t('hub.mp.bindSelected')))
+          })()))
+      : null
     )
   })
 })(window)

@@ -2,7 +2,7 @@
   margin: 24rpx;
   min-height: 600rpx;
   border-radius: 20rpx;
-  background: #ffffff;
+  background: var(--bg-card, #ffffff);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -14,7 +14,7 @@
 }
 
 .preview-loading {
-  color: #8a8f99;
+  color: var(--text-muted, #8a8f99);
   font-size: 26rpx;
 }
 
@@ -33,19 +33,19 @@
   width: 150rpx;
   height: 220rpx;
   border-radius: 12rpx;
-  background: #e8eaee;
+  background: var(--bg-placeholder, #e8eaee);
   border: 3rpx solid transparent;
   box-sizing: border-box;
 }
 
 .template.on .template-img {
-  border-color: var(--primary);
+  border-color: var(--brand, var(--primary));
 }
 
 .template-name {
   margin-top: 8rpx;
   font-size: 22rpx;
-  color: #4e5561;
+  color: var(--text-secondary, #4e5561);
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -64,6 +64,7 @@
   text-align: center;
   border-radius: 42rpx;
   background: var(--primary);
+  background-image: linear-gradient(var(--btn-shade, transparent), var(--btn-shade, transparent));
   color: #ffffff;
   font-size: 28rpx;
 }

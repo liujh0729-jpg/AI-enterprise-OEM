@@ -29,7 +29,7 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
       error: '',
       loading: false,
       busy: false,
-      form: { type: '', title: '', ice: '' },
+      form: { type: '', title: '', ice: '', ttlHours: 12 },
       publicHost: loadStored('awbotdsh.meeting.publicHost') || '',
       guest: { host: loadStored('awbotdsh.meeting.host') || '', meetingId: '', code: '', name: '', pasted: '' },
       room: null,
@@ -43,8 +43,11 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
       try { window.localStorage.setItem(key, value) } catch (error) { void error }
     }
 
+    /** 错误提示统一格式：消息 + 服务端给的可行动建议（guidance）。 */
     function errorText (error: any): string {
-      return error && error.message ? error.message : String(error)
+      var message = error && error.message ? String(error.message) : String(error)
+      var guidance = error && error.guidance ? String(error.guidance) : ''
+      return guidance && message.indexOf(guidance) < 0 ? message + ' ' + guidance : message
     }
 
     /** 点击处理器兜底：同步异常变成可见提示，绝不让按钮“点了没反应”。 */
@@ -189,7 +192,7 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
       M.error = ''
       // 先画一次：请求未返回期间按钮要显示进行中文案并被禁用，否则看起来“点了没反应”。
       render()
-      kit.api('meeting/create', { type: M.form.type, title: M.form.title, iceServers: ice }).then(function (state) {
+      kit.api('meeting/create', { type: M.form.type, title: M.form.title, iceServers: ice, ttlSec: (M.form.ttlHours || 12) * 3600 }).then(function (state) {
         M.state = state
         M.busy = false
         render()
@@ -290,6 +293,8 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
       return meetingPanel(state)
     }
 
+    var TTL_OPTIONS = [1, 2, 4, 8, 12, 24]
+
     function createForm () {
       var types = ['video', 'screen', 'voice']
       return h('div', { class: 'panel' },
@@ -312,6 +317,13 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
             placeholder: t('meeting.titlePlaceholder'),
             oninput: function (event: any) { M.form.title = event.target.value },
           })),
+        // 有效期是创建时的固定上限：到期即回收，成员需要重新建会。
+        h('label', { class: 'field' }, h('span', null, t('meeting.ttlLabel')),
+          h('select', {
+            onchange: function (event: any) { M.form.ttlHours = Number(event.target.value) || 12 },
+          }, TTL_OPTIONS.map(function (hours: number) {
+            return h('option', { value: String(hours), selected: hours === M.form.ttlHours }, t('meeting.ttlOption', { hours: String(hours) }))
+          }))),
         h('details', null,
           h('summary', null, t('meeting.iceTitle')),
           h('p', { class: 'muted' }, t('meeting.iceHint')),
@@ -720,7 +732,8 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
       }).catch(function (error) {
         call.polling = false
         if (error.status === 401) {
-          stopCall(t('meeting.endedByHost'))
+          // 会议到期与会话失效给不同原因，用户才知道该找主持人还是重新入会。
+          stopCall(error.code === 'meeting.expired' ? t('meeting.endedExpired') : t('meeting.endedByHost'))
         } else if (!call.status) {
           call.status = friendlyError(error)
           render()
@@ -1366,8 +1379,10 @@ if (!(window as any).AwbotdshInsightMeetingViews) (function () {
         assistantSection(),
         h('h4', null, t('meeting.membersTitle')),
         h('div', { class: 'meeting-members' }, call.participants.map(function (participant: any) {
+          var isSharer = call.sharer === participant.peerId
           return h('div', { class: 'meeting-member' },
             h('span', null, participant.name + (participant.peerId === call.self.peerId ? ' · ' + t('meeting.me') : '')),
+            isSharer ? h('span', { class: 'pill' }, t('meeting.sharing')) : null,
             h('code', { class: 'muted' }, participant.peerId.slice(0, 10)),
             call.isOwner && participant.peerId !== call.self.peerId
               ? h('button', { class: 'btn small', onclick: function () { kick(participant.peerId) } }, t('meeting.kick'))

@@ -42,12 +42,15 @@ afterEach(async () => {
 describe('创作功能要求矩阵', () => {
   it('为每个创作功能声明检测项要求与缺失影响', () => {
     expect(ENV_CAPABILITIES.map(capability => capability.id)).toEqual([
-      'drama-compose', 'jianying-automation', 'image-editor', 'media-gen', 'comfyui-workflow', 'blockout-3d', 'capture-360',
+      'drama-compose', 'jianying-automation', 'video-editor', 'image-editor', 'media-gen', 'comfyui-workflow', 'blockout-3d', 'capture-360', 'garment-design', 'fashion-trend-ai',
     ])
     const checksOf = (id: string): string[] => capabilityOf(id).requirements.map(requirement => requirement.check)
     expect(checksOf('drama-compose')).toEqual(['ffmpeg', 'ffmpeg-encoders', 'ffprobe', 'disk'])
     expect(checksOf('jianying-automation')).toEqual([
       'key-aipdd', 'ffmpeg', 'ffprobe', 'vectcut-editor', 'vectcut-draft-writable', 'vectcut-editor-app', 'disk',
+    ])
+    expect(checksOf('video-editor')).toEqual([
+      'ffmpeg', 'ffprobe', 'key-aipdd', 'memory', 'vectcut-draft-writable', 'vectcut-editor', 'disk',
     ])
     expect(checksOf('image-editor')).toEqual(['memory', 'disk'])
     expect(checksOf('media-gen')).toEqual(['key-aipdd', 'key-mediakit', 'key-tos', 'disk'])
@@ -56,6 +59,15 @@ describe('创作功能要求矩阵', () => {
     ])
     expect(checksOf('blockout-3d')).toEqual(['blender', 'comfyui', 'disk', 'memory'])
     expect(checksOf('capture-360')).toEqual(['chromium-render', 'chrome-cdp'])
+    expect(checksOf('garment-design')).toEqual(['disk', 'memory'])
+    expect(capabilityOf('garment-design').requirements.find(row => row.check === 'disk')?.level).toBe('optional')
+    expect(capabilityOf('garment-design').requirements.find(row => row.check === 'memory')?.level).toBe('optional')
+    expect(capabilityOf('garment-design').summary.zh).toContain('内置')
+    expect(capabilityOf('garment-design').summary.en).toContain('built-in')
+    expect(checksOf('fashion-trend-ai')).toEqual(['key-aipdd', 'model-gateway', 'media-api'])
+    expect(capabilityOf('fashion-trend-ai').requirements.find(row => row.check === 'key-aipdd')?.level).toBe('required')
+    expect(capabilityOf('fashion-trend-ai').requirements.find(row => row.check === 'model-gateway')?.level).toBe('required')
+    expect(capabilityOf('fashion-trend-ai').requirements.find(row => row.check === 'media-api')?.level).toBe('optional')
     for (const capability of ENV_CAPABILITIES) {
       expect(capability.title.zh).not.toBe('')
       expect(capability.title.en).not.toBe('')
@@ -157,6 +169,71 @@ describe('环境监测新增检测项', () => {
     expect(report.items.filter(item => item.id === 'memory')).toHaveLength(1)
     expect(report.items.filter(item => item.id === 'disk')).toHaveLength(1)
     expect(report.capabilities.map(capability => capability.id)).toEqual(ENV_CAPABILITIES.map(capability => capability.id))
+  })
+
+  it('3D 服装设计：内置引擎，不依赖外部 Style3D / UE，不残留外部检测项', async () => {
+    const report = await scan(runWith(''))
+    const byId = new Map(report.items.map(item => [item.id, item]))
+    for (const id of ['style3d-app', 'style3d-mcp', 'style3d-simulator']) {
+      expect(byId.get(id)).toBeUndefined()
+    }
+    const garment = report.capabilities.find(capability => capability.id === 'garment-design')
+    expect(garment).toBeDefined()
+    expect(garment?.gaps.map(gap => gap.check)).not.toContain('style3d-app')
+    expect(garment?.gaps.map(gap => gap.check)).not.toContain('style3d-mcp')
+    expect(garment?.gaps.map(gap => gap.check)).not.toContain('style3d-simulator')
+  })
+
+  it('检测宿主模型通道与 AIPDD 媒体接口；未注入时报告 info，不伪造 ok', async () => {
+    const defaults = new Map((await scan(runWith(''))).items.map(item => [item.id, item]))
+    expect(defaults.get('model-gateway')).toMatchObject({ group: 'runtime', status: 'info' })
+    expect(defaults.get('media-api')).toMatchObject({ group: 'credentials', status: 'info' })
+    expect(defaults.get('model-gateway')?.hint?.zh).toBeTruthy()
+
+    const scanWith = async (extra: Record<string, unknown>) => scanEnvironment({
+      dshHome: dir,
+      home: dir,
+      platform: 'win32',
+      env: { LOCALAPPDATA: join(dir, 'local'), ProgramFiles: join(dir, 'pf') },
+      run: runWith(''),
+      probe: async () => false,
+      hasCredential: async () => false,
+      release: async () => null,
+      ipv6: (async () => null) as never,
+      ...extra,
+    })
+
+    const ready = await scanWith({
+      modelAvailable: async () => true,
+      mediaApiStatus: async () => ({ available: true }),
+    })
+    const readyMap = new Map(ready.items.map(item => [item.id, item]))
+    expect(readyMap.get('model-gateway')).toMatchObject({ status: 'ok' })
+    expect(readyMap.get('media-api')).toMatchObject({ status: 'ok' })
+
+    const missing = await scanWith({
+      modelAvailable: async () => false,
+      mediaApiStatus: async () => ({ available: false, reason: '接口能力总开关已关闭' }),
+    })
+    const missingMap = new Map(missing.items.map(item => [item.id, item]))
+    expect(missingMap.get('model-gateway')).toMatchObject({ status: 'warn' })
+    expect(missingMap.get('model-gateway')?.hint?.zh).toContain('设置 → 模型')
+    expect(missingMap.get('media-api')).toMatchObject({ status: 'warn' })
+    expect(missingMap.get('media-api')?.hint?.zh).toContain('设置 → 接口能力')
+    expect(missingMap.get('media-api')?.hint?.zh).toContain('接口能力总开关已关闭')
+
+    // 注入回调抛错时不伪造 ok。
+    const failing = await scanWith({
+      modelAvailable: async () => { throw new Error('boom') },
+      mediaApiStatus: async () => { throw new Error('boom') },
+    })
+    const failingMap = new Map(failing.items.map(item => [item.id, item]))
+    expect(failingMap.get('model-gateway')).toMatchObject({ status: 'info' })
+    expect(failingMap.get('media-api')).toMatchObject({ status: 'info' })
+
+    const fashion = ready.capabilities.find(capability => capability.id === 'fashion-trend-ai')
+    expect(fashion?.state).toBe('blocked')
+    expect(fashion?.gaps.map(gap => gap.check)).toEqual(['key-aipdd'])
   })
 
   it('未配置或配置错误时不伪造 custom_nodes 就绪', async () => {

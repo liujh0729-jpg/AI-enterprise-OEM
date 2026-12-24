@@ -212,6 +212,30 @@ describe('drama media route', () => {
     expect(cancelVectcutAutomation).toHaveBeenCalledWith('vcauto-abc123')
   })
 
+  it('forwards NLE export requests to the service', async () => {
+    const ctx = new Context()
+    const routes: DramaRoute[] = []
+    ctx.provide('webServer', {
+      register(route: DramaRoute) {
+        routes.push(route)
+        return () => {}
+      },
+    } as never)
+    const vectcutNleExport = vi.fn(async () => ({ ok: true, format: 'edl', content: 'TITLE: x', extension: '.edl' }))
+    const service = Object.create(CreationService.prototype) as CreationService
+    service.vectcutNleExport = vectcutNleExport
+    registerRoutes(ctx, service)
+    const api = routes.find(route => route.path === '/api/drama')
+    if (api === undefined) throw new Error('API route is missing')
+
+    const body = { projectId: 'project-1', format: 'edl' }
+    const exported = reply()
+    await api.handler(request('POST', '/api/drama/vectcut/nle-export', body), exported.res, peer())
+    expect(exported.status()).toBe(200)
+    expect(vectcutNleExport).toHaveBeenCalledWith(body)
+    expect(JSON.parse(exported.text())).toMatchObject({ ok: true, format: 'edl' })
+  })
+
   it('requires an owner peer for the panel, API, and media without embedding credentials', async () => {
     const ctx = new Context()
     const routes: DramaRoute[] = []

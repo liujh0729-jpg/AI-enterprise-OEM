@@ -211,16 +211,11 @@ export function createElectronBuilderConfig(
         '**/dsh/node_modules/@aipdd/dsh-awbotdsh-api-link/bundled-extensions/**',
         '**/dsh/node_modules/@aipdd/dsh-awbotdsh-api-link/lib/bundled-extensions/**',
       ]
-      // 共享算力的证据签名 sidecar 是独立子进程脚本：必须落到真实磁盘路径再启动。
+      // 内置 ComfyUI 源码与随包 AIPDD CLI 要落到真实磁盘路径，不能只留在 asar 里。
       context.packager.config.asarUnpack = [
         ...context.packager.config.asarUnpack,
-        '**/dsh/node_modules/@aipdd/dsh-awbotdsh-local-compute/sidecar/**',
-      ]
-      // 内置 ComfyUI 源码要复制到可写数据目录并由 Python 读取，不能只留在 asar 里。
-      context.packager.config.asarUnpack = [
-        ...context.packager.config.asarUnpack,
-        '**/dsh/node_modules/@aipdd/dsh-awbotdsh-local-compute/comfyui/**',
-        '**/dsh/node_modules/@aipdd/dsh-awbotdsh-local-compute/cli/**',
+        '**/dsh/node_modules/@aipdd/dsh-awbotdsh-api-link/comfyui/**',
+        '**/dsh/node_modules/@aipdd/dsh-awbotdsh-api-link/cli/**',
       ]
       // 流程图 vendor 源码由纯 Node 的 Host 进程读取并动态导入，asar 内的路径它打不开。
       context.packager.config.asarUnpack = [

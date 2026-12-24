@@ -40,6 +40,11 @@
   hub.text['hub.nt.whUrl'] = { zh: '接收地址（Callback URL）', en: 'Callback URL' }
   hub.text['hub.nt.whSecret'] = { zh: '签名密钥（已配置时留空表示保留）', en: 'Signing secret (leave empty to keep)' }
   hub.text['hub.nt.whTimeout'] = { zh: '超时（秒）', en: 'Timeout (s)' }
+  hub.text['hub.nt.whDeleteTitle'] = { zh: '删除 Webhook 订阅', en: 'Delete webhook subscription' }
+  hub.text['hub.nt.whDeleteConfirm'] = { zh: '删除订阅「{name}」？删除后不再接收该回调。', en: 'Delete subscription "{name}"? It will stop receiving callbacks.' }
+  hub.text['hub.nt.clearConfirm'] = { zh: '清空全部推送记录？', en: 'Clear all delivery records?' }
+  hub.text['hub.nt.recordFilterAll'] = { zh: '结果筛选：全部', en: 'Filter: all' }
+  hub.text['hub.nt.eventFilterAll'] = { zh: '事件筛选：全部', en: 'Event: all' }
 
   function state (S) {
     if (!S.hubNotify) {
@@ -90,10 +95,13 @@
     if (!current.fields) current.fields = {}
     var fieldInput = function (key, label) {
       if (current.fields[key] === undefined) current.fields[key] = ''
+      var fieldId = 'notify-field-' + String(key || '').replace(/[^A-Za-z0-9_-]/g, '_')
       return h('div', { class: 'field' },
-        h('label', null, label),
+        h('label', { 'for': fieldId }, label),
         h('input', {
+          id: fieldId,
           type: /secret|token|key/i.test(key) ? 'password' : 'text',
+          'aria-label': label,
           value: current.fields[key],
           oninput: function (event) { current.fields[key] = event.target.value }
         }))
@@ -121,11 +129,11 @@
         ((kindInfo.fields || []).length ? kindInfo.fields : ['webhook', 'secret']).map(function (key) {
           return fieldInput(key, FIELD_LABELS[key] || key)
         }),
-        h('div', { class: 'field' }, h('label', null, t('hub.nt.note')), h('input', { type: 'text', value: current.note, oninput: function (event) { current.note = event.target.value } }))),
+        h('div', { class: 'field' }, h('label', { 'for': 'notify-field-note' }, t('hub.nt.note')), h('input', { id: 'notify-field-note', type: 'text', 'aria-label': t('hub.nt.note'), value: current.note, oninput: function (event) { current.note = event.target.value } }))),
       h('div', { class: 'field' },
         h('label', null, t('hub.nt.events')),
         h('div', { class: 'check-list' }, (data.events || []).map(function (item) {
-          var box = h('input', { type: 'checkbox', checked: current.events.indexOf(item.key) >= 0, onchange: function (event) {
+          var box = h('input', { type: 'checkbox', 'aria-label': item.label, checked: current.events.indexOf(item.key) >= 0, onchange: function (event) {
             var index = current.events.indexOf(item.key)
             if (event.target.checked && index < 0) current.events.push(item.key)
             if (!event.target.checked && index >= 0) current.events.splice(index, 1)
@@ -139,11 +147,24 @@
       current.shown ? h('pre', { class: 'excerpt' }, JSON.stringify({ kind: current.kind, events: current.events, note: current.note, fields: kindInfo.fields }, null, 2)) : null,
       h('h3', { class: 'section-title' }, t('hub.nt.records')),
       h('div', { class: 'toolbar' },
-        core.singleSelect([{ value: 'all', label: t('hub.nt.recordFilter') + '：全部' }, { value: 'ok', label: '成功' }, { value: 'fail', label: '失败' }], current.resultFilter, function (value) { current.resultFilter = value; core.render() }),
-        core.singleSelect([{ value: 'all', label: t('hub.nt.eventFilter') + '：全部' }].concat((data.events || []).map(function (item) { return { value: item.key, label: item.label } })), current.event, function (value) { current.event = value; core.render() }),
+        (function () {
+          var recordFilter = core.singleSelect([{ value: 'all', label: t('hub.nt.recordFilter') + '：全部' }, { value: 'ok', label: '成功' }, { value: 'fail', label: '失败' }], current.resultFilter, function (value) { current.resultFilter = value; core.render() })
+          recordFilter.setAttribute('aria-label', t('hub.nt.recordFilterAll'))
+          return recordFilter
+        })(),
+        (function () {
+          var eventFilter = core.singleSelect([{ value: 'all', label: t('hub.nt.eventFilter') + '：全部' }].concat((data.events || []).map(function (item) { return { value: item.key, label: item.label } })), current.event, function (value) { current.event = value; core.render() })
+          eventFilter.setAttribute('aria-label', t('hub.nt.eventFilterAll'))
+          return eventFilter
+        })(),
         h('div', { class: 'spacer' }),
         h('button', { class: 'btn small', onclick: function () { current.data = null; core.render() } }, t('hub.nt.refresh')),
-        h('button', { class: 'btn small danger', onclick: function () { core.api('hub/notify/clear', {}).then(function () { current.data = null; core.render() }).catch(function (error) { core.reportError(t('common.error'), error) }) } }, t('hub.nt.clear'))),
+        h('button', { class: 'btn small danger', onclick: function () {
+          core.confirmDialog(t('hub.nt.clear'), t('hub.nt.clearConfirm')).then(function (yes) {
+            if (!yes) return
+            core.api('hub/notify/clear', {}).then(function () { current.data = null; core.render() }).catch(function (error) { core.reportError(t('common.error'), error) })
+          })
+        } }, t('hub.nt.clear'))),
       pageRecords.length ? core.table([
         { title: t('hub.nt.colTime'), render: function (row) { return (row.at || '').slice(0, 19).replace('T', ' ') } },
         { title: t('hub.nt.colChannel'), key: 'channel' },
@@ -174,7 +195,12 @@
         } }, t('hub.nt.whAdd')),
         h('div', { class: 'spacer' }),
         h('button', { class: 'btn small', onclick: function () { current.data = null; core.render() } }, t('hub.nt.refresh')),
-        h('button', { class: 'btn small danger', onclick: function () { core.api('hub/notify/clear', {}).then(function () { current.data = null; core.render() }).catch(function (error) { core.reportError(t('common.error'), error) }) } }, t('hub.nt.clear'))),
+        h('button', { class: 'btn small danger', onclick: function () {
+          core.confirmDialog(t('hub.nt.clear'), t('hub.nt.clearConfirm')).then(function (yes) {
+            if (!yes) return
+            core.api('hub/notify/clear', {}).then(function () { current.data = null; core.render() }).catch(function (error) { core.reportError(t('common.error'), error) })
+          })
+        } }, t('hub.nt.clear'))),
       (data.webhooks || []).length ? core.table([
         { title: t('hub.nt.colChannel'), render: function (row) { return h('div', null, h('div', { class: 'cell-strong' }, row.name), h('div', { class: 'muted' }, row.url)) } },
         { title: t('hub.nt.events'), render: function (row) { return (row.events || []).map(function (key) { var hit = (data.events || []).find(function (item) { return item.key === key }); return hit ? hit.label : key }).join('、') || '全部' } },
@@ -186,7 +212,16 @@
               // 启用开关：用该行原字段回存并翻转 enabled。
               core.api('hub/notify/webhook/save', { id: row.id, name: row.name, url: row.url, events: row.events, secretRef: row.secretRef, enabled: !row.enabled }).then(function () { current.data = null; core.render() }).catch(function (error) { core.reportError(t('common.error'), error) })
             } }, row.enabled ? '停用' : '启用'),
-            h('button', { class: 'btn small danger', onclick: function () { core.api('hub/notify/webhook/delete', { id: row.id }).then(function () { current.data = null; core.render() }).catch(function (error) { core.reportError(t('common.error'), error) }) } }, t('common.delete')))
+            h('button', { class: 'btn small danger', onclick: function () {
+              core.confirmDialog(t('hub.nt.whDeleteTitle'), t('hub.nt.whDeleteConfirm', { name: row.name || ('#' + row.id) })).then(function (yes) {
+                if (!yes) return
+                core.api('hub/notify/webhook/delete', { id: row.id }).then(function () {
+                  core.toast(t('common.deleted'), 'ok')
+                  current.data = null
+                  core.render()
+                }).catch(function (error) { core.reportError(t('common.error'), error) })
+              })
+            } }, t('common.delete')))
         } }
       ], data.webhooks) : h('div', { class: 'muted' }, t('common.none'))
     )

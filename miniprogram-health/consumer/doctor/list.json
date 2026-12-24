@@ -1,6 +1,6 @@
 {
   "navigationBarTitleText": "医护团队",
   "enablePullDownRefresh": true,
-  "backgroundTextStyle": "dark",
+  "backgroundTextStyle": "@bgTextStyle",
   "usingComponents": {}
 }

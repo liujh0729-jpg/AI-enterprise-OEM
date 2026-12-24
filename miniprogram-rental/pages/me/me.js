@@ -49,9 +49,17 @@ Page({
   },
 
   logout() {
-    auth.logout();
-    this.setData({ profile: null });
-    wx.showToast({ title: "已退出", icon: "success" });
+    wx.showModal({
+      title: "退出登录",
+      content: "退出后需重新登录才能查看租单与使用顾客功能。确定退出登录？",
+      confirmText: "退出登录",
+      success: (res) => {
+        if (!res.confirm) return;
+        auth.logout();
+        this.setData({ profile: null });
+        wx.showToast({ title: "已退出登录", icon: "none" });
+      },
+    });
   },
 
   openStaff() {
@@ -59,9 +67,17 @@ Page({
   },
 
   unbindStaff() {
-    session.clearStaffToken();
-    this.setData({ staff: null });
-    wx.showToast({ title: "已解绑员工身份", icon: "success" });
+    wx.showModal({
+      title: "解绑员工身份",
+      content: "解绑后需重新绑定手机号与工号才能进入员工工作台。确定解绑？",
+      confirmText: "解绑",
+      success: (res) => {
+        if (!res.confirm) return;
+        session.clearStaffToken();
+        this.setData({ staff: null });
+        wx.showToast({ title: "已解绑员工身份", icon: "none" });
+      },
+    });
   },
 
   openDesk() {

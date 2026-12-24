@@ -3,7 +3,7 @@
 }
 
 .day-btn {
-  color: #3370ff;
+  color: var(--brand, #3370ff);
   font-size: 26rpx;
   padding: 8rpx 12rpx;
 }
@@ -27,8 +27,8 @@
   margin: 24rpx;
   padding: 16rpx;
   border-radius: 12rpx;
-  background: #fdecec;
-  color: #c62828;
+  background: var(--danger-soft, #fdecec);
+  color: var(--danger, #e5484d);
   font-size: 24rpx;
   line-height: 1.6;
 }
@@ -51,13 +51,13 @@
 }
 
 .slot-free {
-  background: #eaf6ee;
-  color: #1f9d55;
+  background: var(--success-soft, #eaf6ee);
+  color: var(--success-text, #1f9d55);
 }
 
 .slot-busy {
-  background: #f4f5f7;
-  color: #8a8f99;
+  background: var(--bg-subtle, #f4f5f7);
+  color: var(--text-muted, #8a8f99);
 }
 
 .slot-label {
@@ -72,7 +72,7 @@
   margin-top: 16rpx;
   padding: 16rpx;
   border-radius: 12rpx;
-  background: #f7f9ff;
+  background: var(--brand-soft, #f7f9ff);
 }
 
 .order-time {
@@ -88,8 +88,8 @@
 .badge {
   padding: 4rpx 12rpx;
   border-radius: 16rpx;
-  background: #eef3ff;
-  color: #3370ff;
+  background: var(--brand-soft, #eef3ff);
+  color: var(--brand, #3370ff);
   font-size: 22rpx;
 }
 
@@ -98,11 +98,11 @@
   justify-content: space-between;
   margin-top: 14rpx;
   padding: 12rpx 0;
-  border-bottom: 1rpx solid #eef0f3;
+  border-bottom: 1rpx solid var(--divider, #eef0f3);
   font-size: 27rpx;
 }
 
 .action {
-  color: #3370ff;
+  color: var(--brand, #3370ff);
   font-size: 26rpx;
 }

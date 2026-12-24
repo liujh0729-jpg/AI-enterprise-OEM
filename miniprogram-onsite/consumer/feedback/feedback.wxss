@@ -24,7 +24,7 @@
   width: 160rpx;
   height: 160rpx;
   border-radius: 12rpx;
-  background: #f0f1f5;
+  background: var(--bg-subtle, #f0f1f5);
 }
 
 .history-image {
@@ -32,7 +32,7 @@
   height: 140rpx;
   margin: 12rpx 12rpx 0 0;
   border-radius: 12rpx;
-  background: #f0f1f5;
+  background: var(--bg-subtle, #f0f1f5);
 }
 
 .image-remove {
@@ -41,8 +41,8 @@
   bottom: 8rpx;
   padding: 2rpx 10rpx;
   border-radius: 8rpx;
-  background: rgba(0, 0, 0, 0.55);
-  color: #fff;
+  background: var(--mask, rgba(0, 0, 0, 0.55));
+  color: var(--text-inverse, #fff);
   font-size: 20rpx;
 }
 
@@ -51,8 +51,8 @@
   height: 160rpx;
   line-height: 160rpx;
   text-align: center;
-  border: 1rpx dashed #dcdfe6;
+  border: 1rpx dashed var(--border, #dcdfe6);
   border-radius: 12rpx;
-  color: #8a8f99;
+  color: var(--text-muted, #8a8f99);
   font-size: 24rpx;
 }

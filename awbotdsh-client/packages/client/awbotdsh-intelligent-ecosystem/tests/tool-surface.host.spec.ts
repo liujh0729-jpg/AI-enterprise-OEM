@@ -73,6 +73,9 @@ const DEFERRED = new Set([
   // 日常办公：13 个工具全部延迟，避免常驻挤占上下文。
   'daily_tender_search', 'daily_tender_sources', 'daily_tender_save',
   'daily_bid_project_create', 'daily_bid_outline', 'daily_bid_section_generate', 'daily_bid_generate_all',
+  'daily_tender_match', 'daily_tender_review_create', 'daily_tender_review_analyze', 'daily_tender_review_export',
+  'daily_tender_profile_infer', 'daily_tender_company_overview', 'daily_tender_subscription', 'daily_tender_review_diff',
+  'daily_bid_review', 'daily_bid_review_export',
   'daily_ppt_project_create',
   'daily_ppt_slide_add', 'daily_ppt_slide_move', 'daily_ppt_slide_remove', 'daily_ppt_slide_update',
   'daily_word_project_create',
@@ -86,11 +89,12 @@ const DEFERRED = new Set([
   'daily_mindmap_apply', 'daily_mindmap_outline_save', 'daily_mindmap_export', 'daily_mindmap_import',
   'daily_flowchart_list', 'daily_flowchart_get', 'daily_flowchart_create', 'daily_flowchart_update',
   'daily_flowchart_apply', 'daily_flowchart_export',
+  'daily_flowchart_remove', 'daily_flowchart_replace',
   'daily_prototype_list', 'daily_prototype_get', 'daily_prototype_create', 'daily_prototype_import',
   'daily_prototype_update', 'daily_prototype_apply', 'daily_prototype_text_patch', 'daily_prototype_export', 'daily_prototype_generate_image',
   'daily_code_project', 'daily_code_doctor', 'daily_code_scripts', 'daily_code_open', 'daily_code_git',
   'daily_code_stop', 'daily_code_log', 'daily_code_preview', 'daily_code_artifacts', 'daily_code_package',
-  'daily_code_wechat', 'daily_code_android', 'daily_code_ios', 'daily_word_block_update', 'daily_word_apply', 'daily_word_generate', 'daily_word_import', 'daily_ppt_apply', 'daily_ppt_generate', 'daily_prototype_design',
+  'daily_code_wechat', 'daily_code_android', 'daily_code_ios', 'daily_code_self_heal', 'daily_word_block_update', 'daily_word_apply', 'daily_word_generate', 'daily_word_import', 'daily_ppt_apply', 'daily_ppt_generate', 'daily_prototype_design',
   // 编程卡片：13 个工具全部延迟，避免常驻挤占上下文。
   'daily_code_project', 'daily_code_doctor', 'daily_code_scripts', 'daily_code_open', 'daily_code_git',
   'daily_code_run', 'daily_code_stop', 'daily_code_log', 'daily_code_preview', 'daily_code_artifacts',
@@ -120,12 +124,12 @@ const DEFERRED = new Set([
   'daily_word_check', 'daily_word_format', 'daily_word_less_ai_tone', 'daily_excel_check', 'daily_ppt_check', 'daily_ppt_fix',
   'daily_word_toc', 'daily_word_comment', 'daily_word_revisions', 'daily_word_properties', 'daily_word_mail_merge', 'daily_pdf_to_office', 'daily_office_search', 'daily_office_ask', 'daily_code_superpowers',
   'daily_excel_audit', 'daily_word_insights', 'daily_word_diff', 'daily_ppt_outline', 'daily_pdf_text_diff',
-  'daily_collection_rule_validate', 'daily_diagram_render', 'daily_flowchart_from_mermaid', 'daily_journal_calendar',
+  'daily_collection_rule_validate', 'daily_diagram_render', 'daily_flowchart_from_mermaid', 'daily_flowchart_from_structure', 'daily_flowchart_check_text', 'daily_journal_calendar',
   'daily_mermaid_diagrams', 'daily_mindmap_from_mermaid', 'daily_pdf_outline', 'daily_quick_search',
-  'daily_subtitle_convert', 'daily_pdf_fill_form', 'daily_pdf_ocr', 'daily_office_merge', 'daily_word_footnote', 'daily_word_bookmark',
+  'daily_subtitle_convert', 'daily_novel', 'daily_writer', 'daily_gongwen_layout', 'daily_gongwen_apply', 'daily_sensitive_preview', 'daily_summarize', 'daily_pdf_fill_form', 'daily_pdf_ocr', 'daily_pdf_edit_text', 'daily_office_merge', 'daily_word_footnote', 'daily_word_bookmark',
   'daily_presentation_from_outline', 'daily_prototype_library',
   'daily_excel_validation', 'daily_excel_filter', 'daily_excel_chart', 'daily_excel_pivot', 'daily_excel_comment',
-  'daily_ppt_master', 'daily_ppt_chart', 'daily_ppt_animation',
+  'daily_ppt_master', 'daily_ppt_chart', 'daily_ppt_animation', 'daily_ppt_style_import',
   'daily_presentation_create', 'daily_presentation_frame_add', 'daily_presentation_check',
   'daily_presentation_frame_move', 'daily_presentation_frame_remove', 'daily_presentation_frame_update',
   'daily_presentation_remove', 'daily_presentation_update',
@@ -134,7 +138,7 @@ const DEFERRED = new Set([
 describe('registered tool surface', () => {
   it('registers uniquely named tools', () => {
     const names = registeredSurface().map(tool => tool.name)
-    expect(names).toHaveLength(217)
+    expect(names).toHaveLength(240)
     expect(new Set(names).size).toBe(names.length)
   })
 

@@ -126,7 +126,11 @@ export function focus(state: OrbitState, point: Vec3, radius = 0): OrbitState {
   return {
     ...state,
     target: point,
-    distance: clamp(Math.max(radius * 3, NAVIGATION_DEFAULTS.minDistance), NAVIGATION_DEFAULTS.minDistance, NAVIGATION_DEFAULTS.maxDistance),
+    distance: clamp(
+      Math.max(radius * 3, NAVIGATION_DEFAULTS.minDistance),
+      NAVIGATION_DEFAULTS.minDistance,
+      NAVIGATION_DEFAULTS.maxDistance,
+    ),
   }
 }
 
@@ -151,6 +155,65 @@ export function viewDirection(state: OrbitState, view: StandardView): OrbitState
 /** 正视图（小键盘 1）与顶视图（小键盘 7）的常用入口。 */
 export const frontView = (state: OrbitState): OrbitState => viewDirection(state, 'front')
 export const topView = (state: OrbitState): OrbitState => viewDirection(state, 'top')
+
+/** 视口工具条上的标准视角预设（顺序即按钮顺序）。 */
+export const VIEW_PRESETS: readonly { readonly id: StandardView; readonly labelZh: string; readonly labelEn: string }[] = [
+  { id: 'front', labelZh: '正视图', labelEn: 'Front' },
+  { id: 'back', labelZh: '后视图', labelEn: 'Back' },
+  { id: 'left', labelZh: '左视图', labelEn: 'Left' },
+  { id: 'right', labelZh: '右视图', labelEn: 'Right' },
+  { id: 'top', labelZh: '顶视图', labelEn: 'Top' },
+  { id: 'bottom', labelZh: '底视图', labelEn: 'Bottom' },
+]
+
+/** 默认观察状态：目标在人体中部，斜前方 3/4 视角。 */
+export const DEFAULT_ORBIT_VIEW: OrbitState = { target: [0, 1, 0], azimuth: 0.7, elevation: 0.45, distance: 8 }
+
+/** 多视图布局：单视图、双视图（正视图 + 右视图）、四视图（正/右/顶/3D 透视）。 */
+export type ViewportLayoutId = 'single' | 'dual' | 'quad'
+
+/** 多视图布局定义：每个格子对应一个标准视角或自由透视视角。 */
+export const VIEWPORT_LAYOUTS: readonly {
+  readonly id: ViewportLayoutId
+  readonly labelZh: string
+  readonly labelEn: string
+  readonly views: readonly (StandardView | 'perspective')[]
+}[] = [
+  { id: 'single', labelZh: '单视图', labelEn: 'Single view', views: ['perspective'] },
+  { id: 'dual', labelZh: '双视图', labelEn: 'Dual view', views: ['front', 'right'] },
+  { id: 'quad', labelZh: '四视图', labelEn: 'Quad view', views: ['front', 'right', 'top', 'perspective'] },
+]
+
+/** 取某个布局的默认视角列表。 */
+export function layoutViews(layout: ViewportLayoutId): readonly (StandardView | 'perspective')[] {
+  const found = VIEWPORT_LAYOUTS.find(item => item.id === layout)
+  return found === undefined ? ['perspective'] : found.views
+}
+
+/** 每个格子的初始 OrbitState：perspective 用默认斜前方视角，标准视图按方向摆位。 */
+export function initialViewFor(view: StandardView | 'perspective'): OrbitState {
+  if (view === 'perspective') return DEFAULT_ORBIT_VIEW
+  return viewDirection(DEFAULT_ORBIT_VIEW, view)
+}
+
+/** 按固定倍率缩放视口（工具条 +/− 按钮）：zoomIn 为 true 时拉近。 */
+export function zoomStep(
+  state: OrbitState,
+  zoomIn: boolean,
+  factor = 0.8,
+): OrbitState {
+  const next = state.distance * (zoomIn ? factor : 1 / factor)
+  return {
+    ...state,
+    distance: clamp(next, NAVIGATION_DEFAULTS.minDistance, NAVIGATION_DEFAULTS.maxDistance),
+  }
+}
+
+/** 重置观察状态到某预设视角的默认距离与目标。 */
+export function resetViewState(state: OrbitState, view: StandardView): OrbitState {
+  const angles = viewDirection(DEFAULT_ORBIT_VIEW, view)
+  return { ...angles, target: state.target }
+}
 
 /**
  * 局部视图：以选中集合的包围盒中心为目标、包围球半径为距离。

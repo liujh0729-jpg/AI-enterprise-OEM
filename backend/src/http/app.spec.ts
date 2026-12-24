@@ -148,6 +148,35 @@ describe('Hono routing and session boundary', () => {
   it('disables local account sign-in by default', async () => {
     expect((await app.request('/api/dev/accounts')).status).toBe(404);
   });
+  it('rejects non-admin access to the admin app-issues list and dispatches the handler', async () => {
+    const page = jest.spyOn(services.controllers.appIssuesController, 'page');
+    const denied = await app.request(
+      '/api/backend/enterprise/admin/app-issues?category=all',
+      { headers: { authorization: `Bearer ${token()}` } },
+    );
+    expect(denied.status).toBe(403);
+    expect(await denied.json()).toMatchObject({
+      code: 20002,
+      message: '需要平台管理员',
+    });
+    expect(page).toHaveBeenCalledTimes(1);
+
+    page.mockResolvedValue({
+      items: [],
+      total: 0,
+      page: 1,
+      pageSize: 20,
+    });
+    const allowed = await app.request(
+      '/api/backend/enterprise/admin/app-issues',
+      { headers: { authorization: `Bearer ${token()}` } },
+    );
+    expect(allowed.status).toBe(200);
+    expect(await allowed.json()).toMatchObject({
+      code: 0,
+      data: { items: [], total: 0, page: 1, pageSize: 20 },
+    });
+  });
   it('documents every route exactly once and does not expose credentials', async () => {
     const r = await app.request('/api/openapi.json');
     expect(r.status).toBe(200);

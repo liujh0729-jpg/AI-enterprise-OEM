@@ -5,7 +5,7 @@
 
 .link {
   margin-top: 20rpx;
-  color: #3370ff;
+  color: var(--brand, #3370ff);
   font-size: 26rpx;
 }
 
@@ -13,12 +13,12 @@
   display: flex;
   align-items: center;
   padding: 20rpx 0;
-  border-bottom: 1rpx solid #eef0f3;
+  border-bottom: 1rpx solid var(--divider, #eef0f3);
 }
 
 .label {
   width: 160rpx;
-  color: #4e5969;
+  color: var(--text-secondary, #4e5969);
 }
 
 .input {
@@ -28,7 +28,7 @@
 
 .error {
   margin-top: 20rpx;
-  color: #f53f3f;
+  color: var(--danger, #e5484d);
   font-size: 26rpx;
   line-height: 1.5;
 }

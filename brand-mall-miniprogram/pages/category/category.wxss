@@ -7,15 +7,15 @@
 
 .search-bar {
   padding: 16rpx 24rpx;
-  background: #fff;
+  background: var(--bg-card, #fff);
 }
 
 .search-box {
   height: 72rpx;
   line-height: 72rpx;
   border-radius: 36rpx;
-  background: #f7f8fa;
-  color: #9aa0aa;
+  background: var(--bg-soft, #f7f8fa);
+  color: var(--text-muted, #9aa0aa);
   font-size: 26rpx;
   padding: 0 24rpx;
 }
@@ -29,34 +29,34 @@
 
 .side {
   width: 200rpx;
-  background: #f7f8fa;
+  background: var(--bg-soft, #f7f8fa);
   height: 100%;
 }
 
 .side-item {
   padding: 30rpx 16rpx;
   font-size: 26rpx;
-  color: #4d5159;
+  color: var(--text-secondary, #4d5159);
   text-align: center;
 }
 
 .side-item.on {
-  background: #fff;
-  color: #fa3534;
+  background: var(--bg-card, #fff);
+  color: var(--brand, #fa3534);
   font-weight: 600;
 }
 
 .side-empty {
   padding: 40rpx 16rpx;
   font-size: 22rpx;
-  color: #adb2bb;
+  color: var(--text-placeholder, #adb2bb);
   text-align: center;
 }
 
 .main {
   flex: 1;
   min-width: 0;
-  background: #fff;
+  background: var(--bg-card, #fff);
   height: 100%;
   padding: 16rpx 24rpx;
   box-sizing: border-box;
@@ -71,28 +71,28 @@
 .sub-chip {
   padding: 8rpx 22rpx;
   border-radius: 999rpx;
-  background: #f2f3f5;
-  color: #4d5159;
+  background: var(--bg-subtle, #f2f3f5);
+  color: var(--text-secondary, #4d5159);
   font-size: 24rpx;
   margin: 0 12rpx 12rpx 0;
 }
 
 .sub-chip.on {
-  background: rgba(250, 53, 52, 0.1);
-  color: #fa3534;
+  background: var(--brand-soft, rgba(250, 53, 52, 0.1));
+  color: var(--brand, #fa3534);
 }
 
 .goods {
   display: flex;
   padding: 20rpx 0;
-  border-bottom: 1rpx solid #eaecef;
+  border-bottom: 1rpx solid var(--border, #eaecef);
 }
 
 .pic {
   width: 160rpx;
   height: 160rpx;
   border-radius: 12rpx;
-  background: #f4f5f7;
+  background: var(--bg-placeholder, #f4f5f7);
   flex-shrink: 0;
 }
 
@@ -108,12 +108,12 @@
 .name {
   font-size: 28rpx;
   line-height: 40rpx;
-  color: #1f1f1f;
+  color: var(--text-primary, #1f1f1f);
 }
 
 .sub {
   font-size: 22rpx;
-  color: #9aa0aa;
+  color: var(--text-muted, #9aa0aa);
   margin-top: 4rpx;
 }
 
@@ -124,26 +124,26 @@
 }
 
 .price {
-  color: #fa3534;
+  color: var(--brand, #fa3534);
   font-size: 30rpx;
   font-weight: 600;
 }
 
 .sales {
-  color: #b0b5bd;
+  color: var(--text-placeholder, #b0b5bd);
   font-size: 22rpx;
 }
 
 .empty {
   padding: 100rpx 0;
   text-align: center;
-  color: #8a8f99;
+  color: var(--text-muted, #8a8f99);
   font-size: 24rpx;
 }
 
 .loading {
   padding: 24rpx 0;
   text-align: center;
-  color: #adb2bb;
+  color: var(--text-placeholder, #adb2bb);
   font-size: 22rpx;
 }

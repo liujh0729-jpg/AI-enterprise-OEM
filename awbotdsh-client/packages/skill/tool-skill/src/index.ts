@@ -347,7 +347,7 @@ function incompleteCatalogNotice(): string {
  * no escapable character.
  */
 function renderCatalogEntries(entries: SkillCatalogSource['entries']): string[] {
-  return entries.map(entry => `- \`${entry.name}\`: ${escapeText(entry.description)}`)
+  return entries.map(entry => `- \`${escapeText(entry.name)}\`: ${escapeText(entry.description)}`)
 }
 
 /**

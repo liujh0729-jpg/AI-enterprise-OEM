@@ -117,7 +117,7 @@ Page({
           .cancelOrder(this.data.id)
           .then((order) => {
             this.apply(order);
-            wx.showToast({ title: "已取消", icon: "success" });
+            wx.showToast({ title: "已取消", icon: "none" });
           })
           .catch((error) => wx.showToast({ title: (error && error.message) || "取消失败", icon: "none" }));
       },

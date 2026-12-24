@@ -102,6 +102,7 @@ export const MODEL_KIND_LABEL: Record<ToolMediaKind, string> = {
   embedding: '向量',
   enhance: '超清',
   repair: '分镜修复',
+  threeD: '3D 模型',
 }
 
 /**
@@ -117,13 +118,13 @@ export function missingModelError(kind: ToolMediaKind): string {
 }
 
 /** Every media capability, in picker order. */
-export const MEDIA_KINDS: readonly MediaKind[] = ['image', 'video', 'audio', 'music', 'asr', 'vision', 'embedding', 'enhance']
+export const MEDIA_KINDS: readonly MediaKind[] = ['image', 'video', 'audio', 'music', 'asr', 'vision', 'embedding', 'enhance', 'threeD']
 
 /** Media pickers grouped by capability; every picker list is present, even when empty. */
 export type MediaLists = Record<MediaKind, ToolModelOption[]>
 
 function emptyMedia(): MediaLists {
-  return { image: [], video: [], audio: [], music: [], asr: [], vision: [], embedding: [], enhance: [] }
+  return { image: [], video: [], audio: [], music: [], asr: [], vision: [], embedding: [], enhance: [], threeD: [] }
 }
 
 /**
@@ -169,6 +170,8 @@ export function classifyModelId(id: string): MediaKind | 'text' | undefined {
   if (/embed/i.test(id)) return 'embedding'
   // Super-resolution/enhancement models may be image or video based, so classify them before media.
   if (/upscale|super[-_ ]?res|enhance|martencode|topaz|seedvr|esrgan/i.test(id)) return 'enhance'
+  // 3D 生成模型（如 Hy3D / Hunyuan3D / Tripo / Meshy）在图片、视频之前归类，避免含 "3d" 的图片名误判。
+  if (/hy3d|hunyuan3d|tripo|meshy|trellis|rodin|sf3d|stable[-_ ]?fast[-_ ]?3d|image[-_ ]?to[-_ ]?3d/i.test(id)) return 'threeD'
   if (/whisper|transcrib|\basr\b/i.test(id)) return 'asr'
   if (/image|dall|flux|seedream|imagen|t2i/i.test(id)) return 'image'
   if (/video|veo|sora|kling|seedance|t2v|i2v/i.test(id)) return 'video'
@@ -444,7 +447,7 @@ export type ModelCategory = CapabilityKind | 'repair'
  * (image/video/audio/music/text/vision/repair/embedding/enhance) plus `asr`.
  * `other` is absent by design.
  */
-const MODEL_CATEGORIES: readonly ModelCategory[] = ['image', 'video', 'audio', 'music', 'text', 'vision', 'repair', 'embedding', 'enhance', 'asr']
+const MODEL_CATEGORIES: readonly ModelCategory[] = ['image', 'video', 'audio', 'music', 'text', 'vision', 'repair', 'embedding', 'enhance', 'threeD', 'asr']
 
 /**
  * Categories the platform model settings publishes a default for.
@@ -558,6 +561,7 @@ export function creationDefaultOf(settings: DramaSettings, kind: ModelDefaultKin
   if (kind === 'music') return settings.musicModel.trim()
   if (kind === 'embedding') return settings.embeddingModel.trim()
   if (kind === 'enhance') return settings.enhanceModel.trim()
+  if (kind === 'threeD') return settings.model3dModel.trim()
   // 字幕识别没有创作专属默认，只能跟随宿主目录。
   return ''
 }

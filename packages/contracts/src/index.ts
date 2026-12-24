@@ -124,6 +124,7 @@ export * from "./mail";
 export * from "./mail-providers";
 export * from "./notifications";
 export * from "./feedback";
+export * from "./app-issues";
 export * from "./org-staff";
 export * from "./service-desk";
 export * from "./livecode";

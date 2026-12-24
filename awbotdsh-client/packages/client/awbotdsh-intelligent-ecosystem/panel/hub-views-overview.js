@@ -12,7 +12,6 @@
 
   hub.text['hub.ov.title'] = { zh: '指挥概览', en: 'Command overview' }
   hub.text['hub.ov.desc'] = { zh: '跨平台查看账号健康态势、高赞内容快览与今日发布排期。', en: 'Cross-platform account health, top content and today\'s schedule.' }
-  hub.text['hub.ov.announce'] = { zh: '公告', en: 'Announcements' }
   hub.text['hub.ov.refresh'] = { zh: '刷新当前页面', en: 'Refresh' }
   hub.text['hub.ov.massPublish'] = { zh: '矩阵多号群发', en: 'Matrix publish' }
   hub.text['hub.ov.dashboard'] = { zh: '全平台全局大盘', en: 'Global dashboard' }
@@ -42,7 +41,7 @@
   hub.text['hub.ov.empty'] = { zh: '还没有接入账号：去「账号矩阵」登录第一个平台账号。', en: 'No account yet: sign in one under Account matrix.' }
 
   function state (S) {
-    if (!S.hubOverview) S.hubOverview = { data: null, error: '' }
+    if (!S.hubOverview) S.hubOverview = { data: null, error: '', platform: '' }
     return S.hubOverview
   }
 
@@ -51,8 +50,14 @@
     var h = core.h
     var t = core.t
     var current = state(core.S)
+    var platform = (ctx && ctx.platform && ctx.platform !== 'all') ? ctx.platform : ''
+    if (current.platform !== platform) {
+      current.platform = platform
+      current.data = null
+      current.error = ''
+    }
     if (!current.data && !current.error) {
-      core.api('hub/overview').then(function (data) {
+      core.api('hub/overview' + (platform ? '?platform=' + encodeURIComponent(platform) : '')).then(function (data) {
         current.data = data
         core.render()
       }).catch(function (error) {
@@ -64,7 +69,7 @@
       return h('div', { class: 'notice' }, t('common.loading'))
     }
     var data = current.data
-    var go = function (nav) { core.S.hub.nav = nav; core.render() }
+    var go = function (nav) { core.setHubNav(nav) }
     var balcony = core.S.hub.balcony
     var platforms = data.platforms || []
     var shown = balcony ? platforms : platforms.filter(function (row) { return row.online || row.fans || row.monitors })
@@ -72,8 +77,7 @@
       h('div', { class: 'toolbar' },
         h('h2', { style: 'margin:0' }, t('hub.ov.title')),
         h('div', { class: 'spacer' }),
-        h('button', { class: 'btn', onclick: function () { core.toast(t('hub.ov.announce'), 'ok') } }, t('hub.ov.announce')),
-        h('button', { class: 'btn', onclick: function () { current.data = null; current.error = ''; core.render() } }, t('hub.ov.refresh')),
+        h('button', { class: 'btn', onclick: function () { current.data = null; current.error = ''; current.platform = platform; core.render() } }, t('hub.ov.refresh')),
         h('button', { class: 'btn primary', onclick: function () { go('publish') } }, t('hub.ov.massPublish'))),
       h('p', { class: 'muted', style: 'margin:0 0 10px' }, t('hub.ov.desc')),
       h('div', { class: 'tabs' },
@@ -106,7 +110,12 @@
           h('div', { class: 'spacer' }),
           h('span', { class: 'muted' }, t('hub.ov.platformHint'))),
         shown.length ? h('div', { class: 'grid', style: 'grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px;margin-top:10px' }, shown.map(function (row) {
-          return h('article', { class: 'panel', style: 'cursor:pointer', onclick: function () { core.S.hub.platform = row.key; go('accounts') } },
+          return h('article', { class: 'panel', style: 'cursor:pointer', onclick: function () {
+            core.setHubPlatform(row.key)
+            // 跳转账号矩阵时同步它的页内平台筛选，直达该平台账号列表。
+            if (core.S.hubAccounts) core.S.hubAccounts.platform = row.key
+            go('accounts')
+          } },
             h('div', { class: 'toolbar', style: 'margin:0' },
               h('strong', { style: 'color:' + (row.color || '#999') }, row.label || row.key),
               h('div', { class: 'spacer' }),

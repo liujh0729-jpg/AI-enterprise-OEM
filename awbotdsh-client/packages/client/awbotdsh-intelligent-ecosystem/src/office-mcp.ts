@@ -174,6 +174,50 @@ export async function callOfficeMcpTool (daily: DailyService, name: string, args
         base64: typeof args.base64 === 'string' ? args.base64 : '',
       } as never)
     }
+    case 'office_diagram_create': {
+      const kind = text(args.kind)
+      const title = text(args.title) || '架构图'
+      const groups = (
+        value: unknown,
+      ): Array<{ name: string; items: Array<{ label: string; detail?: string; id?: string }>; color?: string }> => {
+        if (!Array.isArray(value)) return []
+        return value.flatMap((group) => {
+          if (!group || typeof group !== 'object') return []
+          const raw = group as Record<string, unknown>
+          const items = (Array.isArray(raw.items) ? raw.items : []).flatMap((item) => {
+            if (typeof item === 'string') return [{ label: item }]
+            if (!item || typeof item !== 'object') return []
+            const cell = item as Record<string, unknown>
+            const label = text(cell.label) || text(cell.name)
+            return label
+              ? [{ label, ...(text(cell.detail) ? { detail: text(cell.detail) } : {}), ...(text(cell.id) ? { id: text(cell.id) } : {}) }]
+              : []
+          })
+          return [{ name: text(raw.name) || '分组', items, ...(text(raw.color) ? { color: text(raw.color) } : {}) }]
+        })
+      }
+      const links = Array.isArray(args.links)
+        ? args.links.flatMap((link) => {
+          if (!link || typeof link !== 'object') return []
+          const raw = link as Record<string, unknown>
+          const from = text(raw.from)
+          const to = text(raw.to)
+          return from && to ? [{ from, to, ...(text(raw.label) ? { label: text(raw.label) } : {}) }] : []
+        })
+        : []
+      const input = kind === 'matrix'
+        ? {
+          kind: 'matrix' as const, title,
+          columns: Array.isArray(args.columns) ? args.columns.flatMap(item => typeof item === 'string' ? [item] : []) : [],
+          rows: Array.isArray(args.rows) ? args.rows.flatMap(row => row && typeof row === 'object'
+            ? [{ name: text((row as Record<string, unknown>).name), cells: Array.isArray((row as Record<string, unknown>).cells) ? ((row as Record<string, unknown>).cells as unknown[]).flatMap(cell => typeof cell === 'string' ? [cell] : []) : [] }]
+            : []) : [],
+        }
+        : kind === 'layered'
+          ? { kind: 'layered' as const, title, layers: groups(args.layers), links }
+          : { kind: 'swimlane' as const, title, lanes: groups(args.lanes), links }
+      return await daily.flowchart.createStructured(input)
+    }
     case 'office_search':
       return await daily.searchOffice({
         query: text(args.query),
@@ -191,32 +235,104 @@ export async function callOfficeMcpTool (daily: DailyService, name: string, args
     case 'office_word_diff': return daily.diffWord(num(args.beforeId), num(args.afterId))
     case 'office_ppt_outline':
       return args.action === 'import' ? daily.pptOutlineImport(text(args.markdown)) : daily.pptOutline(num(args.id))
+    case 'office_ppt_style': {
+      if (args.action === 'list') return daily.ppt.styles()
+      if (args.action === 'remove') return await daily.ppt.removeStyle(text(args.id))
+      const base64 = text(args.base64)
+      if (!base64) throw new Error('导入风格需要 base64 编码的 .pptx 内容')
+      return await daily.ppt.importStyleFromPptx({
+        bytes: new Uint8Array(Buffer.from(base64, 'base64')),
+        name: args.name,
+        ...(typeof args.filename === 'string' ? { filename: args.filename } : {}),
+      })
+    }
     case 'office_pdf_text_diff':
       return await daily.diffPdf(num(args.id), num(args.otherId), {
         maxEntries: num(args.maxEntries) || 500,
         ignoreWhitespace: args.ignoreWhitespace !== false,
       })
     case 'office_text_cleanup':
-      return daily.cleanOfficeText(text(args.text), record(args.options) as never)
+      return daily.cleanOfficeText(text(args.text), record(args.options))
     case 'office_key_points':
       return daily.officeKeyPoints(text(args.text), num(args.limit) || 10)
-    case 'office_table_tools':
+    case 'office_table_tools': {
+      const format = text(args.format)
+      const action = text(args.action)
+      const output = text(args.output)
       return daily.officeTableAction({
         text: text(args.text),
-        format: text(args.format) as never || 'auto',
-        action: (text(args.action) || 'stats') as never,
-        output: text(args.output) as never,
+        format: format === 'csv' || format === 'tsv' || format === 'markdown' ? format : 'auto',
+        action: action === 'dedupe' || action === 'transpose' || action === 'filter' ? action : 'stats',
+        ...(output === 'csv' || output === 'tsv' || output === 'markdown' ? { output } : {}),
         query: text(args.query),
         column: num(args.column),
       })
-    case 'office_subtitle_convert':
-      return daily.convertSubtitleText(text(args.text), (text(args.to) || 'srt') as never, text(args.from) as never || undefined)
+    }
+    case 'office_subtitle_convert': {
+      const to = text(args.to)
+      const from = text(args.from)
+      return daily.convertSubtitleText(
+        text(args.text),
+        to === 'vtt' ? 'vtt' : to === 'ass' ? 'ass' : 'srt',
+        from === 'vtt' ? 'vtt' : from === 'ass' ? 'ass' : from === 'srt' ? 'srt' : undefined,
+      )
+    }
+    case 'office_novel':
+      return await daily.novel({
+        action: args.action === 'plan' ? 'plan' : args.action === 'prompt' ? 'prompt' : args.action === 'import' ? 'import' : 'check',
+        gene: record({
+          emotion: args.emotion, genre: args.genre, lead: args.lead,
+          twist: args.twist, conflict: args.conflict, targetWords: args.targetWords,
+        }),
+        chapter: num(args.chapter),
+        outline: text(args.outline),
+        previousTail: text(args.previousTail),
+        markdown: text(args.markdown),
+        title: text(args.title),
+        wordId: num(args.wordId),
+        preset: text(args.preset),
+      })
+    case 'office_gongwen_layout': return daily.gongwenLayout(num(args.id))
+    case 'office_gongwen_apply': return daily.applyGongwen(num(args.id))
+    case 'office_sensitive_preview': return daily.sensitivePreview(text(args.text))
+    case 'office_summarize': {
+      const request = {
+        text: text(args.text),
+        ...(text(args.format) ? { format: text(args.format) as never } : {}),
+        ...(num(args.length) ? { length: num(args.length) } : {}),
+        ...(text(args.language) ? { language: text(args.language) } : {}),
+        ...(text(args.focus) ? { focus: text(args.focus) } : {}),
+      }
+      return args.plan === true ? daily.summaryPlan(request) : await daily.summarize(request)
+    }
     case 'office_merge': {
       const id = num(args.id)
       const otherId = num(args.otherId)
       if (args.kind === 'word') return await daily.word.appendDocument(id, otherId)
       if (args.kind === 'excel') return await daily.excel.appendWorkbook(id, otherId)
       return await daily.ppt.appendDeck(id, otherId)
+    }
+    case 'office_writer': {
+      const action = text(args.action)
+      if (action === 'novel-bible') return daily.novel({ action: 'bible', title: text(args.title) })
+      if (action === 'novel-volume') {
+        return daily.novel({ action: 'volume', volume: num(args.volume) || 1, from: num(args.from) || 1, to: num(args.to) || 10 })
+      }
+      if (action === 'novel-review') {
+        return daily.novel({
+          action: 'review', outline: text(args.outline), markdown: text(args.markdown),
+          ...(text(args.preset) === 'male' ? { preset: 'male' } : {}),
+        })
+      }
+      if (action === 'article-review') return daily.reviewArticleDraft(text(args.title), text(args.body))
+      if (action === 'article-prompt') return daily.articleWritingPrompt(text(args.topic), text(args.angle))
+      if (action === 'legal-templates') return daily.lawsuit({ action: 'templates' })
+      if (action === 'legal-draft') {
+        return daily.lawsuit({
+          action: 'draft', details: record(args.details), cause: text(args.cause), description: text(args.description),
+        })
+      }
+      return daily.academicFigure(record(args.figure) as never)
     }
     case 'office_word_footnote':
       return await daily.word.addFootnote(num(args.id), { text: args.text, index: args.index, author: args.author })
@@ -336,13 +452,26 @@ async function callPdfTool (daily: DailyService, args: Record<string, unknown>):
     case 'fill_form': {
       const values = record(args.values)
       const fields: Record<string, string> = {}
-      for (const [key, value] of Object.entries(values)) fields[key] = typeof value === 'string' ? value : String(value ?? '')
+      for (const [key, value] of Object.entries(values)) {
+        fields[key] = typeof value === 'string' ? value : typeof value === 'number' || typeof value === 'boolean' ? String(value) : JSON.stringify(value)
+      }
       return await daily.pdf.fillForm(id, fields, { flatten: args.flatten === true })
     }
     case 'ocr':
       return await daily.pdf.ocr(id, {
         pages: Array.isArray(args.pages) ? args.pages.map(num).filter(page => page > 0) : [],
         ...(text(args.language) ? { language: text(args.language) } : {}),
+      })
+    case 'edit_text':
+      return await daily.pdf.editText(id, text(args.find), text(args.replace), {
+        pages: Array.isArray(args.pages) ? args.pages.map(num).filter(page => page > 0) : [],
+      })
+    case 'annotate': return await daily.pdf.annotate(id, (Array.isArray(args.annotations) ? args.annotations : []) as never)
+    case 'restyle_form': return await daily.pdf.restyleForm(id, num(args.fontSize) ? { fontSize: num(args.fontSize) } : {})
+    case 'sign':
+      return await daily.pdf.sign(id, {
+        image: text(args.image), page: num(args.page), x: num(args.x), y: num(args.y),
+        width: num(args.width), height: num(args.height), signer: text(args.signer), reason: text(args.reason),
       })
     case 'page_labels': return await daily.pdf.pageLabels(id)
     case 'extract_attachments': return await daily.pdf.extractAttachments(id)

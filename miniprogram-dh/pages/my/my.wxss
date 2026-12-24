@@ -38,7 +38,7 @@
   display: flex;
   margin: -40rpx 24rpx 0;
   padding: 28rpx 0;
-  background: #ffffff;
+  background: var(--bg-card, #ffffff);
   border-radius: 20rpx;
   position: relative;
 }
@@ -51,13 +51,13 @@
 .asset-value {
   font-size: 34rpx;
   font-weight: 600;
-  color: var(--primary);
+  color: var(--brand, var(--primary));
 }
 
 .asset-label {
   margin-top: 6rpx;
   font-size: 22rpx;
-  color: #8a8f99;
+  color: var(--text-muted, #8a8f99);
 }
 
 .menu-card {
@@ -68,5 +68,5 @@
   margin-top: 48rpx;
   text-align: center;
   font-size: 22rpx;
-  color: #b6bbc4;
+  color: var(--text-placeholder, #b6bbc4);
 }

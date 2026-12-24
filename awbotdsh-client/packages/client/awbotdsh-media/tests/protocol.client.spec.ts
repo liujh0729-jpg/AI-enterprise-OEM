@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { comfyOpenStatusMessage, comfyReadinessMessage, localeMessage, PANEL_MESSAGES, parsePanelMessage, themeMessage } from '../src/client/protocol.ts'
+import { comfyOpenStatusMessage, comfyReadinessMessage, localeMessage, PANEL_MESSAGES, parsePanelMessage, pickDirectoryResultMessage, themeMessage } from '../src/client/protocol.ts'
 
 describe('面板 postMessage 协议', () => {
   it('消息名与 panel/*.js 的发送方一致', () => {
@@ -7,10 +7,14 @@ describe('面板 postMessage 协议', () => {
       ready: 'awbotdsh-media:ready',
       openTools: 'awbotdsh-media:open-tools',
       openComfyUI: 'awbotdsh-media:open-comfyui',
+      openComfyMarket: 'awbotdsh-media:open-comfy-market',
       comfyProbe: 'awbotdsh-media:comfyui-probe',
       openComputeSettings: 'awbotdsh-media:open-compute-settings',
       openImageEditor: 'awbotdsh-media:open-image-editor',
       openStage: 'awbotdsh-media:open-stage',
+      openGarment: 'awbotdsh-media:open-garment',
+      pickDirectory: 'awbotdsh-media:pick-directory',
+      pickDirectoryResult: 'awbotdsh-media:picked-directory',
       locale: 'awbotdsh-media:locale',
       theme: 'awbotdsh:theme',
       comfyOpenStatus: 'awbotdsh-media:comfyui-status',
@@ -18,9 +22,16 @@ describe('面板 postMessage 协议', () => {
     })
   })
 
+  it('pick-directory 是无参数请求，picked-directory 回传路径', () => {
+    expect(parsePanelMessage({ type: 'awbotdsh-media:pick-directory' })).toEqual({ type: 'awbotdsh-media:pick-directory' })
+    expect(pickDirectoryResultMessage('C:/media/drafts')).toEqual({ type: 'awbotdsh-media:picked-directory', path: 'C:/media/drafts' })
+    expect(pickDirectoryResultMessage('')).toEqual({ type: 'awbotdsh-media:picked-directory', path: '' })
+  })
+
   it('识别 ready 与无参数打开消息', () => {
     expect(parsePanelMessage({ type: 'awbotdsh-media:ready' })).toEqual({ type: 'awbotdsh-media:ready' })
     expect(parsePanelMessage({ type: 'awbotdsh-media:open-comfyui' })).toEqual({ type: 'awbotdsh-media:open-comfyui' })
+    expect(parsePanelMessage({ type: 'awbotdsh-media:open-comfy-market' })).toEqual({ type: 'awbotdsh-media:open-comfy-market' })
     expect(parsePanelMessage({ type: 'awbotdsh-media:comfyui-probe' })).toEqual({ type: 'awbotdsh-media:comfyui-probe' })
     expect(parsePanelMessage({ type: 'awbotdsh-media:open-compute-settings' })).toEqual({ type: 'awbotdsh-media:open-compute-settings' })
     expect(parsePanelMessage({ type: 'awbotdsh-media:open-image-editor' })).toEqual({ type: 'awbotdsh-media:open-image-editor' })
@@ -54,6 +65,33 @@ describe('面板 postMessage 协议', () => {
     })
   })
 
+
+  it('open-stage 与 open-garment 透传字符串 projectId，缺失或非字符串时为空白串', () => {
+    expect(parsePanelMessage({ type: 'awbotdsh-media:open-stage', projectId: 'p1' })).toEqual({
+      type: 'awbotdsh-media:open-stage',
+      projectId: 'p1',
+    })
+    expect(parsePanelMessage({ type: 'awbotdsh-media:open-stage' })).toEqual({
+      type: 'awbotdsh-media:open-stage',
+      projectId: '',
+    })
+    expect(parsePanelMessage({ type: 'awbotdsh-media:open-garment', projectId: 'p1' })).toEqual({
+      type: 'awbotdsh-media:open-garment',
+      projectId: 'p1',
+    })
+    expect(parsePanelMessage({ type: 'awbotdsh-media:open-garment' })).toEqual({
+      type: 'awbotdsh-media:open-garment',
+      projectId: '',
+    })
+    expect(parsePanelMessage({ type: 'awbotdsh-media:open-garment', projectId: 42 })).toEqual({
+      type: 'awbotdsh-media:open-garment',
+      projectId: '',
+    })
+    expect(parsePanelMessage({ type: 'awbotdsh-media:open-garment', projectId: '' })).toEqual({
+      type: 'awbotdsh-media:open-garment',
+      projectId: '',
+    })
+  })
 
   it('忽略非对象、缺少 type 与未知消息', () => {
     expect(parsePanelMessage(null)).toBeNull()

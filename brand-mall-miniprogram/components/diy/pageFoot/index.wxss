@@ -1,7 +1,7 @@
 .diy-page-foot {
   display: flex;
-  border-top: 1rpx solid #eeeeee;
-  background: #fff;
+  border-top: 1rpx solid var(--border, #eeeeee);
+  background: var(--bg-card, #fff);
   box-sizing: border-box;
 }
 
@@ -25,5 +25,5 @@
 .text {
   margin-top: 4rpx;
   font-size: 22rpx;
-  color: #8a8f99;
+  color: var(--text-muted, #8a8f99);
 }

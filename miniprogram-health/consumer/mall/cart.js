@@ -54,11 +54,49 @@ Page({
     });
   },
 
+  rowKey(row) {
+    return String(row.goodsId) + ":" + String(row.skuId || 0);
+  },
+
+  isBusy(key) {
+    return !!(this._busyKeys && this._busyKeys[key]);
+  },
+
+  markBusy(key, busy) {
+    if (!this._busyKeys) this._busyKeys = {};
+    if (busy) this._busyKeys[key] = true;
+    else delete this._busyKeys[key];
+  },
+
+  hasBusyRows() {
+    return !!(this._busyKeys && Object.keys(this._busyKeys).length);
+  },
+
+  /** 保存失败时只回滚当前行，保留其他行已生效的修改。 */
+  patchRow(key, patch) {
+    const rows = this.data.rows.slice();
+    let index = -1;
+    for (let i = 0; i < rows.length; i += 1) {
+      if (this.rowKey(rows[i]) === key) {
+        index = i;
+        break;
+      }
+    }
+    if (index < 0) return;
+    rows[index] = Object.assign({}, rows[index], patch);
+    this.setData({ rows: rows });
+    this.recalc(rows);
+  },
+
   async onToggle(e) {
     const index = Number(e.currentTarget.dataset.index);
     const row = this.data.rows[index];
     if (!row) return;
-    const checked = !row.checked;
+    const key = this.rowKey(row);
+    if (this._savingAll || this.isBusy(key)) return;
+    this.markBusy(key, true);
+    const prevChecked = !!row.checked;
+    const checked = !prevChecked;
     const rows = this.data.rows.slice();
     rows[index] = { ...row, checked };
     this.setData({ rows });
@@ -71,8 +109,11 @@ Page({
         checked,
         remove: false,
       });
+      this.markBusy(key, false);
     } catch (error) {
-      wx.showToast({ title: error.message || "保存失败", icon: "none" });
+      this.markBusy(key, false);
+      this.patchRow(key, { checked: prevChecked });
+      wx.showToast({ title: (error && error.message) || "保存失败", icon: "none" });
     }
   },
 
@@ -81,12 +122,16 @@ Page({
     const delta = Number(e.currentTarget.dataset.delta) || 0;
     const row = this.data.rows[index];
     if (!row) return;
+    const key = this.rowKey(row);
+    if (this._savingAll || this.isBusy(key)) return;
+    const prevQuantity = row.quantity;
     const quantity = Math.max(1, Math.min(99, row.quantity + delta));
-    if (quantity === row.quantity) return;
+    if (quantity === prevQuantity) return;
     if (row.stock && quantity > row.stock) {
       wx.showToast({ title: "库存不足", icon: "none" });
       return;
     }
+    this.markBusy(key, true);
     const rows = this.data.rows.slice();
     rows[index] = { ...row, quantity };
     this.setData({ rows });
@@ -99,8 +144,11 @@ Page({
         checked: row.checked,
         remove: false,
       });
+      this.markBusy(key, false);
     } catch (error) {
-      wx.showToast({ title: error.message || "保存失败", icon: "none" });
+      this.markBusy(key, false);
+      this.patchRow(key, { quantity: prevQuantity });
+      wx.showToast({ title: (error && error.message) || "保存失败", icon: "none" });
     }
   },
 
@@ -108,24 +156,33 @@ Page({
     const index = Number(e.currentTarget.dataset.index);
     const row = this.data.rows[index];
     if (!row) return;
+    const key = this.rowKey(row);
+    if (this._savingAll || this.isBusy(key)) return;
     wx.showModal({
       title: "移除商品",
       content: "将从购物车移除「" + row.name + "」",
       success: (res) => {
         if (!res.confirm) return;
+        this.markBusy(key, true);
         api
           .saveCart({ goodsId: row.goodsId, skuId: row.skuId, quantity: 1, checked: false, remove: true })
           .then(() => {
-            const rows = this.data.rows.filter((item) => item !== row);
+            this.markBusy(key, false);
+            const rows = this.data.rows.filter((item) => this.rowKey(item) !== key);
             this.setData({ rows });
             this.recalc(rows);
           })
-          .catch((error) => wx.showToast({ title: error.message || "移除失败", icon: "none" }));
+          .catch((error) => {
+            this.markBusy(key, false);
+            wx.showToast({ title: (error && error.message) || "移除失败", icon: "none" });
+          });
       },
     });
   },
 
   async onToggleAll() {
+    if (this._savingAll || this.hasBusyRows()) return;
+    this._savingAll = true;
     const next = !this.data.allChecked;
     const rows = this.data.rows.map((row) => (row.available ? { ...row, checked: next } : row));
     this.setData({ rows });
@@ -144,8 +201,10 @@ Page({
             }),
           ),
       );
+      this._savingAll = false;
     } catch (error) {
-      wx.showToast({ title: error.message || "保存失败", icon: "none" });
+      this._savingAll = false;
+      wx.showToast({ title: (error && error.message) || "保存失败", icon: "none" });
     }
   },
 

@@ -5,7 +5,10 @@ import { wrapCaption } from '../../pipeline/caption-layout.ts'
 import { checkLegibility, parseColor } from '../../pipeline/caption-style.ts'
 import { correctSubtitle, parseSrt, secondsToSrtTime } from '../../pipeline/subtitle-align.ts'
 import { toSrt } from '../../pipeline/srt-export.ts'
+import { toSbv, toVtt } from '../../studio/captions/formats.ts'
 import { checkCaptions } from '../../studio/captions/qc.ts'
+import { applySpeakers, type SpeakerAssignment } from '../../studio/captions/diarization.ts'
+import { alignBeats, assertSpeakable, cleanForTts } from '../../pipeline/tts-prep.ts'
 import { translateCaptions } from '../../studio/captions/translate.ts'
 import { quoteFilterPath } from '../../media/filter-escape.js'
 import { flag, oneOf, text, uploads } from './shared.js'
@@ -101,12 +104,37 @@ async function translateCues(run: ToolRun, cues: Cue[], language: string): Promi
   }
 }
 
+/** 说话人序号：优先取 ASR 返回的分段（segments[].speaker / words[].speaker），没有就按字幕顺序轮换。 */
+export function speakerAssignments(result: { raw?: unknown }, cues: readonly Cue[]): SpeakerAssignment[] {
+  const raw = result.raw !== null && typeof result.raw === 'object' ? result.raw as Record<string, unknown> : {}
+  const rows = Array.isArray(raw.segments) ? raw.segments : Array.isArray(raw.words) ? raw.words : []
+  const parsed: SpeakerAssignment[] = []
+  let maxSpeaker = 0
+  for (const row of rows) {
+    if (row === null || typeof row !== 'object') continue
+    const item = row as Record<string, unknown>
+    const startSec = Number(item.start)
+    const endSec = Number(item.end)
+    const speaker = Number(item.speaker)
+    if (!Number.isFinite(startSec) || !Number.isFinite(endSec) || !Number.isInteger(speaker) || speaker < 0) continue
+    // 上游常用 0 起编号，统一成 1 起。
+    const normalized = speaker + 1
+    maxSpeaker = Math.max(maxSpeaker, normalized)
+    parsed.push({ startSec, endSec, speaker: normalized })
+  }
+  if (parsed.length > 0) return parsed.sort((left, right) => left.startSec - right.startSec)
+  // 没有说话人信息：按两条一轮换，至少能区分对谈的两方。
+  return cues.map((cue, index) => ({ startSec: cue.startSec, endSec: cue.endSec, speaker: (index % 2) + 1 }))
+}
+
 async function runCaptionPolish(input: Record<string, unknown>, run: ToolRun): Promise<Record<string, unknown>> {
   const videos = uploads(input.videos)
   if (videos.length === 0) throw new Error('请至少上传一个视频')
   const style = oneOf(input.style, ['natural', 'punchy', 'douyin', 'xiaohongshu'] as const, 'natural')
   const translateTo = text(input.translateTo)
   const burnIn = flag(input.burnIn, true)
+  const exportFormat = oneOf(input.exportFormat, ['srt', 'vtt', 'sbv'] as const, 'srt')
+  const speakerMode = oneOf(input.speakerMode, ['off', 'prefix'] as const, 'off')
   const script = text(input.script)
   const STYLE_PROMPTS: Readonly<Record<string, string>> = {
     natural: '去掉口头禅和重复词，补全标点，保持原意。',
@@ -126,7 +154,17 @@ async function runCaptionPolish(input: Record<string, unknown>, run: ToolRun): P
       user: cues.map((cue, order) => `${order + 1}. ${cue.text}`).join('\n'),
       maxTokens: 4000,
     })
-    const lines = polished.split(/\r?\n/).map(line => line.replace(/^\s*\d+[.、)]\s*/, '').trim()).filter(line => line !== '')
+    let lines = polished.split(/\r?\n/).map(line => line.replace(/^\s*\d+[.、)]\s*/, '').trim()).filter(line => line !== '')
+    // 说话人标注：有识别出的说话人序号就用真实编号，否则按字幕顺序轮换。
+    if (speakerMode === 'prefix') {
+      const assignments = speakerAssignments(asr, cues)
+      const labeled = applySpeakers(
+        cues.map((cue, order) => ({ id: `cue-${order + 1}`, startSec: cue.startSec, endSec: cue.endSec, text: lines[order] ?? cue.text })),
+        assignments,
+        'prefix',
+      )
+      lines = labeled.cues.map(cue => cue.text)
+    }
     const translation = translateTo !== '' ? await translateCues(run, cues, translateTo) : { lines: [], issues: [] }
     const translated = translation.lines
     // 有口播稿时，用稿件校正 ASR 的时间轴（cue 边界对齐），校正不可靠则保留原字幕。
@@ -154,8 +192,10 @@ async function runCaptionPolish(input: Record<string, unknown>, run: ToolRun): P
       return { start: cue.startSec, end: cue.endSec, text: secondLines !== '' ? `${mainLines}\n${secondLines}` : mainLines }
     }))
     for (const warning of exported.warnings) run.log(warning)
-    const srt = exported.srt
-    const srtFile = await run.asset(`captions-${Date.now().toString(36)}-${index}.srt`)
+    // 额外格式复用同一批 cue：VTT 给网页播放器，SBV 给 YouTube 习惯。
+    const finalCues = alignedCues.map((cue, order) => ({ id: `cue-${order + 1}`, startSec: cue.startSec, endSec: cue.endSec, text: lines[order] ?? cue.text }))
+    const srt = exportFormat === 'vtt' ? toVtt(finalCues) : exportFormat === 'sbv' ? toSbv(finalCues) : exported.srt
+    const srtFile = await run.asset(`captions-${Date.now().toString(36)}-${index}.${exportFormat}`)
     await writeFile(srtFile.path, srt, 'utf8')
     let videoOut = video.relative
     if (burnIn) {
@@ -178,7 +218,7 @@ async function runCaptionPolish(input: Record<string, unknown>, run: ToolRun): P
     outputs.push({ video: videoOut, srt: srtFile, issues: [...translation.issues, ...finalIssues].slice(0, 50) })
   }
   run.progress(videos.length, videos.length, '完成')
-  return { style, translateTo, burnIn, captions: outputs, count: outputs.length }
+  return { style, translateTo, burnIn, exportFormat, captions: outputs, count: outputs.length }
 }
 
 async function runVoiceoverEdit(input: Record<string, unknown>, run: ToolRun): Promise<Record<string, unknown>> {
@@ -198,7 +238,15 @@ async function runVoiceoverEdit(input: Record<string, unknown>, run: ToolRun): P
         user: (await run.transcribe({ name: video.name, bytes: await run.read(video.relative), format: 'text' })).text,
         maxTokens: 800,
       })
-    const audio = await run.speech({ text: narration, format: 'mp3', ...(voice ? { voice } : {}) })
+    // 先清洗再配音：Markdown、话题标签、链接和装饰符号会被念出来或让 TTS 报错。
+    const cleaned = cleanForTts(narration)
+    const speakable = assertSpeakable(cleaned)
+    if (cleaned.text !== narration.trim()) run.log(`配音前已清洗文案（去掉 ${Object.keys(cleaned.removed).join('、') || '多余空白'}）`)
+    const audio = await run.speech({ text: speakable, format: 'mp3', ...(voice ? { voice } : {}) })
+    // 以 TTS 实际时长为准：偏差超过 ±1 秒时提示，并按实际时长给出分镜边界。
+    const spoken = await run.probe(audio.relative)
+    const beats = alignBeats([Math.round(info.durationSec * 10) / 10], spoken.durationSec)
+    if (beats.needsRework) run.log(`配音时长 ${spoken.durationSec.toFixed(1)}s 与原片 ${info.durationSec.toFixed(1)}s 偏差 ${beats.driftSec > 0 ? '+' : ''}${beats.driftSec}s，成片按较短者截断`)
     const target = await run.asset(`voiceover-${Date.now().toString(36)}-${index}.mp4`)
     await run.ffmpeg([
       '-y', '-i', run.absolute(video.relative), '-i', audio.path,
@@ -208,7 +256,10 @@ async function runVoiceoverEdit(input: Record<string, unknown>, run: ToolRun): P
       '-c:v', 'copy', '-c:a', 'aac', '-b:a', '128k',
       target.path,
     ], `合成配音 ${index + 1}/${videos.length}`)
-    outputs.push({ video: target.relative, narration, durationSec: info.durationSec })
+    outputs.push({
+      video: target.relative, narration, speakable, removed: cleaned.removed,
+      source_duration: info.durationSec, speech_duration: Math.round(spoken.durationSec * 10) / 10, beat_alignment: beats,
+    })
   }
   run.progress(videos.length, videos.length, '完成')
   return { outputs, count: outputs.length }
@@ -230,6 +281,14 @@ export const captionPolishExecutor: ToolExecutor = {
     { key: 'translateTo', type: 'text', label: { zh: '翻译成（可选，如 English）', en: 'Translate to (optional)' } },
     { key: 'script', type: 'textarea', label: { zh: '口播稿（可选，用于校正字幕时间轴）', en: 'Script (optional, aligns caption timing)' } },
     { key: 'burnIn', type: 'switch', defaultValue: true, label: { zh: '烧录进视频', en: 'Burn into video' } },
+    {
+      key: 'speakerMode', type: 'select', defaultValue: 'off', label: { zh: '说话人标注', en: 'Speaker labels' },
+      options: [{ value: 'off', label: { zh: '不标注', en: 'Off' } }, { value: 'prefix', label: { zh: '每条前标 [说话人 N]', en: 'Prefix each line' } }],
+    },
+    {
+      key: 'exportFormat', type: 'select', defaultValue: 'srt', label: { zh: '字幕文件格式', en: 'Caption file format' },
+      options: [{ value: 'srt', label: { zh: 'SRT', en: 'SRT' } }, { value: 'vtt', label: { zh: 'WebVTT', en: 'WebVTT' } }, { value: 'sbv', label: { zh: 'SBV', en: 'SBV' } }],
+    },
   ],
   run: runCaptionPolish,
 }

@@ -1,20 +1,84 @@
 page {
-  background: #f5f6f8;
-  color: #1c1f23;
+  --bg-page: #f5f6f8;
+  --bg-card: #ffffff;
+  --bg-input: #f5f6f8;
+  --bg-subtle: #f2f3f5;
+  --bg-soft: #f7f8fa;
+  --bg-placeholder: #e8eaee;
+  --text-primary: #1c1f23;
+  --text-secondary: #4e5561;
+  --text-muted: #6b7280;
+  --text-placeholder: #b6bbc4;
+  --text-arrow: #c3c7cf;
+  --border: #f0f1f3;
+  --border-strong: #c3c7cf;
+  --border-dashed: #d5d8de;
+  --brand: #3370ff;
+  --brand-solid: #3370ff;
+  --brand-soft: #eef2ff;
+  --brand-muted: #3b5bdb;
+  --danger-bg: #fff1f0;
+  --danger-text: #e5484d;
+  --warning-bg: #fff7e6;
+  --warning-text: #ad6800;
+  --shadow-bar: 0 -6rpx 24rpx rgba(0, 0, 0, 0.06);
+  --shadow-fab: 0 12rpx 28rpx rgba(51, 112, 255, 0.35);
+  --mask: rgba(0, 0, 0, 0.45);
+  --btn-shade: transparent;
+  background: var(--bg-page, #f5f6f8);
+  color: var(--text-primary, #1c1f23);
   font-size: 28rpx;
   --primary: #3370ff;
 }
 
+@media (prefers-color-scheme: dark) {
+  page {
+    --bg-page: #121419;
+    --bg-card: #1c1f26;
+    --bg-input: #232730;
+    --bg-subtle: #252a33;
+    --bg-soft: #20242c;
+    --bg-placeholder: #2c313b;
+    --text-primary: #e7e9ec;
+    --text-secondary: #a8afbc;
+    --text-muted: #8f96a3;
+    --text-placeholder: #6b7283;
+    --text-arrow: #6b7283;
+    --border: #2a2e37;
+    --border-strong: #3a4050;
+    --border-dashed: #3a4050;
+    --brand: #6b9bff;
+    --brand-solid: #3370ff;
+    --brand-soft: #1d2c47;
+    --brand-muted: #8fb3ff;
+    --danger-bg: #3a1f1e;
+    --danger-text: #ff8a80;
+    --warning-bg: #3a2d12;
+    --warning-text: #f0b95b;
+    --shadow-bar: 0 -6rpx 24rpx rgba(0, 0, 0, 0.35);
+    --shadow-fab: 0 12rpx 28rpx rgba(0, 0, 0, 0.4);
+    --mask: rgba(0, 0, 0, 0.6);
+    --btn-shade: rgba(0, 0, 0, 0.16);
+  }
+}
+
 .page {
+  --brand: var(--primary, #3370ff);
   min-height: 100vh;
   padding-bottom: 40rpx;
   box-sizing: border-box;
 }
 
+@media (prefers-color-scheme: dark) {
+  .page {
+    --brand: #6b9bff;
+  }
+}
+
 .card {
   margin: 20rpx 24rpx;
   padding: 28rpx;
-  background: #ffffff;
+  background: var(--bg-card, #ffffff);
   border-radius: 20rpx;
   box-sizing: border-box;
 }
@@ -25,18 +89,21 @@ page {
   margin-bottom: 20rpx;
 }
 
-.btn-primary {
+.btn-primary,
+.button-primary {
   display: flex;
   align-items: center;
   justify-content: center;
   height: 88rpx;
   border-radius: 44rpx;
   background: var(--primary);
+  background-image: linear-gradient(var(--btn-shade, transparent), var(--btn-shade, transparent));
   color: #ffffff;
   font-size: 30rpx;
 }
 
-.btn-primary.disabled {
+.btn-primary.disabled,
+.button-primary.disabled {
   opacity: 0.5;
 }
 
@@ -46,10 +113,10 @@ page {
   justify-content: center;
   height: 76rpx;
   border-radius: 38rpx;
-  border: 1rpx solid var(--primary);
-  color: var(--primary);
+  border: 1rpx solid var(--brand, var(--primary));
+  color: var(--brand, var(--primary));
   font-size: 28rpx;
-  background: #ffffff;
+  background: var(--bg-card, #ffffff);
 }
 
 .row {
@@ -62,17 +129,17 @@ page {
 }
 
 .muted {
-  color: #8a8f99;
+  color: var(--text-muted, #6b7280);
 }
 
 .primary {
-  color: var(--primary);
+  color: var(--brand, var(--primary));
 }
 
 .empty {
   padding: 80rpx 0;
   text-align: center;
-  color: #8a8f99;
+  color: var(--text-muted, #6b7280);
   font-size: 26rpx;
 }
 
@@ -81,24 +148,24 @@ page {
   padding: 4rpx 14rpx;
   border-radius: 20rpx;
   font-size: 22rpx;
-  background: #eef2ff;
-  color: var(--primary);
+  background: var(--brand-soft, #eef2ff);
+  color: var(--brand, var(--primary));
 }
 
 .tag.gray {
-  background: #f0f1f3;
-  color: #8a8f99;
+  background: var(--bg-subtle, #f0f1f3);
+  color: var(--text-muted, #6b7280);
 }
 
 .tag.red {
-  background: #fff1f0;
-  color: #e5484d;
+  background: var(--danger-bg, #fff1f0);
+  color: var(--danger-text, #e5484d);
 }
 
 .input {
   height: 80rpx;
   padding: 0 24rpx;
-  background: #f5f6f8;
+  background: var(--bg-input, #f5f6f8);
   border-radius: 12rpx;
   font-size: 28rpx;
 }
@@ -107,7 +174,7 @@ page {
   width: 100%;
   min-height: 260rpx;
   padding: 20rpx;
-  background: #f5f6f8;
+  background: var(--bg-input, #f5f6f8);
   border-radius: 12rpx;
   font-size: 28rpx;
   box-sizing: border-box;
@@ -115,7 +182,7 @@ page {
 
 .divider {
   height: 1rpx;
-  background: #f0f1f3;
+  background: var(--bg-subtle, #f0f1f3);
   margin: 20rpx 0;
 }
 
@@ -124,7 +191,7 @@ page {
   align-items: center;
   justify-content: space-between;
   padding: 22rpx 0;
-  border-bottom: 1rpx solid #f0f1f3;
+  border-bottom: 1rpx solid var(--border, #f0f1f3);
 }
 
 .line:last-child {
@@ -132,7 +199,7 @@ page {
 }
 
 .arrow {
-  color: #c3c7cf;
+  color: var(--text-arrow, #c3c7cf);
   font-size: 30rpx;
 }
 
@@ -140,22 +207,22 @@ page {
   width: 88rpx;
   height: 88rpx;
   border-radius: 50%;
-  background: #eef2ff;
+  background: var(--brand-soft, #eef2ff);
 }
 
 .cover {
   width: 100%;
   height: 360rpx;
   border-radius: 16rpx;
-  background: #e8eaee;
+  background: var(--bg-placeholder, #e8eaee);
 }
 
 .status-banner {
   margin: 20rpx 24rpx;
   padding: 20rpx 24rpx;
   border-radius: 16rpx;
-  background: #fff7e6;
-  color: #ad6800;
+  background: var(--warning-bg, #fff7e6);
+  color: var(--warning-text, #ad6800);
   font-size: 26rpx;
 }
 
@@ -168,14 +235,14 @@ page {
   padding: 12rpx 26rpx;
   margin: 0 16rpx 16rpx 0;
   border-radius: 28rpx;
-  background: #f5f6f8;
+  background: var(--bg-input, #f5f6f8);
   font-size: 26rpx;
-  color: #4e5561;
+  color: var(--text-secondary, #4e5561);
 }
 
 .chip.on {
-  background: #eef2ff;
-  color: var(--primary);
+  background: var(--brand-soft, #eef2ff);
+  color: var(--brand, var(--primary));
 }
 
 .hscroll {
@@ -200,7 +267,7 @@ page {
 
 .hint-item {
   padding: 12rpx 0;
-  border-top: 1rpx solid #f0f1f3;
+  border-top: 1rpx solid var(--border, #f0f1f3);
 }
 
 .hint-item:first-of-type {
@@ -210,13 +277,13 @@ page {
 .hint-name {
   font-size: 26rpx;
   font-weight: 600;
-  color: #333333;
+  color: var(--text-primary, #333333);
 }
 
 .hint-body {
   margin-top: 6rpx;
   font-size: 24rpx;
   line-height: 1.7;
-  color: #666666;
+  color: var(--text-secondary, #666666);
   white-space: pre-wrap;
 }

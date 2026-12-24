@@ -103,6 +103,8 @@ export interface WorldSearchHit {
 export interface P2PService {
   /** 节点信息；DHT 尚未启动时为 null。 */
   node(): P2PNodeInfo | null
+  /** 确保共享 P2P 网络已开通并处于监听状态（本地算力接单时自动调用）。 */
+  ensureNetwork?(): Promise<void>
   /** 校验业务声明的母机依赖；不满足时抛出带指引的错误。 */
   admit(consumer: P2PConsumer): void
   /** 检查 IPv6 闸门；双栈环境下 IPv4 可用即放行。 */
@@ -174,6 +176,8 @@ export interface P2PDeps {
   ipv6Gate: () => Promise<Ipv6GateLike | null>
   ipv4Available: () => Promise<boolean>
   logger: { warn(message: string): void }
+  /** 确保底层 P2P 网络开启；由大数据服务实现。 */
+  ensureNetwork?: () => Promise<void>
 }
 
 /** 母机缺失时的统一错误文案。 */
@@ -285,6 +289,9 @@ export function createP2PService(deps: P2PDeps): P2PService {
     node: () => deps.dht === null || deps.identity === null
       ? null
       : { peerId: deps.identity.peerId, publicKey: deps.identity.publicKeyBase64, listening: true, peers: deps.dht.routing.size() },
+    ensureNetwork: async () => {
+      if (deps.ensureNetwork) await deps.ensureNetwork()
+    },
     admit: (consumer) => {
       if (consumer.origin === 'required' && !consumer.originConfigured()) throw originMissing(consumer)
       if (consumer.origin === 'none' && consumer.originConfigured()) {

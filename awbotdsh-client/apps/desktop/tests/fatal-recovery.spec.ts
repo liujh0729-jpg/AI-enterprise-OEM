@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import type { MessageBoxOptions } from 'electron'
+import type { UpdateDialogOptions } from '../src/update-dialog.ts'
 import { CRASH_REPORT_WAIT_MS, DesktopFatalRecovery } from '../src/fatal-recovery.ts'
 import type { CrashReportSource } from '../src/crash-report.ts'
 import { resolveDesktopLocale } from '../src/locale.ts'
@@ -12,7 +12,7 @@ function fixture(
   const stopped = Promise.withResolvers<undefined>()
   const operations = {
     messages: () => resolveDesktopLocale(locale).messages,
-    show: vi.fn((_options: MessageBoxOptions) => choice.promise),
+    show: vi.fn((_options: UpdateDialogOptions) => choice.promise),
     stop: vi.fn(() => stopped.promise),
     disablePlugins: vi.fn(async () => {}),
     exit: vi.fn(),
@@ -143,12 +143,16 @@ it.each(['en', 'zh-CN'])('bounds long diagnostics and recovery-operation errors 
   for (const [options] of operations.show.mock.calls) {
     expect(options.detail!.length).toBeLessThanOrEqual(1200)
     expect(options.detail!.split('\n').length).toBeLessThanOrEqual(12)
-    expect(options.detail).toContain(operations.messages().diagnosticTruncated)
+    expect(options.detail).not.toContain(operations.messages().diagnosticTruncated)
     expect(options.detail).toContain(operations.messages().startupReinstallAdvice)
     expect(options.detail!.isWellFormed()).toBe(true)
+    expect(options.technicalDetails!.length).toBeLessThanOrEqual(1200)
+    expect(options.technicalDetails!.split('\n').length).toBeLessThanOrEqual(9)
+    expect(options.technicalDetails).toContain(operations.messages().diagnosticTruncated)
+    expect(options.technicalDetails!.isWellFormed()).toBe(true)
   }
-  expect(operations.show.mock.calls[0]![0].detail).toContain('final backend failure')
-  expect(operations.show.mock.calls[1]![0].detail).toContain('final write failure')
+  expect(operations.show.mock.calls[0]![0].technicalDetails).toContain('final backend failure')
+  expect(operations.show.mock.calls[1]![0].technicalDetails).toContain('final write failure')
 })
 
 it.each(['en', 'zh-CN'])('names the report file even when the error is short enough to show whole, in %s', async (locale) => {
@@ -160,6 +164,8 @@ it.each(['en', 'zh-CN'])('names the report file even when the error is short eno
   const options = operations.show.mock.calls[0]![0]
   expect(options.detail).not.toContain(operations.messages().diagnosticTruncated)
   expect(options.detail).toContain(REPORT_PATH)
+  expect(options.detail).not.toContain('Plugin initialization failed')
+  expect(options.technicalDetails).toContain('Desktop Host failed\nPlugin initialization failed')
   await expect([options.title, options.message, options.detail, ...options.buttons!].join('\n') + '\n')
     .toMatchFileSnapshot(`expected/fatal-dialog-with-report-${locale}.txt`)
   choice.resolve({ response: 0, checkboxChecked: false })
@@ -172,14 +178,17 @@ it('keeps the report line inside the detail budget when the error is long', asyn
   const pending = recovery.report(new Error('😀'.repeat(32768) + '\nfinal backend failure'), 'web-boot')
   await shown(operations)
   await vi.waitFor(() => { expect(operations.show).toHaveBeenCalledOnce() })
-  const detail = operations.show.mock.calls[0]![0].detail!
-  expect(detail.length).toBeLessThanOrEqual(1200)
-  expect(detail.split('\n').length).toBeLessThanOrEqual(12)
-  expect(detail.isWellFormed()).toBe(true)
-  expect(detail).toContain(operations.messages().diagnosticTruncated)
-  expect(detail).toContain('final backend failure')
-  expect(detail).toContain(REPORT_PATH)
-  expect(detail.indexOf(REPORT_PATH)).toBeLessThan(detail.indexOf(operations.messages().startupReinstallAdvice))
+  const options = operations.show.mock.calls[0]![0]
+  expect(options.detail!.length).toBeLessThanOrEqual(1200)
+  expect(options.detail!.split('\n').length).toBeLessThanOrEqual(12)
+  expect(options.detail!.isWellFormed()).toBe(true)
+  expect(options.detail).not.toContain(operations.messages().diagnosticTruncated)
+  expect(options.detail).toContain(REPORT_PATH)
+  expect(options.detail!.indexOf(REPORT_PATH)).toBeLessThan(options.detail!.indexOf(operations.messages().startupReinstallAdvice))
+  expect(options.technicalDetails!.length).toBeLessThanOrEqual(1200)
+  expect(options.technicalDetails).toContain(operations.messages().diagnosticTruncated)
+  expect(options.technicalDetails).toContain('final backend failure')
+  expect(options.technicalDetails!.isWellFormed()).toBe(true)
   choice.resolve({ response: 0, checkboxChecked: false })
   stopped.resolve(undefined)
   await pending
@@ -193,6 +202,7 @@ it('names the report file in the listener-conflict dialog too', async () => {
   const options = operations.show.mock.calls[0]![0]
   expect(options.buttons).toHaveLength(3)
   expect(options.detail).toBe(`${operations.messages().startupAddressInUse}\n${operations.messages().reportWrittenTo.replace('{path}', REPORT_PATH)}`)
+  expect(options.technicalDetails).toContain('listen EADDRINUSE')
   choice.resolve({ response: 0, checkboxChecked: false })
   stopped.resolve(undefined)
   await pending

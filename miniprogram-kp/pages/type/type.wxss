@@ -4,9 +4,9 @@
   height: 72rpx;
   padding: 0 24rpx;
   border-radius: 999rpx;
-  background: #fff;
+  background: var(--bg-card, #ffffff);
   margin-bottom: 24rpx;
-  box-shadow: 0 2rpx 12rpx rgba(31, 35, 41, 0.04);
+  box-shadow: var(--shadow-card, 0 2rpx 12rpx rgba(31, 35, 41, 0.04));
 }
 
 .search-icon {
@@ -19,7 +19,7 @@
 }
 
 .search-ph {
-  color: #8a8f99;
+  color: var(--text-tertiary, #8a8f99);
   font-size: 26rpx;
 }
 
@@ -31,11 +31,11 @@
 
 .kind-card {
   width: 32%;
-  background: #fff;
+  background: var(--bg-card, #ffffff);
   border-radius: 16rpx;
   padding: 20rpx;
   box-sizing: border-box;
-  box-shadow: 0 2rpx 12rpx rgba(31, 35, 41, 0.04);
+  box-shadow: var(--shadow-card, 0 2rpx 12rpx rgba(31, 35, 41, 0.04));
 }
 
 .kind-name {
@@ -75,7 +75,7 @@
 .grid-ph {
   width: 100%;
   height: 100%;
-  background: #e7e9ee;
+  background: var(--bg-placeholder, #e7e9ee);
 }
 
 /* 分类名压在封面底部，和旧版知识付费小程序的读图习惯一致 */

@@ -6,7 +6,7 @@
  * @module @aipdd/dsh-awbotdsh-intelligent-ecosystem/mail-engine
  */
 
-import { mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describeMailError } from './mail-errors.ts'
 import {
@@ -353,6 +353,14 @@ export class MailEngine {
             typeof input.accountId === 'string' && input.accountId !== '' ? this.account(input.accountId).id : undefined,
           ),
         }
+      case 'local-mails':
+        return store.localMails(typeof input.accountId === 'string' && input.accountId !== '' ? input.accountId : null)
+      case 'read-local-mail':
+        return this.readLocalMail(input)
+      case 'export-local-mail':
+        return this.exportLocalMail(input)
+      case 'remove-local-mail':
+        return this.removeLocalMail(input)
       default:
         throw new Error(`未知的邮箱操作：${action.slice(0, 40)}`)
     }
@@ -662,8 +670,7 @@ export class MailEngine {
   }
 
   /**
-   * 本地保存模式：把每封收到的邮件原文写成 .eml，再把服务器副本移入已删除文件夹。
-   *
+   * 本地保存模式：把每封收到的邮件原文写成 .eml，再把服务器副本移入已删除文件夹。   *
    * 顺序固定为「先落盘、后删云端」：删除失败时服务器仍保留原邮件，下一轮会重试；
    * 写盘失败时不动服务器。单封失败只记一条失败记录，不影响其他邮件与本轮收信。
    * @param account - 邮件所属账号。
@@ -707,6 +714,44 @@ export class MailEngine {
         })
       }
     }
+  }
+
+  /** 本地保存邮件的目录；未配置数据目录时为空。 */
+  private localMailDir(): string {
+    return this.deps.dataDir === undefined ? '' : join(this.deps.dataDir, 'mailbox', 'local')
+  }
+
+  /** 按账号 + 去重键找出本地保存的文件路径。 */
+  private localMailFile(input: Record<string, unknown>): { entry: ReturnType<MailStore['localMail']> & object; path: string } {
+    const dir = this.localMailDir()
+    if (dir === '') throw new Error('未配置邮件数据目录')
+    const accountId = this.account(needId(input)).id
+    const key = field(input.key, 300)
+    const entry = this.deps.store.localMail(accountId, key)
+    if (entry === undefined) throw new Error('本地没有保存这封邮件')
+    return { entry, path: join(dir, entry.file) }
+  }
+
+  /** 读取一封本地保存的邮件原文（纯文本，供面板预览）。 */
+  private readLocalMail(input: Record<string, unknown>): { subject: string; fromAddress: string; receivedAt: string; text: string } {
+    const { entry, path } = this.localMailFile(input)
+    const text = readFileSync(path, 'utf8').slice(0, MAIL_LIMITS.htmlBodyChars)
+    return { subject: entry.subject, fromAddress: entry.fromAddress, receivedAt: entry.receivedAt, text }
+  }
+
+  /** 导出一封本地保存的邮件：返回文件名与 base64，面板转成下载。 */
+  private exportLocalMail(input: Record<string, unknown>): { name: string; base64: string } {
+    const { entry, path } = this.localMailFile(input)
+    const subject = (entry.subject || 'mail').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 80)
+    return { name: `${subject || 'mail'}.eml`, base64: readFileSync(path).toString('base64') }
+  }
+
+  /** 删除一封本地保存的邮件：先删文件再删索引，索引留着会指向不存在的文件。 */
+  private removeLocalMail(input: Record<string, unknown>): { removed: boolean } {
+    const { entry, path } = this.localMailFile(input)
+    rmSync(path, { force: true })
+    this.deps.store.removeLocalMail(entry.accountId, entry.key)
+    return { removed: true }
   }
 
   /** 自动回复：开关、每日上限、自动邮件与同一发件人 24 小时冷却共同决定是否寄出。 */

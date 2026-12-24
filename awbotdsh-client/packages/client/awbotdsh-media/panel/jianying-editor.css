@@ -1,0 +1,1661 @@
+/* ════════════════════════════════════════════════════════════════════════
+   剪映风格剪辑界面（参考截图 2 / 3，1440×860 取样）
+   顶栏 36px #070709；主面板区 #1b1b1c（左 8–619 / 播放器 620–1032 / 右 1033–1431），
+   面板间黑色 6px 间隙；时间线工具条 #29292d 高 32px；时间线区 #1b1b1c；
+   标签条与激活态 #29292d / #00c0cc；左侧子导航 #252528；音频片段 #0e3058；
+   视频片段 #1d5f6b；黄色提示气泡 #f2c921。
+   ════════════════════════════════════════════════════════════════════════ */
+.jy-ed-root {
+  height: 100%;
+  min-height: 560px;
+  background: #070709;
+}
+.jy-ed-root .sc-view-root { height: 100%; background: #000; border: 0; border-radius: 0; }
+
+.sc-app.jy-ed {
+  --sc-window: #070709;
+  --sc-base: #1b1b1c;
+  --sc-alternate: #29292d;
+  --sc-highlight: #00c0cc;
+  --sc-text: #d4d4d4;
+  --sc-muted: #8e8e90;
+  --sc-tab: #29292d;
+  --sc-tab-selected: #505057;
+  --sc-border: #0a0a0c;
+  height: 100%;
+  min-height: 560px;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  background: #000;
+  color: #d4d4d4;
+  border: 0;
+  border-radius: 0;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 1.4;
+  font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", "Inter", sans-serif;
+  user-select: none;
+}
+
+/* ── 顶栏 ───────────────────────────────────────────────── */
+.jy-ed-topbar {
+  position: relative;
+  flex: none;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 2px 0 12px;
+  background: #070709;
+  color: #e8e8e8;
+  font-size: 13px;
+}
+.jy-ed-topbar-left { display: flex; align-items: center; gap: 16px; min-width: 0; height: 100%; }
+.jy-ed-menubtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 5px;
+  background: #343337;
+  color: #fafafa;
+  font-size: 12px;
+  cursor: pointer;
+}
+.jy-ed-menubtn:hover { background: #34343a; color: #fff; }
+.jy-ed-caret { display: inline-flex; opacity: .85; }
+.jy-ed-topbar-center {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  max-width: 46%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #f2f2f2;
+  font-size: 12px;
+  font-weight: 600;
+  pointer-events: none;
+}
+/* 顶栏右侧顺序：回到创作首页 · 设置 · 分隔线 · AI Agent · 分隔线 · 导出 · 分隔线 · 关闭。
+   不含剪映 logo/品牌名；所有功能免费可用，不显示任何会员/付费标记。窗口按钮只保留关闭（返回剪映首页）。 */
+.jy-ed-topbar-right { display: flex; align-items: center; gap: 0; height: 100%; }
+.jy-ed-topbar-right .jy-ed-topsep { margin: 0 12px 0 12px; }
+.jy-ed-topbar-right .jy-ed-export { margin-left: 4px; margin-right: 21px; padding: 0 6px; min-width: 54px; }
+.jy-ed-topbar-right .jy-ed-export + .jy-ed-topsep { display: none; }
+.jy-ed-topbar-right .jy-ed-winbtn { width: 32px; height: 32px; }
+.jy-ed-topbar-right .jy-ed-topbtn + .jy-ed-topbtn { margin-left: 8px; }
+.jy-ed-topbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #d4d4d4;
+  font-size: 12px;
+  cursor: pointer;
+}
+.jy-ed-topbtn:hover { background: #1c1c1e; color: #fff; }
+/* 顶栏右侧顺序：回到创作首页 · 设置 · 教程 · 布局 | AI Agent | 导出 | 窗口按钮。 */
+.jy-ed-topbar-right .jy-ed-backhome { color: #e6e6e6; gap: 5px; }
+.jy-ed-topbar-right .jy-ed-backhome:hover { background: #26262a; }
+.jy-ed-topbar-right .jy-ed-ai { color: #00c0cc; }
+.jy-ed-topbar-right .jy-ed-ai:hover { background: #1c1c1e; color: #33d5e0; }
+.jy-ed-topsep { width: 1px; height: 14px; background: #2a2a2d; margin: 0 5px; }
+.jy-ed-export {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 62px;
+  height: 22px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 4px;
+  background: #00c0cc;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  box-sizing: border-box;
+}
+.jy-ed-export:hover { background: #12d0dc; }
+.jy-ed-winbtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #c9c9cb;
+  cursor: pointer;
+}
+.jy-ed-winbtn:hover { background: #1f1f22; color: #fff; }
+
+/* 顶栏「菜单 ▾」下拉 */
+.jy-ed-menu-pop {
+  position: absolute;
+  left: 60px;
+  top: 34px;
+  z-index: 60;
+  min-width: 210px;
+  padding: 6px;
+  border-radius: 8px;
+  background: #232326;
+  border: 1px solid #333338;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, .55);
+}
+.jy-ed-menu-pop button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #e4e4e6;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.jy-ed-menu-pop button:hover { background: #34343a; color: #fff; }
+.jy-ed-menu-pop button span { color: #8e8e90; font-size: 11px; margin-left: 12px; }
+.jy-ed-menu-pop button.is-on { color: #00c0cc; }
+.jy-ed-menu-sep { height: 1px; background: #333338; margin: 5px 4px; }
+.jy-ed-menu-label { padding: 4px 10px 2px; color: #8e8e90; font-size: 11px; }
+.jy-ed-menu-empty { padding: 4px 10px 6px; color: #6c6c6c; font-size: 11px; }
+
+/* ── 主面板区：左 / 播放器 / 右 ────────────────────────────── */
+/* 主面板区：左 8–619 / 中 627–1032 / 右 1040–1430，面板之间 7px 纯黑间隙，上方紧贴 36px 顶栏 */
+.sc-main.jy-ed-main {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 7px;
+  padding: 0 9px 0 8px;
+  background: #000;
+}
+.jy-ed-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: #1b1b1c;
+  border-radius: 6px;
+  overflow: hidden;
+  /* 参考图面板边缘有 1px 黑色描边，左右面板之间为纯黑间隙 */
+  box-shadow: 0 0 0 1px #000;
+}
+.jy-ed-panel-left { flex: 1 1 0; min-width: 0; padding-left: 1px; }
+.jy-ed-panel-player { flex: 0 0 406px; width: 406px; }
+/* 播放器全屏：铺满剪辑界面（固定在视口上，Esc 或再点全屏按钮退出）。
+   用 .sc-app.jy-ed 前缀保证优先级高于下方 @media 里的窄屏宽度规则。 */
+.sc-app.jy-ed .jy-ed-panel-player.is-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 150;
+  flex: none;
+  width: 100vw;
+  height: 100vh;
+  max-width: none;
+  max-height: none;
+  border-radius: 0;
+  background: #000;
+  box-shadow: none;
+}
+.sc-app.jy-ed .jy-ed-panel-player.is-fullscreen .jy-ed-player-stage { background: #000; }
+.jy-ed-panel-inspector, .sc-inspector.jy-ed-inspector {
+  flex: 0 0 391px;
+  width: 391px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  background: #1b1b1c;
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+/* 左侧 10 个素材页签：高 42px，#29292d 底，激活青色 #00c0cc */
+.jy-ed-left-tabs {
+  flex: none;
+  height: 42px;
+  display: flex;
+  align-items: stretch;
+  justify-content: flex-start;
+  padding: 0 4px;
+  background: #29292d;
+  border-radius: 6px 6px 0 0;
+}
+.jy-ed-left-tab {
+  flex: 0 0 57px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #d4d4d4;
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.jy-ed-left-tab:hover { color: #fff; }
+.jy-ed-left-tab.is-on { color: #00c0cc; font-weight: 600; }
+.jy-ed-left-tab-ico { display: inline-flex; height: 16px; align-items: center; }
+.jy-ed-left-tab-label { line-height: 1; }
+
+/* 左侧主体：子导航 + 素材区 */
+.jy-ed-left-body { flex: 1; min-height: 0; display: flex; }
+.jy-ed-subnav {
+  flex: 0 0 98px;
+  width: 98px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 6px;
+  background: #252528;
+  overflow-y: auto;
+}
+.jy-ed-subnav-item {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #d4d4d4;
+  font-size: 12px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.jy-ed-subnav-item:hover { background: #2d2d30; color: #fff; }
+.jy-ed-subnav-item.is-active { color: #00c0cc; font-weight: 600; }
+.jy-ed-subnav-item.is-pill { background: #343337; }
+.jy-ed-subnav-item.is-pill:hover { background: #3d3c40; }
+.jy-ed-subnav-item.is-pill.is-active { background: #343337; color: #00c0cc; }
+.jy-ed-subnav-caret { font-size: 9px; opacity: .9; }
+
+.jy-ed-media { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 12px 10px 10px 10px; }
+.jy-ed-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 26px;
+  border-radius: 5px;
+  background: #161617;
+  border: 1px solid #262628;
+}
+.jy-ed-search-ico { display: inline-flex; margin: 0 4px 0 8px; color: #6c6c6c; }
+.jy-ed-search-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 8px 0 0;
+  border: 0;
+  background: transparent;
+  color: #e8e8e8;
+  font-size: 12px;
+  outline: none;
+}
+.jy-ed-search-input::placeholder { color: #6c6c6c; }
+.jy-ed-media-tools { flex: none; display: flex; align-items: center; justify-content: space-between; margin-top: 10px; gap: 6px; }
+.jy-ed-import-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px 0 8px;
+  border: 1px dashed #333336;
+  border-radius: 5px;
+  background: #1f1f20;
+  color: #d4d4d4;
+  font-size: 12px;
+  cursor: pointer;
+}
+.jy-ed-import-btn:hover { background: #252528; color: #fff; }
+.jy-ed-import-plus {
+  width: 13px; height: 13px;
+  display: inline-grid; place-items: center;
+  border-radius: 50%;
+  background: #00c0cc;
+  color: #062326;
+}
+.jy-ed-import-plus svg { width: 11px; height: 11px; }
+.jy-ed-media-tools-right { display: flex; align-items: center; gap: 5px; }
+.jy-ed-tool-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 4px;
+  background: #2d2d2e;
+  color: #d4d4d4;
+  font-size: 11px;
+  cursor: pointer;
+}
+.jy-ed-tool-chip:hover { background: #34343a; color: #fff; }
+.jy-ed-media-label { flex: none; margin: 14px 0 8px; color: #d4d4d4; font-size: 12px; }
+.jy-ed-media-grid {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 20px 16px;
+  align-content: start;
+}
+.jy-ed-media-empty { padding: 24px 8px; color: #8e8e90; font-size: 12px; text-align: center; }
+.sc-library-item.jy-ed-media-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.sc-library-item.jy-ed-media-card:hover { background: transparent; }
+.jy-ed-media-thumb {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: 6px;
+  background: #0e3058;
+  overflow: hidden;
+}
+.jy-ed-media-thumb.has-cover { background: #000; }
+.jy-ed-media-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.jy-ed-media-wave {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 64%;
+  background: repeating-linear-gradient(90deg, #0e81b3 0 1px, transparent 1px 3px);
+  opacity: 1;
+}
+.jy-ed-media-duration { position: absolute; right: 5px; top: 5px; color: #fff; font-size: 11px; font-variant-numeric: tabular-nums; text-shadow: 0 1px 2px rgba(0,0,0,.6); }
+.jy-ed-media-added {
+  position: absolute; left: 4px; top: 4px;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, .55);
+  color: #fff;
+  font-size: 10px;
+}
+.jy-ed-media-name { color: #c9c9cb; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jy-ed-media-card:hover .jy-ed-media-name { color: #fff; }
+
+/* ── 中部播放器：标题栏 #29292d 高 42px，预览区黑色铺满，底部条 38px ── */
+.jy-ed-player-head {
+  flex: none;
+  height: 42px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 10px 0 12px;
+  background: #29292d;
+  border-radius: 6px 6px 0 0;
+}
+.jy-ed-player-title { color: #fff; font-size: 14px; font-weight: 700; line-height: 18px; }
+.jy-ed-iconbtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #b4b4b6;
+  cursor: pointer;
+}
+.jy-ed-iconbtn:hover { background: #26262a; color: #fff; }
+.jy-ed-player-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  padding: 0;
+  background: #1b1b1c;
+}
+/* 预览画面按画幅居中：参考图 9:16 预览为 188×327（y 79–405），四周露出面板底色 #1b1b1c */
+.jy-ed-preview { position: relative; display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; min-height: 0; padding: 0 0 8px; box-sizing: border-box; container-type: size; }
+/* 预览画幅：宽高同时受预览区宽/高约束并严格保持比例（--jy-preview-ratio 由 previewHtml 写入）。
+   旧写法固定 height:100% + max-width:100%，16:9 / 4:3 宽被压低后高度不变，实际渲染成约 1.27:1。 */
+.sc-monitor.jy-ed-monitor {
+  max-height: 100%;
+  max-width: 100%;
+  width: min(100cqw, calc(100cqh * var(--jy-preview-ratio, 0.5625)));
+  height: min(100cqh, calc(100cqw / var(--jy-preview-ratio, 0.5625)));
+  flex: none;
+  background: #000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  /* 画布内坐标：positionX / positionY 的百分比相对画布宽高，对应 cqw / cqh。 */
+  container-type: size;
+}
+.sc-monitor.jy-ed-monitor > .jy-ed-preview-layer.is-media { position: absolute; inset: 0; width: 100%; height: 100%; transform-origin: center center; }
+.sc-monitor.jy-ed-monitor .sc-preview-empty { width: 100%; height: 100%; background: #000; }
+.jy-ed-monitor video, .jy-ed-monitor .sc-preview-image { width: 100%; height: 100%; object-fit: contain; background: #000; display: block; pointer-events: none; }
+.jy-ed-monitor { position: relative; }
+/* 预览元素图层：选中时显示剪映式白色选中框与四角控制点；拖动内部移动位置、拖角点缩放。 */
+.jy-ed-preview-layer { box-sizing: border-box; cursor: move; touch-action: none; user-select: none; }
+.sc-monitor.jy-ed-monitor > .jy-ed-preview-layer.is-text {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
+  max-width: none;
+  transform-origin: center center;
+  padding: 2px;
+}
+.jy-ed-monitor .jy-ed-preview-layer.is-selected { outline: 1px solid #fff; outline-offset: 0; }
+.jy-ed-transform-handle {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .55);
+  z-index: 2;
+}
+/* 手柄完全落在图层内侧：画面层铺满画布时不会被 .jy-ed-monitor 的 overflow:hidden 裁掉一半。 */
+.jy-ed-transform-handle.is-nw { left: 0; top: 0; cursor: nwse-resize; }
+.jy-ed-transform-handle.is-ne { right: 0; top: 0; cursor: nesw-resize; }
+.jy-ed-transform-handle.is-sw { left: 0; bottom: 0; cursor: nesw-resize; }
+.jy-ed-transform-handle.is-se { right: 0; bottom: 0; cursor: nwse-resize; }
+.jy-ed-monitor .sc-preview-text { position: static; transform-origin: center center; max-width: none; padding: 0; box-sizing: border-box; text-align: center; pointer-events: none; white-space: pre-wrap; word-break: break-word; line-height: 1.2; }
+.jy-ed-player-bar {
+  flex: none;
+  height: 70px;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 36px 8px 0 12px;
+  background: #1b1b1c;
+  position: relative;
+  box-sizing: border-box;
+}
+.jy-ed-time { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.jy-ed-time-cur { color: #00c0cc; }
+.jy-ed-time-slash { color: #6c6c6c; }
+.jy-ed-time-total { color: #d4d4d4; }
+.jy-ed-listbtn { margin-left: 2px; color: #6c6c6c; }
+.jy-ed-playbtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #e8e8e8;
+  cursor: pointer;
+}
+.jy-ed-playbtn:hover { color: #fff; }
+.jy-ed-player-bar > .jy-ed-playbtn { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -58%); }
+.jy-ed-player-bar-right { margin-left: auto; display: flex; align-items: center; gap: 2px; }
+.jy-ed-ratio-wrap { position: relative; }
+.jy-ed-ratio-btn {
+  height: 22px;
+  padding: 0 5px;
+  border: 1px solid #5a5a5e;
+  border-radius: 3px;
+  background: transparent;
+  color: #e8e8e8;
+  font-size: 11px;
+  cursor: pointer;
+}
+.jy-ed-ratio-btn:hover, .jy-ed-ratio-btn.is-on { background: #2c2c30; color: #fff; }
+.jy-ed-ratio-pop {
+  position: absolute;
+  right: 0;
+  bottom: 28px;
+  z-index: 50;
+  min-width: 96px;
+  padding: 4px;
+  border-radius: 6px;
+  background: #232326;
+  border: 1px solid #333338;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, .5);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.jy-ed-ratio-pop button {
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #d4d4d4;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.jy-ed-ratio-pop button:hover { background: #34343a; color: #fff; }
+.jy-ed-ratio-pop button.is-on { color: #00c0cc; }
+/* 剪映风格剪辑界面样式（续）：右侧属性面板 / 时间线 / 片段 / 提示气泡 / Agent / 消息条。 */
+
+/* ── 右侧属性面板 ─────────────────────────────────────────── */
+/* 页签行高 42px、底 #29292d（与左侧页签条同色），激活青色；正文左右内边距 12px */
+.sc-inspector.jy-ed-inspector {
+  padding: 0;
+  gap: 0;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  height: auto;
+  box-shadow: 0 0 0 1px #000;
+}
+.jy-ed-insp-tabs {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 42px;
+  padding: 0 12px;
+  background: #29292d;
+  border-bottom: 0;
+  border-radius: 6px 6px 0 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.jy-ed-insp-tabs::-webkit-scrollbar { display: none; }
+.jy-ed-insp-tab {
+  flex: none;
+  height: 28px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #d4d4d4;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.jy-ed-insp-tab:hover { color: #fff; }
+.jy-ed-insp-tab.is-on { color: #00c0cc; font-weight: 600; }
+.jy-ed-insp-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 12px 14px;
+}
+.jy-ed-insp-empty { padding: 28px 12px; color: #8e8e90; text-align: center; }
+.jy-ed-insp-empty-title { font-size: 13px; color: #b4b4b6; }
+.jy-ed-insp-empty-meta { margin-top: 6px; font-size: 11px; color: #6c6c6c; }
+
+.jy-ed-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 28px;
+  margin-bottom: 6px;
+}
+.jy-ed-section-title { display: inline-flex; align-items: center; gap: 4px; color: #d4d4d4; font-size: 12px; font-weight: 400; }
+.jy-ed-section-tools { display: inline-flex; align-items: center; gap: 8px; color: #8e8e90; }
+.jy-ed-miniicon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #9a9a9c;
+  font-size: 13px;
+  cursor: pointer;
+}
+.jy-ed-miniicon:hover { background: #2a2a2e; color: #fff; }
+.jy-ed-expand { color: #8e8e90; font-size: 9px; margin-left: 2px; }
+
+.jy-ed-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 3px 0;
+}
+.jy-ed-row-plain { justify-content: space-between; }
+.jy-ed-row-label {
+  flex: 0 0 78px;
+  color: #d4d4d4;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.jy-ed-row-control {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.jy-ed-row-control.jy-ed-row-right { justify-content: flex-end; }
+
+/* 滑杆：2px 细线 #343337 + 白色 8×14 滑块 */
+.jy-ed-slider {
+  flex: 1;
+  min-width: 40px;
+  height: 18px;
+  margin: 0;
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+.jy-ed-slider::-webkit-slider-runnable-track { height: 2px; border-radius: 1px; background: #343337; }
+.jy-ed-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 8px;
+  height: 14px;
+  margin-top: -6px;
+  border-radius: 2px;
+  background: #fff;
+  border: 0;
+}
+.jy-ed-slider::-moz-range-track { height: 2px; border-radius: 1px; background: #343337; }
+.jy-ed-slider::-moz-range-thumb { width: 8px; height: 14px; border: 0; border-radius: 2px; background: #fff; }
+.jy-ed-slider:disabled { opacity: .35; cursor: default; }
+
+.jy-ed-numbox {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  min-width: 60px;
+  padding: 0 4px 0 6px;
+  border-radius: 4px;
+  background: #29292d;
+  border: 1px solid transparent;
+  box-sizing: border-box;
+}
+.jy-ed-numbox.is-disabled { opacity: .45; }
+.jy-ed-num {
+  width: 38px;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #e8e8e8;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  outline: none;
+  -moz-appearance: textfield;
+}
+.jy-ed-num::-webkit-outer-spin-button, .jy-ed-num::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.jy-ed-num-suffix { color: #b4b4b6; font-size: 11px; white-space: nowrap; }
+.jy-ed-numbox-axis { min-width: 70px; flex: 1; }
+.jy-ed-axis { color: #8e8e90; font-size: 11px; margin-right: 2px; }
+.jy-ed-numbox-rotation { min-width: 70px; }
+.jy-ed-kf {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #b4b4b6;
+  cursor: pointer;
+}
+.jy-ed-kf:hover { background: #2a2a2e; color: #fff; }
+
+/* 复选框 / 开关：未选中为 12×12 圆角实心块 #505057，选中青色 #00c0cc */
+.jy-ed-check-row { display: flex; align-items: center; gap: 5px; min-width: 0; color: #d4d4d4; font-size: 12px; cursor: pointer; }
+.jy-ed-check-row.is-disabled { opacity: .5; }
+.jy-ed-check-row .jy-ed-check { background: #505057; }
+.jy-ed-check-row .jy-ed-check:checked { background: #00c0cc; }
+.jy-ed-check {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: none;
+  width: 12px;
+  height: 12px;
+  margin: 0;
+  border-radius: 3px;
+  border: 0;
+  background: transparent;
+  position: relative;
+  cursor: pointer;
+}
+.jy-ed-check:checked { background: #00c0cc; }
+.jy-ed-check:checked::after {
+  content: '';
+  position: absolute;
+  left: 3px;
+  top: 0;
+  width: 4px;
+  height: 7px;
+  border: solid #062326;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.jy-ed-check:disabled { cursor: default; }
+.jy-ed-check-label { white-space: nowrap; }
+.jy-ed-help {
+  flex: none;
+  width: 12px; height: 12px;
+  display: inline-grid; place-items: center;
+  border-radius: 50%;
+  border: 1px solid #6c6c6c;
+  color: #8e8e90;
+  font-size: 9px;
+  line-height: 1;
+}
+.jy-ai-badge {
+  flex: none;
+  padding: 0 4px;
+  height: 12px;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #5b8ff9, #a06bf5);
+  color: #fff;
+  font-size: 8px;
+  font-weight: 700;
+  line-height: 1;
+}
+.jy-ed-divider { height: 1px; margin: 12px 0; background: #2d2d2e; }
+.jy-ed-hint { margin: 2px 0 4px; color: #8e8e90; font-size: 11px; line-height: 1.5; }
+.jy-ed-placeholder-small { padding: 24px 6px; color: #8e8e90; font-size: 12px; text-align: center; }
+
+/* 等比缩放开关（青色胶囊 + 白色圆点） */
+.jy-ed-switch { position: relative; display: inline-flex; align-items: center; cursor: pointer; }
+.jy-ed-switch input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+.jy-ed-switch span {
+  display: block;
+  width: 30px;
+  height: 16px;
+  border-radius: 999px;
+  background: #3a3a3e;
+  position: relative;
+  transition: background .12s ease;
+}
+.jy-ed-switch span::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #fff;
+  transition: left .12s ease;
+}
+.jy-ed-switch input:checked + span { background: #00c1cd; }
+.jy-ed-switch input:checked + span::after { left: 16px; }
+.jy-ed-switch input:focus-visible + span { outline: 2px solid #00c0cc; outline-offset: 1px; }
+
+/* 位置大小子页签：基础/抠像/蒙版/美颜美体 */
+.jy-ed-subtabs {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  margin-bottom: 10px;
+  border-radius: 5px;
+  background: #252528;
+}
+.jy-ed-subtab {
+  flex: 1;
+  height: 24px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #9a9a9c;
+  font-size: 12px;
+  cursor: pointer;
+}
+.jy-ed-subtab:hover { color: #e8e8e8; }
+.jy-ed-subtab.is-on { background: #505057; color: #fff; font-weight: 600; }
+
+.jy-ed-align-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 28px;
+  padding: 0 4px;
+  border-radius: 5px;
+  background: #252528;
+}
+.jy-ed-align-btn {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #c9c9cb;
+  cursor: pointer;
+}
+.jy-ed-align-btn:hover { background: #34343a; color: #fff; }
+.jy-ed-rotate-btn {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 50%;
+  background: #29292d;
+  color: #d4d4d4;
+  font-size: 13px;
+  cursor: pointer;
+}
+.jy-ed-rotate-btn:hover { background: #3a3a3e; color: #fff; }
+.jy-ed-speed-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.jy-ed-chip {
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid #343438;
+  border-radius: 4px;
+  background: #242426;
+  color: #d4d4d4;
+  font-size: 12px;
+  cursor: pointer;
+}
+.jy-ed-chip:hover { border-color: #4a4a4e; color: #fff; }
+.jy-ed-chip.is-on { background: #00c0cc; border-color: #00c0cc; color: #062326; font-weight: 600; }
+.jy-ed-text-field { display: flex; flex-direction: column; gap: 6px; }
+.jy-ed-textarea {
+  width: 100%;
+  min-height: 64px;
+  padding: 6px 8px;
+  border: 1px solid #333338;
+  border-radius: 5px;
+  background: #151517;
+  color: #e8e8e8;
+  font-size: 12px;
+  line-height: 1.5;
+  resize: vertical;
+  outline: none;
+}
+.jy-ed-textarea:focus { border-color: #00c0cc; }
+
+/* ── 时间线区 ───────────────────────────────────────────── */
+/* 时间线区：距主面板 7px 黑色间隙，左右/底部留 8px 边距，面板 1px 黑色描边，顶角 6px 圆角 */
+/* 参考图 1440×860：顶栏 36，主面板区 440（36–475），间隙 6，时间线 482–850（370） */
+.jy-ed-timeline {
+  flex: none;
+  height: 43%;
+  min-height: 260px;
+  display: flex;
+  flex-direction: column;
+  margin: 8px 8px 7px;
+  background: #1b1b1c;
+  border-radius: 0;
+  box-shadow: 0 0 0 1px #000;
+  overflow: hidden;
+}
+.sc-toolbar.jy-ed-toolbar {
+  flex: none;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 0 8px;
+  background: #29292d;
+  border-bottom: 0;
+  border-radius: 0;
+}
+.jy-ed-toolbar-left, .jy-ed-toolbar-right { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.jy-ed-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  min-width: 26px;
+  height: 24px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #d4d4d4;
+  cursor: pointer;
+}
+.jy-ed-tool:hover { background: #34343a; color: #fff; }
+.jy-ed-tool:active { background: #1f1f22; }
+.jy-ed-tool-accent { position: relative; color: #fff; }
+.jy-ed-tool-accent::after {
+  content: '';
+  position: absolute;
+  right: 2px;
+  top: 2px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #00c0cc;
+}
+.jy-ed-tool-toggle { width: 24px; height: 24px; padding: 0; background: #1b1b1c; color: #00c1cd; }
+.jy-ed-tool-toggle:hover { background: #26262a; color: #1ad4e0; }
+.jy-ed-tool-toggle.is-on { background: #1b1b1c; color: #00c1cd; }
+.jy-ed-tool-toggle.is-on:hover { background: #26262a; color: #1ad4e0; }
+.jy-ed-toolsep { width: 1px; height: 16px; background: #3a3a3e; margin: 0 4px; }
+.sc-zoom-slider.jy-ed-zoom {
+  width: 110px;
+  height: 20px;
+  margin: 0 2px;
+  accent-color: #d4d4d4;
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+.sc-zoom-slider.jy-ed-zoom::-webkit-slider-runnable-track { height: 2px; border-radius: 1px; background: #343337; }
+.sc-zoom-slider.jy-ed-zoom::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 8px;
+  height: 14px;
+  margin-top: -6px;
+  border-radius: 2px;
+  background: #fff;
+  border: 0;
+}
+.sc-zoom-slider.jy-ed-zoom::-moz-range-track { height: 2px; border-radius: 1px; background: #343337; }
+.sc-zoom-slider.jy-ed-zoom::-moz-range-thumb { width: 8px; height: 14px; border: 0; border-radius: 2px; background: #fff; }
+
+.sc-timeline-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0;
+  background: #1b1b1c;
+  position: relative;
+  scrollbar-color: #343337 transparent;
+  scrollbar-width: thin;
+}
+.sc-timeline-wrap::-webkit-scrollbar { height: 8px; width: 8px; }
+.sc-timeline-wrap::-webkit-scrollbar-thumb { background: #343337; border-radius: 4px; }
+.sc-timeline-wrap::-webkit-scrollbar-track { background: transparent; }
+.jy-ed-tl-content { position: relative; min-height: 100%; }
+/* 从左侧素材拖到时间线：轨道区高亮；拖到轨道下方空白处表示新建轨道。 */
+.sc-timeline-wrap.is-drop-target { background: #1f2a2b; box-shadow: inset 0 0 0 1px #00c0cc; }
+.sc-timeline-wrap.is-drop-target.is-drop-newtrack::after {
+  content: "+";
+  position: sticky;
+  left: 50%;
+  bottom: 8px;
+  display: block;
+  width: 24px;
+  height: 24px;
+  margin-top: 8px;
+  border-radius: 50%;
+  background: #00c0cc;
+  color: #062326;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 24px;
+  text-align: center;
+  pointer-events: none;
+  z-index: 5;
+}
+.jy-ed-tl-ruler-row { display: flex; align-items: stretch; height: 30px; }
+.jy-ed-tl-corner {
+  flex: 0 0 170px;
+  width: 170px;
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  background: #1b1b1c;
+  height: 30px;
+}
+.sc-app.jy-ed .sc-ruler {
+  position: relative;
+  flex: none;
+  height: 30px;
+  background: #1b1b1c;
+  border-bottom: 1px solid #232326;
+  cursor: pointer;
+  overflow: hidden;
+}
+.sc-app.jy-ed .sc-ruler .sc-tick { color: #8e8e90; }
+.sc-app.jy-ed .sc-tick {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  padding: 0;
+  border-left: 1px solid #4a4a4e;
+  color: #6c6c6c;
+  font-size: 10px;
+  line-height: 1;
+  pointer-events: none;
+}
+.sc-app.jy-ed .sc-tick i {
+  position: absolute;
+  left: 4px;
+  top: 8px;
+  font-style: normal;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.sc-app.jy-ed .sc-playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: transparent;
+  pointer-events: none;
+}
+.jy-ed-playhead-head {
+  position: absolute;
+  left: -4px;
+  top: 2px;
+  width: 9px;
+  height: 12px;
+  border-radius: 2px;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgba(0,0,0,.4);
+}
+.jy-ed-playhead-line {
+  position: absolute;
+  top: 30px;
+  bottom: 0;
+  width: 1px;
+  background: #fff;
+  pointer-events: none;
+  z-index: 4;
+  opacity: .9;
+}
+
+/* 轨道：左侧固定 170px 轨道头，右侧 lane 与标尺同一原点 */
+.sc-tracks.jy-ed-tracks { display: flex; flex-direction: column; }
+.sc-app.jy-ed .sc-track { display: flex; align-items: stretch; min-height: 56px; border-bottom: 1px solid #151516; }
+.sc-app.jy-ed .sc-track.is-alt .sc-track-lane { background: #202022; }
+.sc-app.jy-ed .sc-track-head {
+  flex: 0 0 170px;
+  width: 170px;
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  margin-left: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 3px;
+  padding: 0 8px 0 10px;
+  background: #1f1f21;
+  border-right: 1px solid #151516;
+  box-sizing: border-box;
+}
+.jy-ed-track-name {
+  flex: none;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #8e8e90;
+  font-size: 10px;
+  cursor: default;
+}
+.jy-ed-track-btns { display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; }
+.sc-track-btn.jy-ed-track-btn {
+  width: 22px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 4px;
+  background: #2a2a2c;
+  color: #b4b4b6;
+  font-size: 10px;
+  cursor: pointer;
+}
+.sc-track-btn.jy-ed-track-btn:hover { background: #3a3a3e; color: #fff; }
+.sc-track-btn.jy-ed-track-btn.on { background: #0f3c40; color: #00c0cc; }
+.jy-ed-cover-btn {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  height: 30px;
+  padding: 0 6px;
+  border: 1px solid #3a3a3e;
+  border-radius: 4px;
+  background: #2d2d2e;
+  color: #d4d4d4;
+  font-size: 11px;
+  cursor: pointer;
+}
+.jy-ed-cover-btn:hover { background: #3a3a3e; color: #fff; }
+.sc-app.jy-ed .sc-track-head { position: sticky; }
+.sc-app.jy-ed .sc-track-lane {
+  position: relative;
+  flex: none;
+  min-width: 0;
+  background: #1b1b1c;
+  cursor: crosshair;
+}
+.sc-app.jy-ed .sc-lane-add.jy-ed-lane-add {
+  position: absolute;
+  left: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  height: 24px;
+  padding: 0 10px;
+  border: 1px dashed #3a3a3e;
+  border-radius: 4px;
+  background: transparent;
+  color: #8e8e90;
+  font-size: 11px;
+  cursor: pointer;
+}
+.sc-app.jy-ed .sc-lane-add.jy-ed-lane-add:hover { border-color: #00c0cc; color: #e8e8e8; }
+
+/* 片段：音频深蓝 #0e3058 + 天蓝波形；视频青绿 #1d5f6b + 缩略帧条 */
+.sc-app.jy-ed .sc-clip.jy-ed-clip {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  border-radius: 2px;
+  border: 1px solid rgba(0, 0, 0, .5);
+  overflow: hidden;
+  color: #fff;
+  font-size: 11px;
+  padding: 0;
+  box-sizing: border-box;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+.sc-app.jy-ed .sc-clip.jy-ed-clip.selected { outline: 1px solid #fff; outline-offset: -1px; }
+.sc-app.jy-ed .sc-clip-label {
+  position: relative;
+  z-index: 2;
+  display: block;
+  padding: 2px 6px 0;
+  font-size: 11px;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .55);
+}
+.jy-ed-clip.is-audio { background: #0e3058; }
+.jy-ed-clip.is-audio .sc-clip-label { color: #fff; }
+.jy-ed-wave {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 4px;
+  height: 62%;
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  padding: 0 4px;
+  box-sizing: border-box;
+  pointer-events: none;
+  opacity: .85;
+}
+.jy-ed-wave i { flex: 1 1 0; min-width: 1px; background: #3aa8d8; border-radius: 1px 1px 0 0; display: block; }
+.jy-ed-clip.is-video { background: #1d5f6b; }
+.jy-ed-clip.is-video.selected, .jy-ed-clip.is-video:hover { background: #267786; }
+.jy-ed-clip.is-text { background: #6d5a2e; }
+.jy-ed-thumbs {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 18px;
+  bottom: 8px;
+  display: flex;
+  gap: 2px;
+  padding: 0 2px;
+  pointer-events: none;
+  opacity: .9;
+}
+.jy-ed-thumbs i {
+  flex: 1 1 0;
+  min-width: 2px;
+  border-radius: 1px;
+  background: linear-gradient(180deg, #4d8f9a, #2f6d78);
+}
+.sc-app.jy-ed .sc-clip-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 5px;
+  cursor: ew-resize;
+  background: rgba(255, 255, 255, .0);
+  opacity: 0;
+  transition: opacity .12s;
+  z-index: 3;
+}
+.sc-app.jy-ed .sc-clip:hover .sc-clip-handle,
+.sc-app.jy-ed .sc-clip.selected .sc-clip-handle { opacity: 1; background: rgba(255, 255, 255, .35); }
+.sc-app.jy-ed .sc-clip-handle.left { left: 0; }
+.sc-app.jy-ed .sc-clip-handle.right { right: 0; }
+
+.sc-app.jy-ed .sc-drag-tip {
+  position: absolute;
+  left: 180px;
+  bottom: 8px;
+  z-index: 5;
+  padding: 3px 8px;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, .78);
+  color: #fff;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.sc-app.jy-ed .sc-drag-tip.snapped { background: #00c0cc; color: #062326; }
+.sc-app.jy-ed .sc-drag-tip.is-error { background: rgba(180, 40, 40, .95); color: #fff; }
+
+/* ── 黄色 AI 粗剪提示气泡 ────────────────────────────────── */
+.jy-ed-tip {
+  position: absolute;
+  left: 44%;
+  top: 86%;
+  transform: translate(-50%, -100%);
+  z-index: 55;
+  max-width: 250px;
+  padding: 10px 12px 8px;
+  border-radius: 8px;
+  background: #f2c921;
+  color: #1b1b1c;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, .45);
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: left;
+}
+.jy-ed-tip-text { font-weight: 500; }
+.jy-ed-tip-ok {
+  display: block;
+  margin: 6px 0 0 auto;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: #1b1b1c;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.jy-ed-tip-ok:hover { text-decoration: underline; }
+.jy-ed-tip-arrow {
+  position: absolute;
+  left: 18px;
+  bottom: -5px;
+  width: 10px;
+  height: 10px;
+  background: #f2c921;
+  transform: rotate(45deg);
+}
+
+/* ── AI Agent 浮层（原 sc-agent 换剪映配色） ─────────────────── */
+.sc-app.jy-ed .sc-agent {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  z-index: 58;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px;
+  border: 1px solid #333338;
+  border-radius: 8px;
+  background: #1f1f22;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, .55);
+}
+.sc-app.jy-ed .sc-agent-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: #f0f0f0; }
+.sc-app.jy-ed .sc-agent-row { display: flex; gap: 6px; }
+.sc-app.jy-ed .sc-agent-input {
+  flex: 1;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid #3a3a3e;
+  border-radius: 4px;
+  background: #151517;
+  color: #e8e8e8;
+}
+.sc-app.jy-ed .sc-agent-input:focus { border-color: #00c0cc; outline: none; }
+.sc-app.jy-ed .sc-agent-reply { padding: 6px 8px; border-radius: 4px; background: #151517; color: #e8e8e8; }
+.sc-app.jy-ed .sc-agent-hint { color: #8e8e90; font-size: 11px; }
+.sc-app.jy-ed .sc-field { display: inline-flex; align-items: center; gap: 6px; color: #b4b4b6; }
+
+/* ── 底部消息条（导出结果 / 错误） ─────────────────────────── */
+.sc-app.jy-ed .sc-message.jy-ed-toast {
+  position: absolute;
+  left: 50%;
+  bottom: 54px;
+  transform: translateX(-50%);
+  z-index: 57;
+  max-width: 70%;
+  padding: 6px 14px;
+  border-radius: 6px;
+  background: rgba(30, 30, 34, .96);
+  border: 1px solid #3a3a3e;
+  color: #e8e8e8;
+  font-size: 12px;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, .5);
+  text-align: center;
+  pointer-events: none;
+}
+.sc-app.jy-ed .sc-message.jy-ed-toast.is-error { color: #ff9a92; border-color: rgba(234, 67, 53, .45); }
+
+/* 右键菜单 */
+.sc-menu-pop.jy-ed-context {
+  position: fixed;
+  z-index: 70;
+  min-width: 150px;
+  padding: 4px;
+  border-radius: 6px;
+  background: #232326;
+  border: 1px solid #333338;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, .55);
+}
+.sc-menu-pop.jy-ed-context button {
+  display: block;
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #e4e4e6;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.sc-menu-pop.jy-ed-context button:hover { background: #34343a; color: #fff; }
+
+/* 窄屏适配：小屏时收起右侧面板宽度、左右面板可换行 */
+@media (max-width: 1180px) {
+  .sc-app.jy-ed .jy-ed-panel-player { flex: 0 0 300px; width: 300px; }
+  .sc-app.jy-ed .sc-inspector.jy-ed-inspector { flex: 0 0 300px; width: 300px; }
+  .jy-ed-topbar-center { display: none; }
+}
+@media (max-width: 900px) {
+  .sc-app.jy-ed .jy-ed-main { flex-wrap: wrap; overflow-y: auto; }
+  .jy-ed-panel-left { flex: 1 1 100%; min-height: 260px; }
+  .jy-ed-panel-player { flex: 1 1 280px; width: auto; }
+  .sc-app.jy-ed .sc-inspector.jy-ed-inspector { flex: 1 1 280px; width: auto; }
+}
+
+/* 时间线工具条的 AI Agent 按钮激活态 */
+.jy-ed-tool.jy-ed-tool-ai.is-on { background: #0f3c40; color: #00c0cc; }
+/* Agent 浮层里的运行按钮沿用工具条样式 */
+.sc-app.jy-ed .sc-agent .sc-tool {
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 4px;
+  background: #00c0cc;
+  color: #062326;
+  font-weight: 600;
+  cursor: pointer;
+}
+.sc-app.jy-ed .sc-agent .sc-tool:disabled { opacity: .55; cursor: default; }
+
+/* 左侧素材：列表视图与工具按钮激活态 */
+.jy-ed-media-cards { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.jy-ed-media-grid.is-list { grid-template-columns: 1fr; gap: 6px; }
+.jy-ed-media-grid.is-list .jy-ed-media-card { flex-direction: row; align-items: center; gap: 8px; }
+.jy-ed-media-grid.is-list .jy-ed-media-thumb { width: 64px; flex: none; aspect-ratio: 1 / 1; }
+.jy-ed-media-grid.is-list .jy-ed-media-name { flex: 1; min-width: 0; }
+.jy-ed-tool-chip.is-on { background: #0f3c40; color: #00c0cc; }
+.jy-ed-subnav-item.is-pill.is-active { background: #3a3a3e; color: #00c0cc; }
+/* 素材列表：已有自己的滚动容器，外层不再重复限制高度 */
+.jy-ed-media-cards .jy-ed-media-grid { flex: 1; min-height: 0; overflow-y: auto; }
+
+/* 播放器「播放列表」弹层 */
+.jy-ed-playlist {
+  position: absolute;
+  left: 50%;
+  bottom: 42px;
+  transform: translateX(-50%);
+  z-index: 52;
+  width: 240px;
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 4px;
+  border-radius: 6px;
+  background: #232326;
+  border: 1px solid #333338;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, .55);
+}
+.jy-ed-playlist-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #d4d4d4;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.jy-ed-playlist-item:hover { background: #34343a; color: #fff; }
+.jy-ed-playlist-item.is-on { color: #00c0cc; }
+.jy-ed-playlist-time { flex: none; color: #8e8e90; font-variant-numeric: tabular-nums; font-size: 11px; }
+.jy-ed-playlist-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jy-ed-playlist-empty { padding: 10px; color: #8e8e90; font-size: 12px; text-align: center; }
+.jy-ed-iconbtn.is-on { color: #00c0cc; }
+
+/* 剪映编辑器新增元素：标记 / 入出点 / 标记弹层等 */
+/* 时间线容器：播放头线、拖拽提示与标记弹层需要定位上下文 */
+.sc-app.jy-ed .sc-timeline-wrap { position: relative; }
+/* 轨道区（轨道 + 入出点遮罩），遮罩只作用于此，不遮挡标尺与播放头 */
+.jy-ed-lanes { position: relative; min-height: 0; }
+.sc-app.jy-ed .sc-track.jy-ed-track { min-height: 56px; }
+.sc-app.jy-ed .sc-track-head.jy-ed-track-head { position: sticky; left: 0; z-index: 3; }
+
+/* 顶栏「菜单 ▾」下拉中的工程条目（沿用 .jy-ed-menu-pop button 的样式） */
+.jy-ed-menu-item { display: flex; align-items: center; justify-content: space-between; }
+.jy-ed-menu-item.is-on { color: #00c0cc; }
+.jy-ed-menu-item span { color: #8e8e90; font-size: 11px; margin-left: 12px; }
+
+/* 时间线工具条：通用工具按钮激活态（如剪辑模式）；吸附/联动等开关按钮的激活态见 .jy-ed-tool-toggle */
+.jy-ed-tool.is-on:not(.jy-ed-tool-toggle) { background: #0f3c40; color: #00c0cc; }
+.jy-ed-tool.is-on:not(.jy-ed-tool-toggle):hover { background: #12484d; color: #1ad4e0; }
+
+/* 标尺上的标记旗标：点击区 ≥12px，色块由内联 background 提供 */
+.jy-ed-marker {
+  position: absolute;
+  top: 0;
+  width: 12px;
+  min-width: 12px;
+  height: 18px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  cursor: pointer;
+  z-index: 5;
+}
+.jy-ed-marker i {
+  display: block;
+  width: 9px;
+  height: 13px;
+  margin: 0;
+  border-radius: 2px 2px 2px 0;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .4);
+  pointer-events: none;
+}
+.jy-ed-marker:hover i { filter: brightness(1.18); }
+.jy-ed-marker.is-open i { box-shadow: 0 0 0 2px #fff; }
+
+/* 标尺上的入出点括号 `[` / `]` */
+.jy-ed-inout {
+  position: absolute;
+  top: 6px;
+  height: 20px;
+  padding: 0 1px;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 20px;
+  font-family: Consolas, "SF Mono", Menlo, monospace;
+  cursor: pointer;
+  z-index: 5;
+  text-shadow: 0 0 2px rgba(0, 0, 0, .85);
+  user-select: none;
+}
+.jy-ed-inout:hover, .jy-ed-inout:active { color: #00c0cc; }
+
+/* 轨道区入出点范围外压暗遮罩 */
+.jy-ed-range-mask {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, .45);
+  pointer-events: none;
+  z-index: 1;
+}
+
+/* 标记编辑弹层：相对时间线左上角，避开 170px 轨道头 */
+.jy-ed-marker-pop {
+  position: absolute;
+  left: 180px;
+  top: 34px;
+  z-index: 20;
+  width: 260px;
+  box-sizing: border-box;
+  padding: 10px 12px 12px;
+  border-radius: 8px;
+  background: #232326;
+  border: 1px solid #333338;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, .55);
+  color: #e8e8e8;
+  font-size: 12px;
+}
+.jy-ed-marker-pop-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 24px;
+  margin-bottom: 8px;
+}
+.jy-ed-marker-pop-head strong { color: #f2f2f2; font-size: 13px; font-weight: 600; }
+.jy-ed-marker-pop-time { margin-left: auto; color: #8e8e90; font-size: 11px; font-variant-numeric: tabular-nums; }
+.jy-ed-marker-name {
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid #343438;
+  border-radius: 4px;
+  background: #1b1b1c;
+  color: #e8e8e8;
+  font-size: 12px;
+  outline: none;
+  box-sizing: border-box;
+}
+.jy-ed-marker-name:focus { border-color: #00c0cc; }
+.jy-ed-marker-name::placeholder { color: #6c6c6c; }
+.jy-ed-marker-colors { display: flex; align-items: center; gap: 8px; margin: 10px 0 12px; }
+.jy-ed-marker-color {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 50%;
+  box-sizing: border-box;
+  cursor: pointer;
+  outline: none;
+}
+.jy-ed-marker-color:hover { transform: scale(1.1); }
+.jy-ed-marker-color.is-on { border-color: #fff; box-shadow: 0 0 0 1px rgba(255, 255, 255, .4); }
+.jy-ed-marker-pop-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.jy-ed-marker-pop-actions .jy-mini-btn { height: 26px; padding: 0 10px; font-size: 12px; }
+
+/* 属性面板：下拉框 / 颜色选择 / 均衡器预设（深色面板可读） */
+.jy-ed-select {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid #343438;
+  border-radius: 4px;
+  background: #29292d;
+  color: #e8e8e8;
+  font-size: 12px;
+  outline: none;
+  box-sizing: border-box;
+  cursor: pointer;
+}
+.jy-ed-select:hover { border-color: #4a4a4e; }
+.jy-ed-select:focus { border-color: #00c0cc; }
+.jy-ed-select option { background: #232326; color: #e8e8e8; }
+.jy-ed-eq-presets { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
+.jy-ed-eq-preset {
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid #343438;
+  border-radius: 4px;
+  background: #242426;
+  color: #d4d4d4;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.jy-ed-eq-preset:hover { border-color: #4a4a4e; color: #fff; }
+.jy-ed-eq-preset:active, .jy-ed-eq-preset.is-on { background: #00c0cc; border-color: #00c0cc; color: #062326; font-weight: 600; }
+.jy-ed-color {
+  flex: none;
+  width: 34px;
+  height: 24px;
+  padding: 2px;
+  border: 1px solid #343438;
+  border-radius: 4px;
+  background: #29292d;
+  color: #e8e8e8;
+  cursor: pointer;
+  box-sizing: border-box;
+}
+.jy-ed-color:hover { border-color: #4a4a4e; }
+.jy-ed-color:focus { outline: none; border-color: #00c0cc; }
+.jy-ed-color::-webkit-color-swatch-wrapper { padding: 0; }
+.jy-ed-color::-webkit-color-swatch { border: 1px solid rgba(0, 0, 0, .6); border-radius: 2px; }
+.jy-ed-color::-moz-color-swatch { border: 1px solid rgba(0, 0, 0, .6); border-radius: 2px; }
+.jy-ed-color-value { color: #b4b4b6; font-size: 11px; font-family: Consolas, "SF Mono", Menlo, monospace; letter-spacing: .02em; }
+
+/* 导出设置弹窗遮罩：高于编辑器内其它浮层（顶栏菜单 60 / 右键菜单 70 等） */
+.jy-ex-mask { z-index: 300; }

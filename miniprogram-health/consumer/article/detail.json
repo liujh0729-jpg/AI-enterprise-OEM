@@ -1,6 +1,6 @@
 {
   "navigationBarTitleText": "详情",
   "enablePullDownRefresh": true,
-  "backgroundTextStyle": "dark",
+  "backgroundTextStyle": "@bgTextStyle",
   "usingComponents": {}
 }

@@ -5,6 +5,7 @@ import type { ToolRun } from '../run.js'
 import { checkCaptions, type CaptionCue, type CaptionIssue } from '../../studio/captions/qc.js'
 import { resegmentCaptions } from '../../studio/captions/resegment.ts'
 import { captionTemplate, listCaptionTemplates, resolveTemplateLayout } from '../../pipeline/caption-templates.ts'
+import { timeWords } from '../../pipeline/caption-document.ts'
 import { wrapCaption } from '../../pipeline/caption-layout.ts'
 import { CRT_PRESETS, crtFilter, type CrtPreset } from '../../pipeline/crt-effect.ts'
 import { quoteFilterPath } from '../../media/filter-escape.js'
@@ -108,9 +109,14 @@ function srtToAssEvents(srt: string, highlight: boolean): string {
     if (!caption) continue
     let body = caption
     if (highlight) {
-      const chars = Array.from(caption.replace(/\\N/g, ''))
-      const span = Math.max(1, Math.round(((end - start) * 100) / Math.max(1, chars.length)))
-      body = chars.map(char => `{\\k${span}}${char}`).join('')
+      // 按词分配时长（与显示宽度成正比），而不是按字平均分：长词停留更久，节奏更自然。
+      const plain = caption.replace(/\\N/g, '')
+      const words = timeWords(plain, start, end)
+      body = words.map(word => {
+        const span = Math.max(1, Math.round((word.end - word.start) * 100))
+        // ASS 的 \k 单位是厘秒；空白并入前一个词，避免多出空档。
+        return `{\\k${span}}${word.text}${word === words[words.length - 1] ? '' : ' '}`
+      }).join('').replace(/ $/u, '')
     }
     events.push(`Dialogue: 0,${assTime(start)},${assTime(end)},Caption,,0,0,0,,${body}`)
   }

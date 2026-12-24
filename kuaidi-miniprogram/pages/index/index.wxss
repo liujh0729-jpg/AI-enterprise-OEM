@@ -7,7 +7,7 @@
 
 .pick-row {
   padding: 24rpx 0;
-  border-top: 1rpx solid #f0f1f3;
+  border-top: 1rpx solid var(--border-light, #f0f1f3);
 }
 
 .pick-row:first-of-type {
@@ -25,14 +25,14 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  background: #ffffff;
+  background: var(--bg-card, #ffffff);
   border-radius: 16rpx;
   padding: 16rpx 24rpx;
   margin-bottom: 20rpx;
 }
 
 .switch-link {
-  color: #1f6feb;
+  color: var(--brand, #1f6feb);
   font-size: 24rpx;
 }
 
@@ -65,15 +65,15 @@
 .grid-item {
   width: calc(50% - 10rpx);
   box-sizing: border-box;
-  background: #ffffff;
+  background: var(--bg-card, #ffffff);
   border-radius: 20rpx;
   padding: 28rpx;
   margin-bottom: 20rpx;
-  box-shadow: 0 2rpx 8rpx rgba(31, 35, 41, 0.04);
+  box-shadow: var(--shadow-card, 0 2rpx 8rpx rgba(31, 35, 41, 0.04));
 }
 
 .grid-item.primary {
-  background: #1f6feb;
+  background: var(--brand-solid, #1f6feb);
   color: #ffffff;
 }
 
@@ -89,7 +89,7 @@
 .grid-sub {
   margin-top: 6rpx;
   font-size: 22rpx;
-  color: #8a8f99;
+  color: var(--text-muted, #8a8f99);
 }
 
 .company-row {
@@ -99,7 +99,7 @@
 }
 
 .company-row + .company-row {
-  border-top: 1rpx solid #f0f1f3;
+  border-top: 1rpx solid var(--border-light, #f0f1f3);
 }
 
 .company-name {
@@ -113,7 +113,7 @@
 
 .service-arrow {
   font-size: 44rpx;
-  color: #c0c4cc;
+  color: var(--text-placeholder, #c0c4cc);
 }
 
 .contact-row {
@@ -123,7 +123,7 @@
 }
 
 .contact-value {
-  color: #1f2329;
+  color: var(--text-primary, #1f2329);
 }
 
 .footer {

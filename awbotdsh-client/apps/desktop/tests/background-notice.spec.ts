@@ -19,9 +19,10 @@ function setup() {
   const response = Promise.withResolvers<MessageBoxReturnValue>()
   const show = vi.fn<(options: MessageBoxOptions) => Promise<MessageBoxReturnValue>>(() => response.promise)
   const focus = vi.fn()
+  const quit = vi.fn()
   const hide = vi.fn()
-  const options = { markerPath, locale: () => resolveDesktopLocale('zh'), show, focus }
-  return { root, markerPath, response, show, focus, hide, options, notice: new DesktopBackgroundNotice(options) }
+  const options = { markerPath, locale: () => resolveDesktopLocale('zh'), show, focus, quit }
+  return { root, markerPath, response, show, focus, quit, hide, options, notice: new DesktopBackgroundNotice(options) }
 }
 
 it('keeps the window visible until confirmation and remembers acknowledgement across launches', async () => {
@@ -32,7 +33,7 @@ it('keeps the window visible until confirmation and remembers acknowledgement ac
   expect(f.hide).not.toHaveBeenCalled()
   expect(existsSync(f.markerPath)).toBe(false)
   expect(f.show).toHaveBeenCalledExactlyOnceWith({ type: 'info', title: 'AWBotDSH',
-    message: '正在运行的任务不会中断，可在系统托盘中重新打开窗口', buttons: ['确认'], defaultId: 0, cancelId: -1 })
+    message: '正在运行的任务不会中断，可在系统托盘中重新打开窗口', buttons: ['隐藏到托盘', '退出', '取消'], defaultId: 0, cancelId: 2 })
   expect(f.focus).toHaveBeenCalledOnce()
   f.response.resolve({ response: 0, checkboxChecked: false })
   await vi.waitFor(() => { expect(f.hide).toHaveBeenCalledOnce() })
@@ -45,8 +46,22 @@ it('keeps the window visible until confirmation and remembers acknowledgement ac
 it('keeps cancellation eligible for another close and never records it', async () => {
   const f = setup()
   f.notice.close(f.hide)
-  f.response.resolve({ response: -1, checkboxChecked: false })
+  f.response.resolve({ response: 2, checkboxChecked: false })
   await f.response.promise
+  expect(f.hide).not.toHaveBeenCalled()
+  expect(existsSync(f.markerPath)).toBe(false)
+  f.show.mockResolvedValue({ response: 0, checkboxChecked: false })
+  f.notice.close(f.hide)
+  await vi.waitFor(() => { expect(f.hide).toHaveBeenCalledOnce() })
+  expect(f.show).toHaveBeenCalledTimes(2)
+})
+
+it('quits through the normal quit path without hiding to the tray or recording acknowledgement', async () => {
+  const f = setup()
+  f.notice.close(f.hide)
+  f.response.resolve({ response: 1, checkboxChecked: false })
+  await f.response.promise
+  await vi.waitFor(() => { expect(f.quit).toHaveBeenCalledOnce() })
   expect(f.hide).not.toHaveBeenCalled()
   expect(existsSync(f.markerPath)).toBe(false)
   f.show.mockResolvedValue({ response: 0, checkboxChecked: false })

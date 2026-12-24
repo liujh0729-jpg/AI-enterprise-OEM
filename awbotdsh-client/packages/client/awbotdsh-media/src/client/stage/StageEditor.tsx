@@ -668,7 +668,7 @@ export function StageEditor({ locale, projectId, onBack }: StageEditorProps): Re
     setError('')
     try {
       // 新建导演台用设置初值（帧率/时长/焦距/画幅）；已存在文档打开时不被覆盖。
-      const document = withStageDefaults(await createStage(projectId, L('未命名导演台', 'Untitled stage')), defaults)
+      const document = withStageDefaults(await createStage(projectId, L('未命名 3D', 'Untitled 3D')), defaults)
       const summary = { id: document.id, title: document.title, updatedAt: document.updatedAt, shotCount: document.shots.length }
       setProjects(list => [summary, ...list])
       setStageId(document.id)
@@ -702,7 +702,7 @@ export function StageEditor({ locale, projectId, onBack }: StageEditorProps): Re
     const document = session.document
     const result = op === 'add' ? addShotWithDefaults(document, defaults) : op === 'duplicate' ? duplicateShot(document, document.activeShotId) : deleteShot(document, document.activeShotId)
     if (result.ok) apply(result.document)
-    else setToast(result.reason === 'max-shots' ? L('每个导演台最多 30 个镜头', 'At most 30 shots') : L('至少保留一个镜头', 'Keep at least one shot'))
+    else setToast(result.reason === 'max-shots' ? L('每个 3D 场景最多 30 个镜头', 'At most 30 shots per 3D scene') : L('至少保留一个镜头', 'Keep at least one shot'))
   }, [L, apply, defaults, session])
 
   const switchTo = useCallback((id: string) => {
@@ -861,24 +861,24 @@ export function StageEditor({ locale, projectId, onBack }: StageEditorProps): Re
     return createElement('div', { className: cx('stage-page', 'stage-empty') },
       createElement('header', { className: cx('stage-header') },
         button({ className: cx('btn', 'small'), onClick: onBack }, `← ${L('返回', 'Back')}`),
-        createElement('strong', null, L('3D导演台', "3D Director's Desk"))),
-      createElement('p', { className: cx('hint') }, L('先在「影视画布」创建或选择项目，再打开导演台。', 'Create or select a project on the canvas first.')))
+        createElement('strong', null, L('3D', '3D'))),
+      createElement('p', { className: cx('hint') }, L('先在「影视画布」创建或选择项目，再打开 3D。', 'Create or select a project on the canvas first.')))
   }
 
   if (!session) {
     return createElement('div', { className: cx('stage-page') },
       createElement('header', { className: cx('stage-header') },
         button({ className: cx('btn', 'small'), onClick: onBack }, `← ${L('返回', 'Back')}`),
-        createElement('strong', null, L('3D导演台', "3D Director's Desk")),
+        createElement('strong', null, L('3D', '3D')),
         createElement('button', {
           type: 'button',
           className: cx('btn', 'small', 'primary'),
           onClick: () => void create(),
           disabled: busy !== '',
-        }, L('新建导演台', 'New stage'))),
+        }, L('新建 3D', 'New 3D'))),
       error ? createElement('div', { className: cx('message', 'error') }, error) : null,
       projects.length === 0
-        ? createElement('div', { className: cx('empty') }, L('这个项目还没有导演台，点「新建导演台」开始。', 'No stages yet; click New stage.'))
+        ? createElement('div', { className: cx('empty') }, L('这个项目还没有 3D，点「新建 3D」开始。', 'No 3D scenes yet; click New 3D.'))
         : createElement('div', { className: cx('stage-list') }, projects.map(item =>
           createElement('button', {
             key: item.id,

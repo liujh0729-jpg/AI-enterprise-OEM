@@ -44,16 +44,34 @@ function fakeService () {
     saveOutline: vi.fn(),
     generateSection: vi.fn(async () => ({ id: 1 })),
     generateAll: vi.fn(async () => ({ project: { id: 1 }, failures: [] })),
+    review: vi.fn(async () => ({ id: 1, review: { score: 80 } })),
+    exportReview: vi.fn(() => ({ filename: 'r.md', type: 'text/markdown', body: '# r' })),
+    export: vi.fn(() => ({ filename: 'b.md', type: 'text/markdown', body: '# b' })),
+  }
+  const tenderReview = {
+    list: vi.fn(() => [{ id: 2, title: '招标解析', hasReview: false }]),
+    get: vi.fn(() => ({ id: 2, title: '招标解析', review: null })),
+    create: vi.fn(async () => ({ id: 2 })),
+    update: vi.fn(),
+    remove: vi.fn(async () => ({ id: 2, deleted: true })),
+    analyze: vi.fn(async () => ({ id: 2, review: { findings: [] } })),
+    export: vi.fn(() => ({ filename: 't.md', type: 'text/markdown', body: '# t' })),
   }
   return {
     local,
     cloud,
     bid,
+    tenderReview,
+    matchRows: vi.fn((body: Record<string, unknown>) => ({ profile: {}, rows: body.rows })),
     code: {
       reverseState: vi.fn(async () => ({ serverName: 'rea', ready: true })),
       reverseProbe: vi.fn(async () => ({ ok: true })),
       reverseRestart: vi.fn(async () => ({ ok: true })),
       reversePrompt: vi.fn((input: Record<string, unknown>) => ({ prompt: 'reverse task', ...input })),
+      selfHeal: {
+        diagnose: vi.fn(async (input: Record<string, unknown>) => ({ summary: `问题：${String(input.module)}：${String(input.error)}`, ...input })),
+        report: vi.fn(async (input: Record<string, unknown>) => ({ reported: false, queued: true, message: '已暂存', endpoint: '/api/backend/enterprise/client-errors', ...input })),
+      },
     },
     state: vi.fn(async () => ({ sources: [] })),
     account: vi.fn(async () => ({ connected: true })),
@@ -137,6 +155,57 @@ describe('daily action dispatch', () => {
       question: '登录流程',
       mode: 'android',
     })
+  })
+
+  it('routes code/self-heal diagnose and report actions', async () => {
+    const mocks = fakeService()
+    const service = asService(mocks)
+    const diagnosis = await dailyAction(service, 'POST', 'code/self-heal', {
+      action: 'diagnose', module: '模型设置', error: '连接失败', detail: 'stack', projectId: '7',
+    }, new URLSearchParams())
+    expect(diagnosis).toMatchObject({ summary: '问题：模型设置：连接失败', module: '模型设置', error: '连接失败', detail: 'stack', projectId: 7 })
+    expect(mocks.code.selfHeal.diagnose).toHaveBeenCalledWith({ module: '模型设置', error: '连接失败', detail: 'stack', projectId: 7 })
+    const report = await dailyAction(service, 'POST', 'code/self-heal', {
+      action: 'report', module: '模型设置', error: '连接失败',
+    }, new URLSearchParams())
+    expect(report).toMatchObject({ reported: false, queued: true })
+    expect(mocks.code.selfHeal.report).toHaveBeenCalledWith({ module: '模型设置', error: '连接失败', detail: '', projectId: 0 })
+  })
+
+  it('routes tender review, matching and bid review actions', async () => {
+    const mocks = fakeService()
+    const service = asService(mocks)
+    expect(await dailyAction(service, 'GET', 'tender/reviews', {}, new URLSearchParams())).toEqual([{ id: 2, title: '招标解析', hasReview: false }])
+    expect(await dailyAction(service, 'GET', 'tender/review', {}, new URLSearchParams('id=2'))).toMatchObject({ id: 2 })
+    expect(await dailyAction(service, 'GET', 'tender/review/export', {}, new URLSearchParams('id=2&format=word'))).toMatchObject({ filename: 't.md' })
+    expect(mocks.tenderReview.export).toHaveBeenCalledWith(2, 'word')
+    await dailyAction(service, 'POST', 'tender/match', { rows: [{ projectName: 'A' }], business: '软件' }, new URLSearchParams())
+    expect(mocks.matchRows).toHaveBeenCalledWith({ rows: [{ projectName: 'A' }], business: '软件' })
+    await dailyAction(service, 'POST', 'tender/review/analyze', { id: '2' }, new URLSearchParams())
+    expect(mocks.tenderReview.analyze).toHaveBeenCalledWith(2)
+    await dailyAction(service, 'POST', 'bid/review', { id: '1' }, new URLSearchParams())
+    expect(mocks.bid.review).toHaveBeenCalledWith(1)
+  })
+
+  it('routes PPT style import/remove and gongwen apply', async () => {
+    const ppt = {
+      importStyleFromPptx: vi.fn(async (input: { bytes: Uint8Array; name?: unknown; filename?: unknown }) => ({
+        style: { id: 'custom-demo' }, extracted: { bytes: Buffer.from(input.bytes).toString('utf8'), name: input.name, filename: input.filename },
+      })),
+      removeStyle: vi.fn(async (id: string) => ({ id, removed: true })),
+      styles: vi.fn(() => []),
+    }
+    const service = {
+      ppt,
+      applyGongwen: vi.fn(async (id: number) => ({ doc: { id }, layout: { standard: 'GB/T 9704-2012' } })),
+    } as unknown as DailyService
+    const body = { base64: Buffer.from('zip-bytes').toString('base64'), name: '模板', filename: '模板.pptx' }
+    const imported = await dailyAction(service, 'POST', 'ppt/style/import', body, new URLSearchParams()) as { extracted: { bytes: string; name: string; filename: string } }
+    expect(imported.extracted).toEqual({ bytes: 'zip-bytes', name: '模板', filename: '模板.pptx' })
+    await expect(dailyAction(service, 'POST', 'ppt/style/import', {}, new URLSearchParams())).rejects.toThrow('base64')
+    await expect(dailyAction(service, 'POST', 'ppt/style/remove', { id: 'custom-demo' }, new URLSearchParams())).resolves.toEqual({ id: 'custom-demo', removed: true })
+    await expect(dailyAction(service, 'POST', 'office/gongwen/apply', { id: '5' }, new URLSearchParams())).resolves.toMatchObject({ doc: { id: 5 } })
+    expect(service.applyGongwen).toHaveBeenCalledWith(5)
   })
 
   it('rejects unknown actions and normalizes invalid ids to zero', async () => {

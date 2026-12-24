@@ -36,6 +36,7 @@ const SETTINGS = {
   embeddingModel: '',
   embeddingDimension: 0,
   enhanceModel: '',
+  model3dModel: '',
   ttsVoice: 'alloy',
   mediaConcurrency: 2,
   workspaceDir: '/tmp/drama',
@@ -71,6 +72,7 @@ const CATALOG = {
     groups: {
       image: [{ id: 'ap-seedream-5.0-pro' }, { id: 'ap-seedream-4.0' }],
       music: [{ id: 'ap-music-1' }],
+      threeD: [{ id: 'hy3d-2.1' }, { id: 'tripo-v2' }],
     },
   },
 }
@@ -222,7 +224,7 @@ describe('创作设置的分类默认继承全局', () => {
     dp.render()
     // 创作默认存在时优先显示它，并可恢复继承。
     expect(document.body.textContent).toContain('创作默认')
-    ;(document.querySelector('[data-act="restore-inherit-model"]') as HTMLButtonElement | null)?.click()
+    ;(document.querySelector('[data-act="restore-inherit-model"]') as HTMLButtonElement).click()
     expect(calls.find(call => call.path === '/settings')).toEqual({ path: '/settings', body: { repairSelection: null } })
 
     // `dp.state.data` 是宽泛的记录；这里只需检查设置里的 repairSelection 字段。
@@ -235,7 +237,41 @@ describe('创作设置的分类默认继承全局', () => {
     calls.length = 0
     dp.state.settingsModelTab = 'music'
     dp.render()
-    ;(document.querySelector('[data-act="restore-inherit-model"]') as HTMLButtonElement | null)?.click()
+    ;(document.querySelector('[data-act="restore-inherit-model"]') as HTMLButtonElement).click()
     expect(calls.find(call => call.path === '/settings')).toEqual({ path: '/settings', body: { musicModel: '' } })
+  })
+
+  it('3D 模型（threeD）继承分类默认，设为默认写 model3dModel，恢复继承清空该字段', () => {
+    const { dp, calls } = boot({
+      threeD: { model: 'hy3d-2.1', provider: '', value: 'hy3d-2.1', source: 'model-defaults', inheritable: true },
+    })
+    dp.state.settingsModelTab = 'threeD'
+    dp.render()
+
+    // 创作未设置时显示继承全局默认，并标出全局默认行。
+    const inheritText = document.body.textContent ?? ''
+    expect(inheritText).toContain('未设置创作默认，继承全局默认：hy3d-2.1')
+    expect(document.querySelector('.model-badge.is-inherited')).not.toBeNull()
+    expect(document.querySelector('[data-act="restore-inherit-model"]')).toBeNull()
+
+    // 设为默认只写插件设置 model3dModel。
+    const setDefault = document.querySelector('[data-act="set-default-model"]') as HTMLButtonElement | null
+    expect(setDefault?.getAttribute('data-category')).toBe('threeD')
+    expect(setDefault?.getAttribute('data-model')).toBe('hy3d-2.1')
+    setDefault?.click()
+    expect(calls.find(call => call.path === '/settings')).toEqual({ path: '/settings', body: { model3dModel: 'hy3d-2.1' } })
+
+    // 创作设置有自己的默认时优先，并可恢复继承（只清 model3dModel，不改全局）。
+    calls.length = 0
+    const settings = dp.state.data.settings as typeof SETTINGS
+    settings.model3dModel = 'tripo-v2'
+    dp.render()
+    expect(document.body.textContent).toContain('创作默认：tripo-v2')
+    expect(document.body.textContent).not.toContain('继承全局默认')
+    const restore = document.querySelector('[data-act="restore-inherit-model"]') as HTMLButtonElement | null
+    expect(restore?.getAttribute('data-category')).toBe('threeD')
+    restore?.click()
+    expect(calls.find(call => call.path === '/settings')).toEqual({ path: '/settings', body: { model3dModel: '' } })
+    expect(calls.some(call => JSON.stringify(call.body ?? '').includes('platformDefaults'))).toBe(false)
   })
 })

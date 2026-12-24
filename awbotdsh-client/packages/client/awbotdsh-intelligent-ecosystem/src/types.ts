@@ -127,6 +127,19 @@ export interface InsightProduct {
   colors: string[]
   listedAt: string
   collectedAt: string
+  /** 以下为趋势升级字段（知衣式商品属性）；旧数据不带，分析时缺字段跳过该维度。 */
+  category?: string
+  brand?: string
+  style?: string
+  fabric?: string
+  silhouette?: string
+  pattern?: string
+  craft?: string
+  length?: string
+  sizes?: string[]
+  salesAmount?: number | null
+  favorites?: number | null
+  rating?: number | null
 }
 
 export interface InsightReport {
@@ -267,6 +280,80 @@ export interface InsightQuadrantPoint {
   productCount: number
 }
 
+export interface InsightCategoryMetric {
+  category: string
+  count: number
+  share: number
+  avgPrice: number
+  avgSales: number
+  hotScore: number
+}
+
+export interface InsightAttributeMetric {
+  dimension: InsightAttributeDimension
+  value: string
+  count: number
+  share: number
+  avgPrice: number
+  avgSales: number
+}
+
+export type InsightAttributeDimension = 'brand' | 'style' | 'fabric' | 'silhouette' | 'pattern' | 'craft' | 'length'
+
+export interface InsightCrossCell {
+  row: string
+  col: string
+  count: number
+  avgPrice: number
+  avgSales: number
+}
+
+export interface InsightCrossTab {
+  id: string
+  title: string
+  rowLabel: string
+  colLabel: string
+  rows: string[]
+  cols: string[]
+  cells: InsightCrossCell[]
+}
+
+export interface InsightPriceTrendPoint {
+  period: string
+  count: number
+  avgPrice: number
+  avgSales: number
+}
+
+export interface InsightHotWord {
+  word: string
+  count: number
+  avgSales: number
+  hotScore: number
+}
+
+export interface InsightCompetitorMetric {
+  shop: string
+  count: number
+  avgPrice: number
+  totalSales: number
+  avgReviews: number
+  newRatio: number
+  hotScore: number
+}
+
+export interface InsightRankingItem {
+  id: number
+  title: string
+  shop: string
+  url: string
+  price: number | null
+  sales: number | null
+  reviews: number | null
+  hotScore: number
+  listedAt: string
+}
+
 export interface InsightAnalysis {
   scope: InsightScope
   days: number
@@ -283,4 +370,12 @@ export interface InsightAnalysis {
   newContent24h: number
   avgPrice: number
   topProducts: InsightProduct[]
+  /** 以下为趋势升级指标；hotspot 工具下为空数组。旧调用方可不读。 */
+  categories: InsightCategoryMetric[]
+  attributes: InsightAttributeMetric[]
+  crossTabs: InsightCrossTab[]
+  priceTrend: InsightPriceTrendPoint[]
+  hotWords: InsightHotWord[]
+  competitors: InsightCompetitorMetric[]
+  rankings: InsightRankingItem[]
 }

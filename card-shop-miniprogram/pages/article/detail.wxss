@@ -24,5 +24,5 @@
   width: 100%;
   margin-top: 16rpx;
   border-radius: 12rpx;
-  background: #f2f3f5;
+  background: var(--bg-subtle, #f2f3f5);
 }

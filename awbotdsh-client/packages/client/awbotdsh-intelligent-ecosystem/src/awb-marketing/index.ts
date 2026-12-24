@@ -32,5 +32,9 @@ export async function applyMarketing(ctx: Context): Promise<void> {
     whenToUse: MARKETING_SKILL_WHEN,
   }))
   registerRoutes(ctx, service)
+  // 品牌上下文、内置方法模板与已有内容资产同步沉淀到本地知识库（幂等；知识库不可用时静默跳过）。
+  await service.syncMarketingKnowledge().catch((error: unknown) => {
+    ctx.logger.warn(`营销知识同步知识库失败：${error instanceof Error ? error.message : String(error)}`)
+  })
   ctx.logger.info('营销工具已启用：/marketing（GEO 数据保存在本机）')
 }

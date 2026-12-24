@@ -12,6 +12,8 @@ export interface DesktopBackgroundNoticeOptions {
   readonly locale: () => DesktopLocale
   readonly show: (options: MessageBoxOptions) => Promise<MessageBoxReturnValue>
   readonly focus: () => void
+  /** Quit through the application's normal quit path when the user chooses Quit instead of hiding. */
+  readonly quit: () => void
 }
 
 /** Only an explicit acknowledgement permits the first hide; cancelled prompts remain eligible. */
@@ -41,9 +43,13 @@ export class DesktopBackgroundNotice {
   private async confirm(hide: () => void): Promise<void> {
     try {
       const { messages } = this.options.locale()
+      // Windows orders task-dialog buttons left to right: hide, quit, then cancel last.
       const result = await this.options.show({ type: 'info', title: messages.aboutProduct,
-        message: messages.backgroundNoticeBody, buttons: [messages.backgroundNoticeConfirm], defaultId: 0, cancelId: -1 })
-      if (this.disposed || result.response !== 0) return
+        message: messages.backgroundNoticeBody,
+        buttons: [messages.backgroundNoticeHide, messages.quit, messages.cancel], defaultId: 0, cancelId: 2 })
+      if (this.disposed) return
+      if (result.response === 1) { this.options.quit(); return }
+      if (result.response !== 0) return
       this.acknowledged = true
       try {
         mkdirSync(dirname(this.options.markerPath), { recursive: true })

@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import clsx from 'clsx'
 import {
-  IconChevronDownOutlineRegular, Menu, PermissionIconAutoReviewMedium, PermissionIconAutoReviewRegular,
+  IconChevronDownOutlineRegular, IconWarningOutlineRegular, Menu, PermissionIconAutoReviewMedium, PermissionIconAutoReviewRegular,
   PermissionIconFullAccessMedium, PermissionIconFullAccessRegular, PermissionIconReadOnlyMedium,
   PermissionIconReadOnlyRegular, PermissionIconWorkspaceWriteMedium, PermissionIconWorkspaceWriteRegular,
-  RiskConfirmation,
+  RiskConfirmation, Toast,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {
@@ -53,6 +53,16 @@ function optionBadge(value: string, t: PermissionSelectProps['t']): string | und
 }
 
 /** Resolve locale-owned copy for the shipped Auto option; preserve host copy for other presets. */
+/** Error banner hold: long enough to read a failure that names its error code. */
+const ERROR_HOLD_MS = 6000
+
+/** Localized readable failure text; a thrown error carries its own code in the message. */
+function failureMessage(reason: unknown, t: PermissionSelectProps['t']): string {
+  if (reason instanceof Error && reason.message !== '') return t('error.failed', { reason: reason.message })
+  if (typeof reason === 'string' && reason !== '') return t('error.failed', { reason })
+  return t('error.rejected')
+}
+
 function optionDescription(
   option: PresetOption,
   t: PermissionSelectProps['t'],
@@ -85,6 +95,8 @@ export function PermissionSelect({
   const [open, setOpen] = useState(false)
   const [confirmation, setConfirmation] = useState<string | null>(null)
   const [acknowledged, setAcknowledged] = useState(false)
+  const [error, setError] = useState<{ seq: number; text: string; preset: string } | null>(null)
+  const errorSeq = useRef(0)
 
   useEffect(() => {
     if (!locked && selection !== undefined && catalog !== null
@@ -96,10 +108,18 @@ export function PermissionSelect({
 
   const submit = useCallback((id: string): void => {
     setPick(id)
-    void select(id)
-      .catch(() => false)
-      .then(() => { setPick(null) })
-  }, [select])
+    setError(null)
+    void select(id).then((accepted) => {
+      setPick(null)
+      if (accepted) return
+      errorSeq.current += 1
+      setError({ seq: errorSeq.current, text: t('error.rejected'), preset: id })
+    }, (reason: unknown) => {
+      setPick(null)
+      errorSeq.current += 1
+      setError({ seq: errorSeq.current, text: failureMessage(reason, t), preset: id })
+    })
+  }, [select, t])
 
   const closeConfirmation = useCallback((): void => {
     setAcknowledged(false)
@@ -198,6 +218,10 @@ export function PermissionSelect({
           </button>
         }
       />
+      {error !== null && <Toast key={error.seq} text={error.text} icon={<IconWarningOutlineRegular />}
+        holdMs={ERROR_HOLD_MS}
+        actions={[{ label: t('error.retry'), onClick: () => { submit(error.preset) } }]}
+        onDone={() => { setError(null) }} />}
       {confirmation !== null && (
         <RiskConfirmation
           open

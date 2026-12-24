@@ -6,7 +6,7 @@
   display: flex;
   align-items: center;
   padding: 18rpx 0;
-  border-bottom: 1rpx solid #f0f1f3;
+  border-bottom: 1rpx solid var(--border-light, #f0f1f3);
 }
 
 .history-row:last-child {
@@ -18,6 +18,6 @@
 }
 
 .link {
-  color: #1f6feb;
+  color: var(--brand, #1f6feb);
   font-size: 26rpx;
 }

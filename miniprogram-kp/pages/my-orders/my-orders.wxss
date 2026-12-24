@@ -31,25 +31,25 @@
 .status {
   margin-top: 8rpx;
   font-size: 22rpx;
-  color: var(--muted);
+  color: var(--text-muted, #6b7280);
 }
 
 .status.paid {
-  color: #0f9d58;
+  color: var(--success, #0f9d58);
 }
 
 .status.refunded {
-  color: #d4380d;
+  color: var(--danger, #e5484d);
 }
 
 .status.pending {
-  color: var(--vip);
+  color: var(--vip, #f19e38);
 }
 
 .empty {
   padding: 80rpx 40rpx;
   text-align: center;
-  color: var(--muted);
+  color: var(--text-muted, #6b7280);
   font-size: 26rpx;
 }
 

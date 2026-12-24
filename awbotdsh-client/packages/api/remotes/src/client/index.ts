@@ -198,31 +198,48 @@ declare module '@deepseek-ai/cordis' {
 /** Required service: the typed Client Remote contribution mount. */
 export const inject = ['remote']
 
+/** Contributions this Client assembly mounts, keyed by the package that owns each namespace. */
+const CONTRIBUTIONS = [
+  productAnalyticsRemote, agentPresetsRemote, commandsRemote, agentTeamsRemote, settingsControllerRemote, accountRemote,
+  goalsRemote, llmRemote, dynamicRemote, scheduleRemote,
+  pluginInventoryRemote, pluginManagerRemote, mcpManagerRemote, pluginMarketRemote, pluginRegistryProbeRemote,
+  connectorAccountsRemote,
+  toolResultsRemote,
+  messageFeedbackRemote, sessionFeedbackRemote,
+  fileUploadsRemote, fileReferencesRemote, sessionReferencesRemote,
+  permissionPresetsRemote, subagentsRemote, sessionRemote, sessionStatusRemote, jobRemote,
+  workspaceRemote, workspaceFilesRemote, terminalRemote,
+  officeKitRemote, userQuestionsRemote, webRemote, actionCardsRemote, pluginRecommendationsRemote,
+]
+
+/**
+ * Name one contribution in a failure so an operator knows which Host capability is missing.
+ * @param contribution - The selected Remote contribution.
+ * @returns Its owning package, or a generic label when the contribution carries none.
+ */
+function contributionName(contribution: unknown): string {
+  const owner = (contribution as { package?: unknown } | null)?.package
+  return typeof owner === 'string' && owner !== '' ? owner : 'unknown Remote contribution'
+}
+
 /**
  * Mount the Host capabilities explicitly selected for this Client assembly.
+ *
+ * One namespace that fails to mount no longer withholds every other namespace: the failure
+ * is logged with its owning package, and consumers of only that namespace wait for it while
+ * the rest of the injection graph proceeds.
  * @param ctx - Client Cordis root carrying the typed API service.
- * @returns disposer after every selected Remote namespace is ready.
+ * @returns disposer after every successfully mounted namespace is released.
  */
 export async function apply(ctx: Context): Promise<() => Promise<void>> {
   const disposers: Array<() => Promise<void>> = []
-  try {
-    for (const contribution of [
-      productAnalyticsRemote, agentPresetsRemote, commandsRemote, agentTeamsRemote, settingsControllerRemote, accountRemote,
-      goalsRemote, llmRemote, dynamicRemote, scheduleRemote,
-      pluginInventoryRemote, pluginManagerRemote, mcpManagerRemote, pluginMarketRemote, pluginRegistryProbeRemote,
-      connectorAccountsRemote,
-      toolResultsRemote,
-      messageFeedbackRemote, sessionFeedbackRemote,
-      fileUploadsRemote, fileReferencesRemote, sessionReferencesRemote,
-      permissionPresetsRemote, subagentsRemote, sessionRemote, sessionStatusRemote, jobRemote,
-      workspaceRemote, workspaceFilesRemote, terminalRemote,
-      officeKitRemote, userQuestionsRemote, webRemote, actionCardsRemote, pluginRecommendationsRemote,
-    ]) {
+  for (const contribution of CONTRIBUTIONS) {
+    try {
       disposers.push(await ctx.remote.$mount(contribution))
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      ctx.logger.error(`remote mount: ${contributionName(contribution)} failed; its namespace is unavailable: ${message}`)
     }
-  } catch (error) {
-    for (const dispose of disposers.reverse()) await dispose()
-    throw error
   }
   // Unwound in reverse mount order, so a namespace never outlives one mounted
   // after it.

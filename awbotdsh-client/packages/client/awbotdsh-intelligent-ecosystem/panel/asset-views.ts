@@ -15,8 +15,17 @@
     var formatTime = kit.formatTime
     var showModal = kit.showModal
 
-    // 当前工具、每个工具的活动页签、上一次计算结果与忙碌标记；network 是「从网络下载」的独立状态。
-    var A: any = { tool: 'asset-research', tab: {}, result: {}, busy: false, network: { busy: false, result: null, error: '' } }
+    /** 复制文本到剪贴板；失败时提示用户手动选择。 */
+    function copyText (value: string): void {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(value).then(function () { toast(t('asset.copied'), 'ok') }, function () { toast(t('asset.copyFailed'), 'error') })
+        return
+      }
+      toast(t('asset.copyFailed'), 'error')
+    }
+
+    // 当前工具、每个工具的活动页签与分组、上一次计算结果与忙碌标记；network 是「从网络下载」的独立状态。
+    var A: any = { tool: 'asset-research', tab: {}, group: {}, groupTabs: {}, result: {}, busy: false, network: { busy: false, result: null, error: '' } }
 
     // AI 分析：每个工具一份草稿（提示词、模型、已选素材）与最近一次回答。
     var AI: any = { draft: {}, answer: {}, busy: false, error: '' }
@@ -27,14 +36,37 @@
     }
 
     // 五种分析类型共用一套页面：选类型只切换说明、页签与计算动作，不再各占一个入口。
-    var TYPES: Array<{ id: string; title: string; desc: string; tabs: Array<{ key: string; label: string }> }> = [
+    // 页签多的类型（资产研究）再按分组收拢：分组只影响页签可见范围，不改变计算动作。
+    var GROUPS: Record<string, string> = {
+      quote: 'asset.groupQuote',
+      fundamental: 'asset.groupFundamental',
+      valuation: 'asset.groupValuation',
+      market: 'asset.groupMarket',
+    }
+    var TYPES: Array<{ id: string; title: string; desc: string; tabs: Array<{ key: string; label: string; group?: string }> }> = [
       {
         id: 'asset-research', title: t('nav.assetResearch'), desc: t('asset.researchDesc'),
         tabs: [
-          { key: 'metrics', label: t('asset.tabMetrics') },
-          { key: 'correlation', label: t('asset.tabCorrelation') },
-          { key: 'concentration', label: t('asset.tabConcentration') },
-          { key: 'import', label: t('asset.tabImport') },
+          { key: 'metrics', label: t('asset.tabMetrics'), group: 'quote' },
+          { key: 'correlation', label: t('asset.tabCorrelation'), group: 'quote' },
+          { key: 'stock-corr', label: t('asset.tabStockCorr'), group: 'quote' },
+          { key: 'kline', label: t('asset.tabKline'), group: 'quote' },
+          { key: 'concentration', label: t('asset.tabConcentration'), group: 'quote' },
+          { key: 'fund-flow', label: t('asset.tabFundFlow'), group: 'quote' },
+          { key: 'finance', label: t('asset.tabFinance'), group: 'fundamental' },
+          { key: 'boards', label: t('asset.tabBoards'), group: 'fundamental' },
+          { key: 'trade-rules', label: t('asset.tabTradeRules'), group: 'fundamental' },
+          { key: 'news', label: t('asset.tabNews'), group: 'fundamental' },
+          { key: 'valuation', label: t('asset.tabValuation'), group: 'valuation' },
+          { key: 'val-analysis', label: t('asset.tabValAnalysis'), group: 'valuation' },
+          { key: 'graham', label: t('asset.tabGraham'), group: 'valuation' },
+          { key: 'screening', label: t('asset.tabScreening'), group: 'market' },
+          { key: 'screen-list', label: t('asset.tabScreenList'), group: 'market' },
+          { key: 'sizing', label: t('asset.tabSizing'), group: 'market' },
+          { key: 'biz-query', label: t('asset.tabBizQuery'), group: 'market' },
+          { key: 'price-trend', label: t('asset.tabPriceTrend'), group: 'market' },
+          { key: 'catalyst', label: t('asset.tabCatalyst'), group: 'market' },
+          { key: 'import', label: t('asset.tabImport'), group: 'market' },
         ],
       },
       {
@@ -43,6 +75,8 @@
           { key: 'optimize', label: t('asset.tabOptimize') },
           { key: 'rebalance', label: t('asset.tabRebalance') },
           { key: 'frontier', label: t('asset.tabFrontier') },
+          { key: 'risk-contrib', label: t('asset.tabRiskContrib') },
+          { key: 'fusion', label: t('asset.tabFusion') },
         ],
       },
       {
@@ -51,6 +85,7 @@
           { key: 'profile', label: t('asset.tabProfile') },
           { key: 'transition', label: t('asset.tabTransition') },
           { key: 'lgd', label: t('asset.tabLgd') },
+          { key: 'commerce', label: t('asset.tabCommerce') },
         ],
       },
       {
@@ -59,6 +94,8 @@
           { key: 'scorecard', label: t('asset.tabScorecard') },
           { key: 'monitor', label: t('asset.tabMonitor') },
           { key: 'abs', label: t('asset.tabAbs') },
+          { key: 'red-flags', label: t('asset.tabRedFlags') },
+          { key: 'moat', label: t('asset.tabMoat') },
         ],
       },
       {
@@ -77,7 +114,10 @@
       var seed = DRAFT[id] !== undefined ? DRAFT[id] : (value || '')
       var input = h('input', { type: 'text', id: id, placeholder: placeholder || '' })
       input.value = seed
-      input.addEventListener('input', function () { remember(id, input.value) })
+      // input 与 change 都记：粘贴后不点别处直接切换页签时也不丢。
+      var save = function () { remember(id, input.value) }
+      input.addEventListener('input', save)
+      input.addEventListener('change', save)
       return h('div', { class: 'field' }, h('label', { for: id }, label), input)
     }
 
@@ -112,6 +152,24 @@
     function parseList (id) {
       var value = parseJson(id, [])
       if (!Array.isArray(value)) throw new Error('需要一个 JSON 数组，例如 [1, 2, 3] 或 [{"k": 1}]')
+      return value
+    }
+
+    // 数值数组：后端会把非数值静默当 0，这里先拦下并指出第几项，避免“算出来全是 0”。
+    function parseNumbers (id, label) {
+      var value = parseList(id)
+      value.forEach(function (item, index) {
+        if (!Number.isFinite(Number(item))) throw new Error((label || id) + '[' + index + '] = ' + JSON.stringify(item) + '，需要数值')
+      })
+      return value.map(Number)
+    }
+
+    // 对象数组：每项必须是对象（链上资产这类输入误贴一个对象或标量时给出字段名）。
+    function parseListOf (id, label) {
+      var value = parseList(id)
+      value.forEach(function (item, index) {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error((label || id) + '[' + index + '] 需要一个对象')
+      })
       return value
     }
 
@@ -216,11 +274,72 @@
     }
 
     function resultBox (data) {
+      return resultBoxTitled(data, t('asset.result'))
+    }
+
+    /** 结果框：标题 + 复制 / 保存 / 另存 CSV（表格类结果直接进 Excel）。 */
+    function resultBoxTitled (data, title) {
       return h('div', { class: 'asset-result' },
         h('div', { class: 'toolbar' },
-          h('h3', null, t('asset.result')),
-          h('button', { class: 'btn small', onclick: function () { saveRecord(data) } }, t('asset.saveResult'))),
+          h('h3', null, title),
+          h('button', { class: 'btn small', onclick: function () { copyText(JSON.stringify(data, null, 2)) } }, t('asset.copyResult')),
+          h('button', { class: 'btn small', onclick: function () { saveRecord(data) } }, t('asset.saveResult')),
+          h('button', { class: 'btn small', onclick: function () { exportCsv(data, title) } }, t('asset.exportCsv'))),
         renderValue(data, 0))
+    }
+
+    /**
+     * 结果转 CSV：取结果里第一组对象行（顶层数组，或对象下第一个对象数组），
+     * 表头是各行键的并集；标量/嵌套值写成 JSON，缺少的单元格留空。
+     */
+    function toCsv (data): string {
+      var rows: any[] | null = null
+      if (Array.isArray(data) && data.length && data.every(function (item) { return item && typeof item === 'object' && !Array.isArray(item) })) {
+        rows = data
+      } else if (data && typeof data === 'object' && !Array.isArray(data)) {
+        var keys = Object.keys(data)
+        for (var index = 0; index < keys.length; index += 1) {
+          var candidate = data[keys[index]]
+          if (Array.isArray(candidate) && candidate.length && candidate.every(function (item) { return item && typeof item === 'object' && !Array.isArray(item) })) {
+            rows = candidate
+            break
+          }
+        }
+      }
+      // 没有对象行时退化成单行的键值表，保证导出永远可用。
+      if (!rows) {
+        var flat = data && typeof data === 'object' && !Array.isArray(data) ? data : { value: data }
+        rows = [flat]
+      }
+      var columns: string[] = []
+      rows.forEach(function (row) {
+        Object.keys(row).forEach(function (key) { if (columns.indexOf(key) < 0) columns.push(key) })
+      })
+      var cell = function (value): string {
+        if (value === undefined || value === null) return ''
+        var raw = typeof value === 'object' ? JSON.stringify(value) : String(value)
+        return /[",\n\r]/.test(raw) ? '"' + raw.replace(/"/g, '""') + '"' : raw
+      }
+      return [columns.join(',')].concat(rows.map(function (row) {
+        return columns.map(function (key) { return cell(row[key]) }).join(',')
+      })).join('\n')
+    }
+
+    function exportCsv (data, title) {
+      try {
+        var name = 'insight-' + A.tool + '-' + actionKey() + '.csv'
+        // BOM：Excel 打开中文表头不乱码。
+        var blob = new Blob(['\ufeff' + toCsv(data)], { type: 'text/csv;charset=utf-8' })
+        var url = URL.createObjectURL(blob)
+        var link = document.createElement('a')
+        link.href = url
+        link.download = name
+        document.body.appendChild(link)
+        link.click()
+        link.remove()
+        setTimeout(function () { URL.revokeObjectURL(url) }, 1000)
+        toast(t('asset.exported', { name: name }), 'ok')
+      } catch (error) { toast(t('asset.exportFailed'), 'error') }
     }
 
     // —— 分析记录：本机留存最近的计算结果，可回看 / 删除 / 导出（不落库、不联网） ——
@@ -401,16 +520,30 @@
     }
 
     // 计算动作：POST → 存结果 → render；失败留错误提示。后端只认 asset/ 前缀。
-    function compute (action, payload) {
+    // quiet 用于同一页签连算多个动作：不各自切换忙碌态与重渲染，由调用方统一收尾。
+    // slot 区分同一页签下的多份结果（缺省与页签同名），避免后算的覆盖先算的。
+    function compute (action, payload, options?) {
+      var opts = options || {}
+      var slot = opts.slot || actionKey()
+      if (!opts.quiet && A.busy) return
+      if (!opts.quiet) { A.busy = true; A.error = ''; render() }
+      var path = action.indexOf('asset/') === 0 ? action : 'asset/' + action
+      var request = api(path, payload).then(function (data) {
+        A.result[A.tool + ':' + slot] = data
+      }).catch(function (error) {
+        A.error = error && error.message ? error.message : String(error)
+      })
+      if (opts.quiet) return request
+      request.then(function () { A.busy = false; render() })
+    }
+
+    /** 同一页签连算多个动作：合并成一次忙碌态与重渲染，各结果存到各自的 slot。 */
+    function computeAll (requests) {
       if (A.busy) return
       A.busy = true
       A.error = ''
       render()
-      api(action.indexOf('asset/') === 0 ? action : 'asset/' + action, payload).then(function (data) {
-        A.result[A.tool + ':' + actionKey()] = data
-      }).catch(function (error) {
-        A.error = error && error.message ? error.message : String(error)
-      }).then(function () {
+      Promise.all(requests.map(function (item) { return compute(item[0], item[1], { quiet: true, slot: item[2] }) })).then(function () {
         A.busy = false
         render()
       })
@@ -507,14 +640,22 @@
     function concentrationTab () {
       return h('div', null,
         areaField(t('asset.weights'), 'a-weights', '[0.4, 0.25, 0.2, 0.1, 0.05]'),
-        textField(t('asset.topN'), 'a-topn', '5', '5'),
+        h('div', { class: 'row' },
+          textField(t('asset.topN'), 'a-topn', '5', '5'),
+          textField(t('asset.bootstrapSamples'), 'a-samples', '', '自助抽样次数（可选）'),
+          textField(t('asset.bootstrapSeed'), 'a-seed', '', '随机种子（可选）')),
         computeBar(function () {
           var weights
-          try { weights = parseList('a-weights') } catch (error) { return fail(error) }
+          try { weights = parseNumbers('a-weights', t('asset.weights')) } catch (error) { return fail(error) }
           if (!requireList(weights)) return stopEmpty()
           var topN = numChecked('a-topn', t('asset.topN'), 5)
-          if (topN === undefined) return render()
-          compute('asset/concentration', { weights: weights, topN: topN })
+          var samples = numChecked('a-samples', t('asset.bootstrapSamples'), undefined)
+          var seed = numChecked('a-seed', t('asset.bootstrapSeed'), undefined)
+          if (topN === undefined || samples === undefined || seed === undefined) return render()
+          var payload: any = { weights: weights, topN: topN }
+          if (samples !== undefined) payload.samples = samples
+          if (seed !== undefined) payload.seed = seed
+          compute('asset/concentration', payload)
         }),
         notice(),
         lastResult() ? resultBox(lastResult()) : emptyState())
@@ -557,16 +698,31 @@
         areaField(t('asset.covariances'), 'p-cov', '[[0.04,0.01,0.02],[0.01,0.02,0.01],[0.02,0.01,0.09]]'),
         selectField(t('asset.method'), 'p-method', METHODS, 'minVariance'),
         textField(t('asset.bounds'), 'p-bounds', '', '[0,1] 或 [{"min":0,"max":0.5},...]（可选）'),
+        h('div', { class: 'row' },
+          textField(t('asset.mcSamples'), 'p-mc-samples', '', '蒙特卡洛抽样次数（可选，默认交给优化器）'),
+          textField(t('asset.mcSeed'), 'p-mc-seed', '', '随机种子（可选，固定则结果可复现）')),
         computeBar(function () {
           var weights, returns, cov, bounds
           try {
-            weights = parseList('p-weights'); returns = parseList('p-returns'); cov = parseList('p-cov')
+            weights = parseNumbers('p-weights', t('asset.weights')); returns = parseNumbers('p-returns', t('asset.expectedReturns')); cov = parseList('p-cov')
             var rawBounds = (fieldVal('p-bounds') || '').trim()
             bounds = rawBounds ? JSON.parse(rawBounds) : undefined
           } catch (error) { return fail(error) }
           // 空数组同样先拦住：与其它页签一致，避免后端只回一屏 null。
           if (!requireList(weights) || !requireList(returns) || !requireList(cov)) return stopEmpty()
-          compute('portfolio/optimize', { weights: weights, expectedReturns: returns, covariances: cov, method: fieldVal('p-method'), bounds: bounds })
+          var payload: any = { weights: weights, expectedReturns: returns, covariances: cov, method: fieldVal('p-method'), bounds: bounds }
+          // 抽样次数与种子只在蒙特卡洛方法下有含义；填了就必须是正整数。
+          if (fieldVal('p-method') === 'monteCarlo') {
+            var samples = numChecked('p-mc-samples', t('asset.mcSamples'), undefined)
+            var seed = numChecked('p-mc-seed', t('asset.mcSeed'), undefined)
+            if (samples === undefined || seed === undefined) return render()
+            if (samples !== undefined) {
+              if (!Number.isInteger(samples) || samples <= 0) { A.error = t('common.error') + ': ' + t('asset.mcSamples') + ' = ' + samples; return render() }
+              payload.monteCarloSamples = samples
+            }
+            if (seed !== undefined) payload.seed = seed
+          }
+          compute('portfolio/optimize', payload)
         }),
         notice(),
         lastResult() ? resultBox(lastResult()) : emptyState())
@@ -577,13 +733,20 @@
         areaField(t('asset.expectedReturns'), 'f-returns', '[0.08,0.05,0.12]'),
         areaField(t('asset.covariances'), 'f-cov', '[[0.04,0.01,0.02],[0.01,0.02,0.01],[0.02,0.01,0.09]]'),
         textField(t('asset.count'), 'f-count', '12', '12'),
+        textField(t('asset.bounds'), 'f-bounds', '', '[0,1] 或 [{"min":0,"max":0.5},...]（可选）'),
         computeBar(function () {
-          var returns, cov
-          try { returns = parseList('f-returns'); cov = parseList('f-cov') } catch (error) { return fail(error) }
+          var returns, cov, bounds
+          try {
+            returns = parseList('f-returns'); cov = parseList('f-cov')
+            var rawBounds = (fieldVal('f-bounds') || '').trim()
+            bounds = rawBounds ? JSON.parse(rawBounds) : undefined
+          } catch (error) { return fail(error) }
           if (!requireList(returns) || !requireList(cov)) return stopEmpty()
           var count = numChecked('f-count', t('asset.count'), 12)
           if (count === undefined) return render()
-          compute('portfolio/frontier', { expectedReturns: returns, covariances: cov, count: count })
+          var payload: any = { expectedReturns: returns, covariances: cov, count: count }
+          if (bounds !== undefined) payload.bounds = bounds
+          compute('portfolio/frontier', payload)
         }),
         notice(),
         lastResult() ? resultBox(lastResult()) : emptyState())
@@ -597,7 +760,7 @@
         textField(t('asset.totalValue'), 'rb-total', '', '留空按当前市值合计'),
         computeBar(function () {
           var target, current
-          try { target = parseList('rb-target'); current = parseList('rb-current') } catch (error) { return fail(error) }
+          try { target = parseNumbers('rb-target', t('asset.targetWeights')); current = parseNumbers('rb-current', t('asset.currentValues')) } catch (error) { return fail(error) }
           if (!requireList(target) || !requireList(current)) return stopEmpty()
           var total = numChecked('rb-total', t('asset.totalValue'), 0)
           if (total === undefined) return render()
@@ -711,6 +874,10 @@
           textField(t('asset.prepaymentRate'), 'b-prepay', '0.01', ''),
           textField(t('asset.recoveryRate'), 'b-recovery', '0.4', '')),
         selectField(t('asset.amortization'), 'b-amort', [{ value: 'amortizing', label: t('asset.amortizing') }, { value: 'bullet', label: t('asset.bullet') }], 'amortizing'),
+        h('div', { class: 'row' },
+          textField(t('asset.feePerPeriod'), 'b-fee', '', '每期费用（可选）'),
+          textField(t('asset.ocTrigger'), 'b-oc', '', '超额抵押触发线（可选，如 1.1）'),
+          textField(t('asset.defaultTrigger'), 'b-default-trigger', '', '累计违约触发线（可选，如 0.1）')),
         areaField(t('asset.tranches'), 'b-tranches', '[{"name":"Senior","balance":80000000,"rate":0.05,"seniority":1},{"name":"Mezz","balance":15000000,"rate":0.08,"seniority":2},{"name":"Equity","balance":5000000,"rate":0.12,"seniority":3}]'),
         computeBar(function () {
           var tranches
@@ -722,12 +889,21 @@
           var defaultRate = numChecked('b-default', t('asset.defaultRate'), 0)
           var prepay = numChecked('b-prepay', t('asset.prepaymentRate'), 0)
           var recovery = numChecked('b-recovery', t('asset.recoveryRate'), 0)
+          var fee = numChecked('b-fee', t('asset.feePerPeriod'), undefined)
+          var oc = numChecked('b-oc', t('asset.ocTrigger'), undefined)
+          var defaultTrigger = numChecked('b-default-trigger', t('asset.defaultTrigger'), undefined)
           if (pool === undefined || rate === undefined || periods === undefined || defaultRate === undefined || prepay === undefined || recovery === undefined) return render()
-          compute('abs/waterfall', {
+          if (fee === undefined || oc === undefined || defaultTrigger === undefined) return render()
+          var payload: any = {
             poolBalance: pool, poolRate: rate, periods: periods,
             defaultRate: defaultRate, prepaymentRate: prepay, recoveryRate: recovery,
             amortization: fieldVal('b-amort'), tranches: tranches,
-          })
+          }
+          // 触发线与费用留空时走后端缺省，填了才带上。
+          if (fee !== undefined) payload.feePerPeriod = fee
+          if (oc !== undefined) payload.ocTrigger = oc
+          if (defaultTrigger !== undefined) payload.defaultTrigger = defaultTrigger
+          compute('abs/waterfall', payload)
         }),
         notice(),
         lastResult() ? resultBox(lastResult()) : emptyState())
@@ -743,10 +919,458 @@
         textField(t('asset.asOf'), 'r-asof', '', '2026-12-11（可选）'),
         computeBar(function () {
           var assets, valuations, quotes, settlements
+          // 四组输入都是「对象数组」：用 parseListOf 拦住误贴的单个对象或标量，错误里带字段名。
           try {
-            assets = parseJson('r-assets', []); valuations = parseJson('r-vals', []); quotes = parseJson('r-quotes', []); settlements = parseJson('r-settle', [])
-          } catch (error) { A.error = t('asset.invalidJson') + (error && error.message ? error.message : error); return render() }
+            assets = parseListOf('r-assets', t('asset.assetsJson'))
+            valuations = parseListOf('r-vals', t('asset.valuationsJson'))
+            quotes = parseListOf('r-quotes', t('asset.quotesJson'))
+            settlements = parseListOf('r-settle', t('asset.settlementsJson'))
+          } catch (error) { return fail(error) }
           compute('rwa/profile', { assets: assets, valuations: valuations, quotes: quotes, settlements: settlements, asOf: fieldVal('r-asof') })
+        }),
+        notice(),
+        lastResult() ? resultBox(lastResult()) : emptyState())
+    }
+
+    // —— 新增页签：选股 / 估值 / 事件题材 / 财务体检 / 护城河 / 信号融合 / 电商比价 ——
+    function screeningTab () {
+      return h('div', null,
+        areaField(t('asset.screenClose'), 's-close', '[10, 10.2, 10.5, 10.3, 10.8, 11, 10.9, 11.2, 11.5, 11.3, 11.8, 12, 11.9, 12.2, 12.5, 12.3, 12.8, 13, 12.9, 13.2, 13.5]'),
+        areaField(t('asset.screenExtras'), 's-extra', '{"pe": 12, "pb": 1.4, "roe": 18, "dividendYield": 3.5, "revenueGrowth": 22, "profitGrowth": 25, "grossMargin": 35}'),
+        selectField(t('asset.screenMode'), 's-mode', [{ value: 'score', label: t('asset.screenModeScore') }, { value: 'and', label: t('asset.screenModeAnd') }, { value: 'or', label: t('asset.screenModeOr') }], 'score'),
+        computeBar(function () {
+          var close, extras
+          try { close = parseList('s-close'); extras = parseJson('s-extra', {}) } catch (error) { return fail(error) }
+          if (!requireList(close)) return stopEmpty()
+          compute('screen/stock', Object.assign({ close: close }, extras || {}))
+        }),
+        notice(),
+        lastResult() ? resultBox(lastResult()) : emptyState())
+    }
+
+    function valuationTab () {
+      return h('div', null,
+        h('div', { class: 'row' },
+          textField(t('asset.fcf'), 'v-fcf', '10', ''),
+          textField(t('asset.baseGrowth'), 'v-growth', '0.15', ''),
+          textField(t('asset.terminalGrowth'), 'v-terminal', '0.03', '')),
+        h('div', { class: 'row' },
+          textField(t('asset.discountRate'), 'v-discount', '', '0.105'),
+          textField(t('asset.currentPrice'), 'v-price', '20', '')),
+        selectField(t('asset.moatStrength'), 'v-moat', [{ value: 'strong', label: '强护城河' }, { value: 'average', label: '一般公司' }, { value: 'weak', label: '高风险公司' }], 'average'),
+        areaField(t('asset.peHistory'), 'v-pe-history', '[20, 25, 30, 18, 22, 28]'),
+        areaField(t('asset.pbHistory'), 'v-pb-history', '[3, 3.5, 4, 2.8, 3.2, 3.6]'),
+        computeBar(function () {
+          var peHistory, pbHistory
+          try { peHistory = parseJson('v-pe-history', []); pbHistory = parseJson('v-pb-history', []) } catch (error) { return fail(error) }
+          var fcf = numChecked('v-fcf', t('asset.fcf'), 0)
+          var growth = numChecked('v-growth', t('asset.baseGrowth'), 0)
+          var terminal = numChecked('v-terminal', t('asset.terminalGrowth'), 0)
+          var price = numChecked('v-price', t('asset.currentPrice'), 0)
+          if (fcf === undefined || growth === undefined || terminal === undefined || price === undefined) return render()
+          var discountRaw = fieldVal('v-discount').trim()
+          if (discountRaw && !Number.isFinite(Number(discountRaw))) { A.error = t('common.error') + ': ' + t('asset.discountRate') + ' = ' + discountRaw; return render() }
+          compute('valuation/dcf', {
+            currentFcf: fcf, baseGrowth: growth, terminalGrowth: terminal, currentPrice: price,
+            moatStrength: fieldVal('v-moat'),
+            peHistory: peHistory, pbHistory: pbHistory,
+            ...(discountRaw ? { discountRate: Number(discountRaw) } : {}),
+          })
+        }),
+        notice(),
+        lastResult() ? resultBox(lastResult()) : emptyState())
+    }
+
+    function catalystTab () {
+      return h('div', null,
+        areaField(t('asset.catalystText'), 'c-text', '中东冲突升级，国际油价盘中拉升 5%'),
+        textField(t('asset.catalystKind'), 'c-kind', '', '政策 / 地缘 / 行业扰动 / 公司事件 / 传闻 …'),
+        computeBar(function () {
+          var text = fieldVal('c-text')
+          if (!text.trim()) return stopEmpty()
+          var kind = fieldVal('c-kind').trim()
+          compute('catalyst/map', kind ? { text: text, kind: kind } : { text: text })
+        }),
+        notice(),
+        lastResult() ? resultBox(lastResult()) : emptyState())
+    }
+
+    function redFlagsTab () {
+      return h('div', null,
+        h('div', { class: 'row' },
+          textField(t('asset.revenue'), 'f-rev', '110/100', '本期/上期'),
+          textField(t('asset.netProfit'), 'f-nit', '30/20', '本期/上期')),
+        h('div', { class: 'row' },
+          textField(t('asset.opCash'), 'f-ocf', '5/10', '本期/上期'),
+          textField(t('asset.receivables'), 'f-ar', '160/100', '本期/上期')),
+        textField(t('asset.inventory'), 'f-inv', '200/100', '本期/上期'),
+        h('div', { class: 'row' },
+          textField(t('asset.nonrecurring'), 'f-nonrec', '', '近三年非经常性损益次数（可选）'),
+          textField(t('asset.nonrecurringAmount'), 'f-nonrec-amt', '', '非经常性损益总额（可选）'),
+          textField(t('asset.marketCap'), 'f-cap', '', '总市值（可选）')),
+        h('div', { class: 'row' },
+          h('label', { class: 'check' }, h('input', { type: 'checkbox', id: 'f-cfo-leave', onchange: function (event) { A.fCfoLeave = event.target.checked } }), t('asset.cfoDeparture')),
+          h('label', { class: 'check' }, h('input', { type: 'checkbox', id: 'f-auditor', onchange: function (event) { A.fAuditorChange = event.target.checked } }), t('asset.auditorChange'))),
+        computeBar(function () {
+          var pair = function (id, label) {
+            var parts = fieldVal(id).split('/')
+            var current = Number(parts[0])
+            var prior = Number(parts[1])
+            if (!Number.isFinite(current) || !Number.isFinite(prior)) { A.error = t('common.error') + ': ' + label + ' = ' + fieldVal(id); return null }
+            return { current: current, prior: prior }
+          }
+          var revenue = pair('f-rev', t('asset.revenue'))
+          var netProfit = pair('f-nit', t('asset.netProfit'))
+          var opCash = pair('f-ocf', t('asset.opCash'))
+          var receivables = pair('f-ar', t('asset.receivables'))
+          var inventory = pair('f-inv', t('asset.inventory'))
+          if (!revenue || !netProfit || !opCash || !receivables || !inventory) return render()
+          var nonrecCount = numChecked('f-nonrec', t('asset.nonrecurring'), undefined)
+          var nonrecAmount = numChecked('f-nonrec-amt', t('asset.nonrecurringAmount'), undefined)
+          var marketCap = numChecked('f-cap', t('asset.marketCap'), undefined)
+          if (nonrecCount === undefined || nonrecAmount === undefined || marketCap === undefined) return render()
+          var payload: any = {
+            revenueCurrent: revenue.current, revenuePrior: revenue.prior,
+            netIncomeCurrent: netProfit.current, netIncomePrior: netProfit.prior,
+            operatingCfCurrent: opCash.current, operatingCfPrior: opCash.prior,
+            receivablesCurrent: receivables.current, receivablesPrior: receivables.prior,
+            inventoryCurrent: inventory.current, inventoryPrior: inventory.prior,
+          }
+          if (nonrecCount !== undefined) payload.nonrecurringCount3y = nonrecCount
+          if (nonrecAmount !== undefined) payload.totalNonrecurringAmount = nonrecAmount
+          if (marketCap !== undefined) payload.marketCap = marketCap
+          if (A.fCfoLeave) payload.cfoDeparture = true
+          if (A.fAuditorChange) payload.auditorChange = true
+          compute('quality/red-flags', payload)
+        }),
+        notice(),
+        lastResult() ? resultBox(lastResult()) : emptyState())
+    }
+
+    // 护城河来源：与后端 MOAT_SOURCES 的键一一对应（src/asset/quality.ts）。
+    var MOAT_SOURCE_OPTIONS = [
+      { value: 'intangible', label: t('asset.moat.intangible') },
+      { value: 'switching', label: t('asset.moat.switching') },
+      { value: 'network', label: t('asset.moat.network') },
+      { value: 'cost', label: t('asset.moat.cost') },
+      { value: 'scale', label: t('asset.moat.scale') },
+    ]
+
+    function moatTab () {
+      return h('div', null,
+        h('div', { class: 'field' }, h('label', null, t('asset.moatSources')),
+          h('div', { class: 'check-row' }, MOAT_SOURCE_OPTIONS.map(function (option) {
+            return h('label', { class: 'check' },
+              h('input', {
+                type: 'checkbox',
+                value: option.value,
+                'data-moat': option.value,
+                checked: (DRAFT['m-sources'] || 'intangible,switching').split(',').indexOf(option.value) >= 0,
+              }), option.label)
+          }))),
+        textField(t('asset.roeHistory'), 'm-roe', '0.18, 0.2, 0.22, 0.19, 0.21', '0.18, 0.2, 0.22'),
+        textField(t('asset.marginHistory'), 'm-margin', '0.45, 0.46, 0.44, 0.47, 0.45', '0.45, 0.46, 0.44'),
+        computeBar(function () {
+          var sources = [].slice.call(document.querySelectorAll('[data-moat]')).filter(function (node: any) { return node.checked }).map(function (node: any) { return node.value })
+          var roe = csvList('m-roe').map(Number)
+          var margin = csvList('m-margin').map(Number)
+          if (!sources.length) { A.error = t('asset.moatSources') + '：' + t('common.none'); return render() }
+          if (roe.some(function (value) { return !Number.isFinite(value) }) || margin.some(function (value) { return !Number.isFinite(value) })) {
+            A.error = t('common.error') + ': ' + t('asset.roeHistory') + ' / ' + t('asset.marginHistory')
+            return render()
+          }
+          compute('quality/moat', { sources: sources, roe: roe, grossMargin: margin })
+        }),
+        notice(),
+        lastResult() ? resultBox(lastResult()) : emptyState())
+    }
+
+    function fusionTab () {
+      return h('div', null,
+        areaField(t('asset.dimensionsJson'), 'u-dims', '{"policy":{"score":20,"signals":["政策支持"]},"capital":{"score":60,"signals":["主力净流入"]},"news":{"score":40},"forum":{"score":-30,"signals":["⚠️ 情绪极端"]}}'),
+        computeBar(function () {
+          var dimensions
+          try { dimensions = parseJson('u-dims', {}) } catch (error) { return fail(error) }
+          if (!dimensions || typeof dimensions !== 'object') { A.error = t('asset.invalidJson'); return render() }
+          compute('signal/fuse', { dimensions: dimensions })
+        }),
+        notice(),
+        lastResult() ? resultBox(lastResult()) : emptyState())
+    }
+
+    function commerceTab () {
+      return h('div', null,
+        areaField(t('asset.offersJson'), 'o-offers', '[{"platform":"京东","price":5999,"shopRating":4.8,"positiveRate":0.97,"reviewCount":2000,"shopType":"official"},{"platform":"拼多多","price":5499,"shipping":8,"shopRating":4.2,"positiveRate":0.9,"reviewCount":50,"shopType":"normal"}]'),
+        computeBar(function () {
+          var offers
+          try { offers = parseList('o-offers') } catch (error) { return fail(error) }
+          if (!requireList(offers)) return stopEmpty()
+          compute('commerce/compare', { offers: offers })
+        }),
+        notice(),
+        lastResult() ? resultBox(lastResult()) : emptyState())
+    }
+
+    // —— 补齐的页签：A 股 K 线 / 资金 / 财务 / 板块 / 交易规则、资讯信号、估值分析、批量选股、市场测算、商业查询、价格趋势、风险贡献 ——
+    var BARS_SAMPLE = '[{"date":"2026-12-01","open":10,"high":10.6,"low":9.8,"close":10.4,"volume":12000},{"date":"2026-12-02","open":10.4,"high":10.9,"low":10.2,"close":10.7,"volume":15000},{"date":"2026-12-03","open":10.7,"high":11.1,"low":10.5,"close":10.9,"volume":13000}]'
+
+    function klineTab () {
+      return h('div', null,
+        areaField(t('asset.bars'), 'k-bars', BARS_SAMPLE),
+        h('div', { class: 'row' },
+          selectField(t('asset.period'), 'k-period', [{ value: 'daily', label: t('asset.periodDaily') }, { value: 'weekly', label: t('asset.periodWeekly') }, { value: 'monthly', label: t('asset.periodMonthly') }], 'daily'),
+          textField(t('asset.code'), 'k-code', '600519', '600519'),
+          textField(t('asset.name'), 'k-name', '', '名称（可选）')),
+        computeBar(function () {
+          var bars
+          try { bars = parseList('k-bars') } catch (error) { return fail(error) }
+          if (!requireList(bars)) return stopEmpty()
+          // K 线与补充指标同源：一次点击同时算，结果分槽展示。
+          computeAll([
+            ['stock/kline', { bars: bars, period: fieldVal('k-period'), code: fieldVal('k-code'), name: fieldVal('k-name') }, 'kline'],
+            ['stock/indicators', { bars: bars }, 'indicators'],
+          ])
+        }),
+        notice(),
+        klineResult('kline', t('asset.klineResult')),
+        klineResult('indicators', t('asset.indicatorResult')),
+        A.result[A.tool + ':kline'] || A.result[A.tool + ':indicators'] ? null : emptyState())
+    }
+
+    /** K 线页签的单个结果槽：有结果才渲染，标题区分聚合摘要与补充指标。 */
+    function klineResult (slot, title) {
+      var data = A.result[A.tool + ':' + slot]
+      if (!data) return null
+      return h('div', { class: 'asset-result' },
+        h('div', { class: 'toolbar' },
+          h('h3', null, title),
+          h('button', { class: 'btn small', onclick: function () { copyText(JSON.stringify(data, null, 2)) } }, t('asset.copyResult')),
+          h('button', { class: 'btn small', onclick: function () { saveRecord(data) } }, t('asset.saveResult'))),
+        renderValue(data, 0))
+    }
+
+    function stockCorrTab () {
+      return h('div', null,
+        areaField(t('asset.stockSeries'), 'sc-series', '{"600519":[10,10.5,10.2,10.8],"000001":[8,8.1,8.05,8.2],"300750":[180,182,179,185]}'),
+        computeBar(function () {
+          var series
+          try { series = parseJson('sc-series', {}) } catch (error) { return fail(error) }
+          if (!series || typeof series !== 'object' || !Object.keys(series).length) return stopEmpty()
+          compute('stock/correlation', { series: series })
+        }),
+        notice(),
+        lastResult() ? resultBox(lastResult()) : emptyState())
+    }
+
+    function fundFlowTab () {
+      return h('div', null,
+        areaField(t('asset.fundFlowRows'), 'ff-rows', '[{"date":"2026-12-01","main":1200,"superLarge":800,"large":400,"medium":-300,"small":-900},{"date":"2026-12-02","main":-500,"superLarge":-200,"large":-300,"medium":100,"small":400}]'),
+        computeBar(function () {
+          var rows
+          try { rows = parseList('ff-rows') } catch (error) { return fail(error) }
+          if (!requireList(rows)) return stopEmpty()
+          compute('stock/fund-flow', { rows: rows })
+        }),
+        notice(),
+        lastResult() ? resultBox(lastResult()) : emptyState())
+    }
+
+    function financeTab () {
+      return h('div', null,
+        areaField(t('asset.financeRows'), 'fi-rows', '[{"reportDate":"2025-12-31","revenue":1000000,"netProfit":120000,"equity":600000,"assets":1500000,"liabilities":900000,"eps":1.2},{"reportDate":"2026-12-31","revenue":1250000,"netProfit":160000,"equity":700000,"assets":1650000,"liabilities":950000,"eps":1.6}]'),
+        computeBar(function () {
+          var rows
+          try { rows = parseList('fi-rows') } catch (error) { return fail(error) }
+          if (!requireList(rows)) return stopEmpty()
+          compute('stock/finance', { rows: rows })
+        }),
+        notice(),
+        lastResult() ? resultBox(lastResult()) : emptyState())
+    }
+
+    function boardsTab () {
+      return h('div', null,
+        areaField(t('asset.boardRows'), 'bd-rows', '[{"board":"银行","changePct":1.2,"amount":800000000,"marketCap":1.2e12},{"board":"半导体","changePct":-0.8,"amount":600000000,"marketCap":8e11},{"board":"银行","changePct":0.6,"amount":200000000,"marketCap":1e12}]'),
+        computeBar(function () {
+          var rows
+          try { rows = parseList('bd-rows') } catch (error) { return fail(error) }
+          if (!requireList(rows)) return stopEmpty()
+          compute('stock/boards', { rows: rows })
+        }),
+        notice(),
+        lastResult() ? resultBox(lastResult()) : emptyState())
+    }
+
+    function tradeRulesTab () {
+      return h('div', null,
+        h('div', { class: 'row' },
+          textField(t('asset.code'), 'tr-code', '300750', '300750'),
+          textField(t('asset.name'), 'tr-name', '', '名称（可选）'),
+          textField(t('asset.previousClose'), 'tr-prev', '180', '上一交易日收盘价')),
+        computeBar(function () {
+          var prev = numChecked('tr-prev', t('asset.previousClose'), 0)
+          if (prev === undefined) return render()
+          compute('stock/trade-rules', { code: fieldVal('tr-code'), name: fieldVal('tr-name'), previousClose: prev })
+        }),
+        notice(),
+        lastResult() ? resultBox(lastResult()) : emptyState())
+    }
+
+    function newsTab () {
+      return h('div', null,
+        textField(t('asset.newsTitle'), 'n-title', '央行宣布下调存款准备金率 50 个基点', '资讯标题'),
+        areaField(t('asset.newsContent'), 'n-content', '本次降准释放长期资金约 1 万亿元，银行、券商、地产板块有望受益。'),
+        textField(t('asset.readingCount'), 'n-reads', '10000', '阅读量（可选，留空按 0）'),
+        computeBar(function () {
+          var title = fieldVal('n-title')
+          if (!title.trim()) return stopEmpty()
+          // 阅读量填了就必须是非负数值：之前静默回退 0 会让重要度算错却毫无提示。
+          var reads = numChecked('n-reads', t('asset.readingCount'), 0)
+          if (reads === undefined) return render()
+          if (reads < 0) { A.error = t('common.error') + ': ' + t('asset.readingCount') + ' = ' + reads; return render() }
+          compute('news/score', { title: title, content: fieldVal('n-content'), readingCount: reads })
+        }),
+        notice(),
+        lastResult() ? resultBox(lastResult()) : emptyState())
+    }
+
+    function valAnalysisTab () {
+      return h('div', null,
+        h('div', { class: 'row' },
+          textField('PE', 'va-pe', '20', ''),
+          textField('PB', 'va-pb', '3', ''),
+          textField('PCF', 'va-pcf', '', ''),
+          textField('PS', 'va-ps', '', '')),
+        h('div', { class: 'row' },
+          textField(t('asset.currentPrice'), 'va-price', '20', ''),
+          textField('EPS', 'va-eps', '1', ''),
+          textField('BVPS', 'va-bvps', '6', ''),
+          textField(t('asset.fcf'), 'va-fcf', '', '')),
+        areaField(t('asset.peHistory'), 'va-pe-h', '[18, 22, 25, 30, 20]'),
+        areaField(t('asset.pbHistory'), 'va-pb-h', '[2.5, 3, 3.4, 4, 2.8]'),
+        computeBar(function () {
+          var peHistory, pbHistory
+          try { peHistory = parseJson('va-pe-h', []); pbHistory = parseJson('va-pb-h', []) } catch (error) { return fail(error) }
+          var payload: any = { peHistory: peHistory, pbHistory: pbHistory }
+          var fields: Array<[string, string]> = [['pe', 'va-pe'], ['pb', 'va-pb'], ['pcf', 'va-pcf'], ['ps', 'va-ps'], ['price', 'va-price'], ['eps', 'va-eps'], ['bvps', 'va-bvps'], ['fcf', 'va-fcf']]
+          for (var index = 0; index < fields.length; index += 1) {
+            var raw = (fieldVal(fields[index][1]) || '').trim()
+            if (!raw) continue
+            if (!Number.isFinite(Number(raw))) { A.error = t('common.error') + ': ' + fields[index][0] + ' = ' + raw; return render() }
+            payload[fields[index][0]] = Number(raw)
+          }
+          compute('valuation/analysis', payload)
+        }),
+        notice(),
+        lastResult() ? resultBox(lastResult()) : emptyState())
+    }
+
+    function grahamTab () {
+      return h('div', null,
+        h('div', { class: 'row' },
+          textField('EPS', 'g-eps', '2', ''),
+          textField('BVPS', 'g-bvps', '8', '')),
+        h('div', { class: 'row' },
+          textField(t('asset.netCurrentAssets'), 'g-nca', '', '净流动资产（可选）'),
+          textField(t('asset.totalLiabilities'), 'g-liab', '', '总负债（可选）')),
+        computeBar(function () {
+          var eps = numChecked('g-eps', 'EPS', 0)
+          var bvps = numChecked('g-bvps', 'BVPS', 0)
+          if (eps === undefined || bvps === undefined) return render()
+          var payload: any = { eps: eps, bvps: bvps }
+          // 可选字段：留空不传；填了必须是有限数。
+          var optional: Array<[string, string, string]> = [['netCurrentAssets', 'g-nca', t('asset.netCurrentAssets')], ['totalLiabilities', 'g-liab', t('asset.totalLiabilities')]]
+          for (var index = 0; index < optional.length; index += 1) {
+            var raw = (fieldVal(optional[index][1]) || '').trim()
+            if (!raw) continue
+            if (!Number.isFinite(Number(raw))) { A.error = t('common.error') + ': ' + optional[index][2] + ' = ' + raw; return render() }
+            payload[optional[index][0]] = Number(raw)
+          }
+          compute('valuation/graham', payload)
+        }),
+        notice(),
+        lastResult() ? resultBox(lastResult()) : emptyState())
+    }
+
+    function screenListTab () {
+      return h('div', null,
+        areaField(t('asset.stockList'), 'sl-list', '[{"code":"600519","name":"A","close":[10,10.2,10.5,10.3,10.8,11,10.9,11.2,11.5,11.3,11.8,12,11.9,12.2,12.5,12.3,12.8,13,12.9,13.2,13.5],"pe":12,"pb":1.4},{"code":"000001","name":"B","close":[8,8.1,8.05,8.2,8.3,8.4,8.35,8.5,8.6,8.7,8.8,8.9,9,9.1,9.2,9.3,9.4,9.5,9.6,9.7,9.8],"pe":40,"pb":5}]'),
+        selectField(t('asset.screenMode'), 'sl-mode', [{ value: 'score', label: t('asset.screenModeScore') }, { value: 'and', label: t('asset.screenModeAnd') }, { value: 'or', label: t('asset.screenModeOr') }], 'score'),
+        computeBar(function () {
+          var list
+          try { list = parseList('sl-list') } catch (error) { return fail(error) }
+          if (!requireList(list)) return stopEmpty()
+          compute('screen/list', { stocks: list, mode: fieldVal('sl-mode') })
+        }),
+        notice(),
+        lastResult() ? resultBox(lastResult()) : emptyState())
+    }
+
+    function sizingTab () {
+      return h('div', null,
+        h('div', { class: 'row' },
+          textField('TAM', 'ms-tam', '100000000000', ''),
+          textField('SAM 占比', 'ms-sam', '0.3', ''),
+          textField('SOM 占比', 'ms-som', '0.1', '')),
+        h('div', { class: 'row' },
+          textField(t('asset.customers'), 'ms-customers', '', '客户数（可选）'),
+          textField(t('asset.annualSpend'), 'ms-spend', '', '客单价（可选）'),
+          textField(t('asset.penetration'), 'ms-pen', '', '渗透率（可选）')),
+        textField(t('asset.evidence'), 'ms-evidence', '', 'A,B,C,D（逗号分隔，可选）'),
+        computeBar(function () {
+          var payload: any = {}
+          var fields: Array<[string, string]> = [['tam', 'ms-tam'], ['samShare', 'ms-sam'], ['somShare', 'ms-som'], ['customers', 'ms-customers'], ['annualSpend', 'ms-spend'], ['penetration', 'ms-pen']]
+          for (var index = 0; index < fields.length; index += 1) {
+            var raw = (fieldVal(fields[index][1]) || '').trim()
+            if (!raw) continue
+            if (!Number.isFinite(Number(raw))) { A.error = t('common.error') + ': ' + fields[index][0] + ' = ' + raw; return render() }
+            payload[fields[index][0]] = Number(raw)
+          }
+          payload.evidence = csvList('ms-evidence')
+          compute('market/sizing', payload)
+        }),
+        notice(),
+        lastResult() ? resultBox(lastResult()) : emptyState())
+    }
+
+    function bizQueryTab () {
+      return h('div', null,
+        textField(t('asset.companyName'), 'bq-name', '贵州茅台', '公司名称'),
+        selectField(t('asset.queryType'), 'bq-type', [
+          { value: 'basic', label: 'basic' }, { value: 'shareholder', label: 'shareholder' }, { value: 'risk', label: 'risk' },
+          { value: 'finance', label: 'finance' }, { value: 'news', label: 'news' }, { value: 'contact', label: 'contact' }, { value: 'all', label: 'all' },
+        ], 'basic'),
+        computeBar(function () {
+          var name = fieldVal('bq-name')
+          if (!name.trim()) return stopEmpty()
+          compute('business/queries', { name: name, type: fieldVal('bq-type') })
+        }),
+        notice(),
+        lastResult() ? resultBox(lastResult()) : emptyState())
+    }
+
+    function priceTrendTab () {
+      return h('div', null,
+        areaField(t('asset.prices'), 'pt-prices', '[12.4, 12.9, 13.1, 12.7, 13.5, 14.0, 13.6, 14.2, 13.9, 14.8]'),
+        computeBar(function () {
+          var prices
+          try { prices = parseList('pt-prices') } catch (error) { return fail(error) }
+          if (!requireList(prices)) return stopEmpty()
+          compute('commerce/price-trend', { prices: prices })
+        }),
+        notice(),
+        lastResult() ? resultBox(lastResult()) : emptyState())
+    }
+
+    function riskContribTab () {
+      return h('div', null,
+        areaField(t('asset.weights'), 'rc-weights', '[0.4, 0.35, 0.25]'),
+        areaField(t('asset.covariances'), 'rc-cov', '[[0.04,0.01,0.02],[0.01,0.02,0.01],[0.02,0.01,0.09]]'),
+        computeBar(function () {
+          var weights, cov
+          try { weights = parseNumbers('rc-weights', t('asset.weights')); cov = parseList('rc-cov') } catch (error) { return fail(error) }
+          if (!requireList(weights) || !requireList(cov)) return stopEmpty()
+          compute('risk-contributions', { weights: weights, covariances: cov })
         }),
         notice(),
         lastResult() ? resultBox(lastResult()) : emptyState())
@@ -757,17 +1381,46 @@
       var tab = A.tab[tool]
       if (tool === 'asset-research') {
         if (tab === 'correlation') return correlationTab()
+        if (tab === 'stock-corr') return stockCorrTab()
+        if (tab === 'kline') return klineTab()
         if (tab === 'concentration') return concentrationTab()
+        if (tab === 'fund-flow') return fundFlowTab()
+        if (tab === 'finance') return financeTab()
+        if (tab === 'boards') return boardsTab()
+        if (tab === 'trade-rules') return tradeRulesTab()
+        if (tab === 'news') return newsTab()
+        if (tab === 'screening') return screeningTab()
+        if (tab === 'screen-list') return screenListTab()
+        if (tab === 'sizing') return sizingTab()
+        if (tab === 'biz-query') return bizQueryTab()
+        if (tab === 'price-trend') return priceTrendTab()
+        if (tab === 'valuation') return valuationTab()
+        if (tab === 'val-analysis') return valAnalysisTab()
+        if (tab === 'graham') return grahamTab()
+        if (tab === 'catalyst') return catalystTab()
         if (tab === 'import') return importTab()
         return metricsTab()
       }
-      if (tool === 'portfolio') return tab === 'frontier' ? frontierTab() : tab === 'rebalance' ? rebalanceTab() : optimizeTab()
+      if (tool === 'portfolio') {
+        if (tab === 'frontier') return frontierTab()
+        if (tab === 'rebalance') return rebalanceTab()
+        if (tab === 'risk-contrib') return riskContribTab()
+        if (tab === 'fusion') return fusionTab()
+        return optimizeTab()
+      }
       if (tool === 'credit') {
         if (tab === 'transition') return creditTransitionTab()
         if (tab === 'lgd') return creditLgdTab()
+        if (tab === 'commerce') return commerceTab()
         return creditProfileTab()
       }
-      if (tool === 'credit-model') return tab === 'abs' ? absTab() : tab === 'monitor' ? monitorTab() : scorecardTab()
+      if (tool === 'credit-model') {
+        if (tab === 'abs') return absTab()
+        if (tab === 'monitor') return monitorTab()
+        if (tab === 'red-flags') return redFlagsTab()
+        if (tab === 'moat') return moatTab()
+        return scorecardTab()
+      }
       if (tool === 'rwa') return rwaTab()
       return h('div', { class: 'muted' }, t('common.none'))
     }
@@ -783,16 +1436,54 @@
     function page () {
       var tool = TYPES.filter(function (item) { return item.id === A.tool })[0] || TYPES[0]
       var active = A.tool
+      var groups: string[] = []
+      tool.tabs.forEach(function (tab) { if (tab.group && groups.indexOf(tab.group) < 0) groups.push(tab.group) })
+      var group = A.group[active] || (groups.length ? groups[0] : '')
+      // 每个分组各自记住上次停留的页签：切走再切回不会回到分组首项。
+      var saved = A.groupTabs[active] || {}
+      if (groups.length && !A.tab[active]) A.tab[active] = saved[group] || ''
+      // 有分组的类型只显示当前分组的页签；当前页签不属于该分组时自动切到分组首项。
+      var visible = groups.length ? tool.tabs.filter(function (tab) { return tab.group === group }) : tool.tabs
+      if (groups.length && !visible.some(function (tab) { return tab.key === A.tab[active] })) A.tab[active] = visible[0] ? visible[0].key : ''
+      if (groups.length) {
+        var rememberTab = A.tab[active]
+        if (!A.groupTabs[active]) A.groupTabs[active] = {}
+        A.groupTabs[active][group] = rememberTab
+      }
+      // 页签条支持左右方向键切换（Tab 进入、← → 移动），与系统页签控件一致。
+      var moveTab = function (event, items, apply) {
+        var index = items.indexOf(event.target)
+        if (index < 0) return
+        var step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
+        if (!step) return
+        event.preventDefault()
+        var next = items[(index + step + items.length) % items.length]
+        if (next) { apply(next); (next as HTMLElement).focus() }
+      }
       return h('div', { class: 'page' },
         h('section', { class: 'hero asset-hero' },
           h('div', { class: 'asset-hero-head' }, h('h2', null, t('nav.assetAnalysis')), h('label', { class: 'asset-type' }, h('span', null, t('asset.type')), typeSelect())),
           h('p', { class: 'asset-hero-desc' }, tool.title + '：' + tool.desc),
           hint()),
         aiPanel(),
-        h('div', { class: 'tabs' }, tool.tabs.map(function (tab) {
+        groups.length ? h('div', { class: 'tabs asset-groups', role: 'tablist' }, groups.map(function (id) {
           return h('button', {
-            class: 'tab' + ((A.tab[active] || tool.tabs[0].key) === tab.key ? ' active' : ''),
-            onclick: function () { A.tab[active] = tab.key; render() },
+            class: 'tab' + (group === id ? ' active' : ''),
+            role: 'tab',
+            'aria-selected': group === id ? 'true' : 'false',
+            onclick: function () { A.group[active] = id; A.tab[active] = ''; A.error = ''; render() },
+          }, t(GROUPS[id] || id))
+        })) : null,
+        h('div', { class: 'tabs', role: 'tablist' }, visible.map(function (tab) {
+          return h('button', {
+            class: 'tab' + ((A.tab[active] || (visible[0] && visible[0].key)) === tab.key ? ' active' : ''),
+            role: 'tab',
+            'aria-selected': (A.tab[active] || (visible[0] && visible[0].key)) === tab.key ? 'true' : 'false',
+            onclick: function () { A.tab[active] = tab.key; A.error = ''; render() },
+            onkeydown: function (event) {
+              moveTab(event, Array.prototype.slice.call(event.currentTarget.parentNode.children), function (node) { A.tab[active] = node.getAttribute('data-tab'); A.error = ''; render() })
+            },
+            'data-tab': tab.key,
           }, tab.label)
         })),
         h('div', { class: 'panel' }, h('div', { class: 'asset-tab' }, tabBody())),

@@ -34,6 +34,7 @@ Page({
   },
 
   onLoad(options) {
+    this.dirty = false;
     this.setData({ type: options.type === "BUY" ? "BUY" : "SEND" });
     app.ensureReady().then((data) => {
       if (!data) return;
@@ -61,24 +62,48 @@ Page({
       app.globalData.pickedAddress = null;
       const target = picked.type === "TO" ? "toParty" : "fromParty";
       this.setData({ [target]: picked.party });
+      this.markDirty();
       this.refreshQuote();
+    }
+  },
+
+  onUnload() {
+    this.clearDirty();
+  },
+
+  markDirty() {
+    if (this.dirty) return;
+    this.dirty = true;
+    if (typeof wx.enableAlertBeforeUnload === "function") {
+      wx.enableAlertBeforeUnload({ message: "离开后已填写的内容不会保存，确定离开吗？" });
+    }
+  },
+
+  clearDirty() {
+    if (!this.dirty) return;
+    this.dirty = false;
+    if (typeof wx.disableAlertBeforeUnload === "function") {
+      wx.disableAlertBeforeUnload();
     }
   },
 
   switchType(event) {
     this.setData({ type: event.currentTarget.dataset.type });
+    this.markDirty();
     this.refreshQuote();
   },
 
   bindPoints(event) {
     const value = Math.max(0, Math.floor(Number(event.detail.value) || 0));
     this.setData({ pointsUsed: Math.min(value, this.data.points) });
+    this.markDirty();
     this.refreshQuote();
   },
 
   bindField(event) {
     const field = event.currentTarget.dataset.field;
     this.setData({ [field]: event.detail.value });
+    this.markDirty();
     if (["distanceKm", "weightKg", "goodsAmount"].indexOf(field) >= 0) this.refreshQuote();
   },
 
@@ -88,6 +113,7 @@ Page({
     const party = Object.assign({}, this.data[target]);
     party[field] = event.detail.value;
     this.setData({ [target]: party });
+    this.markDirty();
   },
 
   pickAddress(event) {
@@ -97,6 +123,7 @@ Page({
 
   pickTip(event) {
     this.setData({ tip: Number(event.currentTarget.dataset.value) || 0 });
+    this.markDirty();
     this.refreshQuote();
   },
 
@@ -107,11 +134,13 @@ Page({
       couponId: coupon ? coupon.id : 0,
       couponName: coupon ? coupon.name : "",
     });
+    this.markDirty();
     this.refreshQuote();
   },
 
   toggleProtocol(event) {
     this.setData({ protocolAccepted: !!event.detail.value.length });
+    this.markDirty();
   },
 
   refreshQuote() {
@@ -138,6 +167,7 @@ Page({
         party.lng = result.longitude || 0;
         party.lat = result.latitude || 0;
         this.setData({ [target]: party });
+        this.markDirty();
         this.refreshQuote();
       },
       fail: () => wx.showToast({ title: "未选择位置", icon: "none" }),
@@ -156,6 +186,7 @@ Page({
             .upload(file.tempFilePath)
             .then((uploaded) => {
               this.setData({ photos: this.data.photos.concat(uploaded.url).slice(0, 6) });
+              this.markDirty();
             })
             .catch((error) =>
               wx.showToast({ title: (error && error.message) || "上传失败", icon: "none" })
@@ -171,6 +202,7 @@ Page({
     const photos = this.data.photos.slice();
     photos.splice(index, 1);
     this.setData({ photos });
+    this.markDirty();
   },
 
   /** 下单前申请订阅消息；用户拒绝也不阻断下单。 */
@@ -227,6 +259,7 @@ Page({
         })
       )
       .then((created) => {
+        this.clearDirty();
         if (created && created.payParams) {
           return pay
             .requestPayment(created.payParams)
@@ -257,6 +290,7 @@ Page({
   },
 
   afterCreated(created) {
+    this.clearDirty();
     wx.redirectTo({
       url: "/pages/order-detail/order-detail?orderNo=" + encodeURIComponent(created.orderNo),
     });

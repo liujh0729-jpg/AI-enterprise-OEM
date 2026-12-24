@@ -12,14 +12,14 @@
   width: 180rpx;
   flex: none;
   text-align: center;
-  border-right: 1rpx dashed #e5e6eb;
+  border-right: 1rpx dashed var(--border, #e5e6eb);
   padding-right: 16rpx;
 }
 
 .coupon-value {
   font-size: 36rpx;
   font-weight: 600;
-  color: #e5484d;
+  color: var(--danger, #e5484d);
 }
 
 .coupon-body {
@@ -37,5 +37,5 @@
 .coupon-status {
   flex: none;
   font-size: 24rpx;
-  color: #8a8f99;
+  color: var(--text-muted-light, #8a8f99);
 }

@@ -21,18 +21,18 @@
     "pages/webview/webview"
   ],
   "window": {
-    "navigationBarBackgroundColor": "#FFFFFF",
+    "navigationBarBackgroundColor": "@navBgColor",
     "navigationBarTitleText": "知识付费云课堂",
-    "navigationBarTextStyle": "black",
-    "backgroundColor": "#f5f6f8",
-    "backgroundTextStyle": "dark",
+    "navigationBarTextStyle": "@navTxtStyle",
+    "backgroundColor": "@bgColor",
+    "backgroundTextStyle": "@bgTxtStyle",
     "enablePullDownRefresh": false
   },
   "tabBar": {
-    "color": "#8a8f99",
-    "selectedColor": "#3370ff",
-    "backgroundColor": "#ffffff",
-    "borderStyle": "black",
+    "color": "@tabColor",
+    "selectedColor": "@tabSelectedColor",
+    "backgroundColor": "@tabBgColor",
+    "borderStyle": "@tabBorderStyle",
     "list": [
       {
         "pagePath": "pages/index/index",
@@ -57,5 +57,7 @@
     "resource-card": "/components/resource-card/index"
   },
   "sitemapLocation": "sitemap.json",
+  "darkmode": true,
+  "themeLocation": "theme.json",
   "lazyCodeLoading": "requiredComponents"
 }

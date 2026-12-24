@@ -777,7 +777,8 @@
   font-size: 12px;
 }
 
-.commandItem:hover {
+.commandItem:hover,
+.commandItemActive {
   background: rgba(91, 160, 255, 0.16);
 }
 
@@ -1406,6 +1407,53 @@
   font-size: 11px;
 }
 
+.aiToolRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+/** 工具搜索框：单行、比多行提示词矮，和下面的分组标题保持紧凑。 */
+.aiSearch {
+  width: 100%;
+  height: 27px;
+  margin-bottom: 8px;
+  padding: 0 8px;
+  border: 1px solid var(--ed-border);
+  border-radius: 6px;
+  background: #14161b;
+  color: var(--ed-text);
+  font-size: 11.5px;
+}
+
+.aiSearch::placeholder {
+  color: var(--ed-muted);
+}
+
+.aiGroupTitle {
+  margin: 8px 0 4px;
+  color: var(--ed-muted);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/** 搜索没有命中时的空状态：说明原因并给出清空入口。 */
+.aiSearchEmpty {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border: 1px dashed var(--ed-border);
+  border-radius: 6px;
+  color: var(--ed-muted);
+  font-size: 11px;
+}
+
 .aiPrompt {
   width: 100%;
   min-height: 58px;
@@ -1788,6 +1836,7 @@
 }
 
 .aiCandidatePreview {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 8px;

@@ -96,7 +96,7 @@ Page({
   copyOfficial() {
     wx.setClipboardData({
       data: "https://www.gsxt.gov.cn",
-      success: () => wx.showToast({ title: "官方网址已复制", icon: "success" }),
+      success: () => wx.showToast({ title: "官方网址已复制", icon: "none" }),
     });
   },
 

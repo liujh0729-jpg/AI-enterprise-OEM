@@ -1,5 +1,9 @@
 <view class="page" style="{{themeStyle}}">
   <view wx:if="{{statusNote}}" class="status-banner">{{statusNote}}</view>
+  <view wx:if="{{error}}" class="status-banner">
+    <view>{{error}}</view>
+    <view style="margin-top: 12rpx; color: var(--primary); font-weight: 600;" bindtap="retryLoad">点击重新加载</view>
+  </view>
 
   <view class="hero">
     <view class="hero-top">
@@ -129,7 +133,7 @@
     </view>
   </view>
 
-  <view wx:if="{{!loading && !feed.length && !grid.length}}" class="empty">
+  <view wx:if="{{!loading && !error && !feed.length && !grid.length}}" class="empty">
     站点还没有开放功能，请联系站点管理员
   </view>
 </view>

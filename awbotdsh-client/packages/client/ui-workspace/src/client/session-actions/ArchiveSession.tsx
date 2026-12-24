@@ -13,6 +13,7 @@ import type {
   ArchiveSessionInjected, SessionArchiveConfirmInjected, SessionArchiveConfirmProps, SessionArchiveConfirmRequest,
   SessionRowActionProps,
 } from '../contract/slots.ts'
+import { WorkspaceErrorNotice } from '../workspace-error.tsx'
 import css from '../rows/Rows.module.css'
 import browserCss from '../rows/WorkspaceBrowser.module.css'
 
@@ -74,20 +75,20 @@ function ArchiveConfirmForm({ request, stopAndArchiveSession, onSettle, t }: {
   t: SessionArchiveConfirmProps['t']
 }) {
   const [archiving, setArchiving] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [failure, setFailure] = useState<{ reason: unknown } | null>(null)
   const close = useCallback((): void => {
     if (archiving) return
     onSettle()
   }, [archiving, onSettle])
   const confirm = useCallback((): void => {
     setArchiving(true)
-    setError(null)
+    setFailure(null)
     stopAndArchiveSession(request.sessionId).then(() => {
       setArchiving(false)
       onSettle()
     }).catch((reason: unknown) => {
       setArchiving(false)
-      setError(reason instanceof Error ? reason.message : String(reason))
+      setFailure({ reason })
     })
   }, [onSettle, request.sessionId, stopAndArchiveSession])
   return (
@@ -117,7 +118,9 @@ function ArchiveConfirmForm({ request, stopAndArchiveSession, onSettle, t }: {
         ))}
       </ul>
       {archiving && <div className={browserCss.deleteStatus} role="status">{t('archive.confirm.pending')}</div>}
-      {error !== null && <div className={browserCss.renameError} role="alert">{error}</div>}
+      {failure !== null && (
+        <WorkspaceErrorNotice summary={t('archive.confirm.failed')} reason={failure.reason} t={t} />
+      )}
     </Modal>
   )
 }

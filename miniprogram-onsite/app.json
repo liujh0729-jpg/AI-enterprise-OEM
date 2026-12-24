@@ -74,19 +74,21 @@
       "packages": ["consumer", "technician"]
     }
   },
+  "darkmode": true,
+  "themeLocation": "theme.json",
   "window": {
-    "navigationBarBackgroundColor": "#3370ff",
+    "navigationBarBackgroundColor": "@navBgColor",
     "navigationBarTitleText": "上门服务",
-    "navigationBarTextStyle": "white",
-    "backgroundColor": "#f5f6f8",
-    "backgroundTextStyle": "dark",
+    "navigationBarTextStyle": "@navTxtStyle",
+    "backgroundColor": "@bgColor",
+    "backgroundTextStyle": "@bgTxtStyle",
     "enablePullDownRefresh": false
   },
   "tabBar": {
-    "color": "#8a8f99",
-    "selectedColor": "#3370ff",
-    "backgroundColor": "#ffffff",
-    "borderStyle": "black",
+    "color": "@tabFontColor",
+    "selectedColor": "@tabSelectedColor",
+    "backgroundColor": "@tabBgColor",
+    "borderStyle": "@tabBorderStyle",
     "list": [
       {
         "pagePath": "pages/index/index",

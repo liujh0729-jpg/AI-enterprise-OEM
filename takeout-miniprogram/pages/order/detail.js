@@ -173,9 +173,15 @@ Page({
               this.setData({ paying: false });
               this.load();
             },
-            fail: () => {
+            fail: (err) => {
               this.setData({ paying: false });
-              wx.showToast({ title: "支付未完成", icon: "none" });
+              const raw = (err && err.errMsg) || "";
+              // 用户主动取消不算失败；微信原文只用于判断，不回显给用户。
+              const cancelled = raw.indexOf("cancel") >= 0;
+              wx.showToast({
+                title: cancelled ? "已取消支付" : "支付未完成，请重试",
+                icon: "none",
+              });
             },
           }),
         );

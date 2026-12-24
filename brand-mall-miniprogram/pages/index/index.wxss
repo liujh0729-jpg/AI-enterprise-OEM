@@ -7,10 +7,10 @@
 .tip {
   margin: 24rpx;
   padding: 28rpx;
-  background: #fff;
+  background: var(--bg-card, #fff);
   border-radius: 20rpx;
   font-size: 26rpx;
-  color: #1f2329;
+  color: var(--text-primary, #1f2329);
 }
 
 .tip-sub {
@@ -23,7 +23,7 @@
   padding: 0 28rpx;
   align-items: center;
   border-radius: 999rpx;
-  background: #fa3534;
+  background: var(--brand-solid, #fa3534);
   color: #fff;
   font-size: 24rpx;
 }

@@ -18,7 +18,7 @@ import { WorldShell } from './world/world-shell.tsx'
 import { WorldGlyph } from './world/nav-icons.tsx'
 import styles from './index.module.css'
 
-export const inject = ['slots', 'locale', 'uiSession', 'layout', 'aiSurface']
+export const inject = ['slots', 'locale', 'uiSession', 'layout', 'aiSurface', 'sidebarRight', 'sidebarRightTabs']
 
 const SLOT_ID = 'awbotdsh-intelligent-work'
 const AI_CODING_ID = 'awbotdsh-intelligent-work-ai-coding'
@@ -29,11 +29,15 @@ const LOCALE_MESSAGE = 'awbotdsh-intelligent-work:locale'
 const THEME_MESSAGE = 'awbotdsh:theme'
 const READY_MESSAGE = 'awbotdsh-intelligent-work:ready'
 const OPEN_MAIL_MESSAGE = 'awbotdsh-intelligent-work:open-mail'
+const OPEN_COLLECTION_MESSAGE = 'awbotdsh-intelligent-work:open-collection'
+const OPEN_VIEW_MESSAGE = 'awbotdsh-intelligent-work:open-view'
 const OPEN_OFFICE_MESSAGE = 'awbotdsh-intelligent-work:open-office'
 const OPEN_OFFICE_RESULT = 'awbotdsh-intelligent-work:open-office-result'
 const SESSION_MESSAGE = 'awbotdsh-intelligent-work:session'
 const NEED_SESSION_MESSAGE = 'awbotdsh-intelligent-work:need-session'
 const OPEN_DOCUMENT_MESSAGE = 'awbotdsh-intelligent-work:open-document'
+/** 把指定 id 的文档直接打开在右栏「AI 处理」页面的编辑器里（面板点 AI 后自动打开当前文档）。 */
+const OPEN_DOCUMENT_IN_SIDE_MESSAGE = 'awbotdsh-intelligent-work:open-document-in-side'
 
 /** 待打开的文档：文档预览页签挂载时登记，日常工作面板就绪后转发。 */
 interface PendingDocument {
@@ -96,13 +100,119 @@ const NEED_LINK_STATUS_MESSAGE = 'awbotdsh-intelligent-work:need-link-status'
 
 /** 本插件按需读取的客户端服务；用 ctx.get 读取，不扩展 Context 声明。 */
 interface NativeUISession {
-  current: {
+  /** 当前主区会话（HostObservable）；与 uiSession.adapter.current 指向同一份数据。 */
+  current?: {
     getSnapshot(): { props?: { sessionId?: string }; key?: string } | undefined
-  } | undefined
+    subscribe?: (listener: () => void) => () => void
+  }
+  adapter?: {
+    current?: {
+      getSnapshot(): { props?: { sessionId?: string }; key?: string } | undefined
+      subscribe?: (listener: () => void) => () => void
+    }
+  }
+}
+
+/** 工作区与会话的最小只读面：编程卡片对齐提示只用这些字段。 */
+interface WorkspaceItemsFace {
+  list?: {
+    getSnapshot?: () => { items?: ReadonlyArray<{ workspaceId: string; path: string }> }
+    subscribe?: (listener: () => void) => () => void
+  }
+}
+interface SessionsFace {
+  list?: {
+    getSnapshot?: () => { byId?: Record<string, { cwd?: string; displayTitle?: string }> }
+    subscribe?: (listener: () => void) => () => void
+  }
+}
+interface WorkspaceNavigationFace {
+  startSession?: (workspaceId?: string) => void
+  openWorkspace?: (workspaceId: string) => Promise<void>
+}
+interface WorkspacesFace extends WorkspaceItemsFace {
+  create?: (input: { path: string }) => Promise<{ workspaceId: string }>
 }
 
 interface NativeSidebarRight {
   openResource(address: string): void
+}
+
+/** 右栏导航面：`openTab` 在没有会话上屏时同步抛错。 */
+interface SidebarRightOpenFace {
+  openTab?: (kind: string, options?: Record<string, unknown>) => void
+}
+
+/** 右栏页签类型注册表的最小写入面。 */
+interface SidebarRightTabsFace {
+  register?: (definition: Record<string, unknown>) => () => void
+}
+
+/** 「AI 编程」页签打开失败后的重试节奏：最长约 3 秒，等会话上屏与右栏 store 挂载。 */
+const AI_CODING_RETRY_ATTEMPTS = 10
+const AI_CODING_RETRY_DELAY_MS = 300
+
+/**
+ * 打开「AI 编程」页签。右栏只对已上屏的会话生效，日常工作面板是全局面板，
+ * 直接 openTab 会抛 'sidebarRight: no session surface is mounted'；
+ * 此时先按工程目录（或最近工作区）启动会话，切回对话后再重试打开页签。
+ * @param ctx - 客户端上下文。
+ * @param path - 面板当前绑定的工程目录；空串表示没有工程。
+ */
+async function openAiCodingTab(ctx: Context, path: string): Promise<void> {
+  const tryOpen = (): string => {
+    const sidebar = ctx.get('sidebarRight') as SidebarRightOpenFace | undefined
+    if (typeof sidebar?.openTab !== 'function') return 'sidebarRight service is unavailable'
+    try {
+      sidebar.openTab(AI_CODING_KIND)
+      return ''
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error)
+    }
+  }
+  const firstError = tryOpen()
+  if (firstError === '') return
+  // 只有「没有会话上屏」或当前没有会话时才有必要先建会话；其他错误直接重试也无意义。
+  const noSurface = firstError.includes('no session surface is mounted')
+  if (!noSurface && currentSessionId(ctx) !== '') {
+    console.warn('ai coding tab failed to open:', firstError)
+    return
+  }
+  try {
+    if (currentSessionId(ctx) !== '' && noSurface) {
+      // 已有会话但停在全局面板：切回对话即可让右栏重新挂载。
+      ctx.layout.selectPanel(null)
+    } else {
+      // 没有会话（或错误不是「会话未上屏」）：按工程目录对齐工作区并启动会话。
+      await startCodingSession(ctx, path)
+    }
+  } catch (error) {
+    console.warn('ai coding tab session setup failed:', error)
+  }
+  let lastError = firstError
+  for (let attempt = 0; attempt < AI_CODING_RETRY_ATTEMPTS; attempt += 1) {
+    await new Promise<void>((resolve) => { setTimeout(resolve, AI_CODING_RETRY_DELAY_MS) })
+    lastError = tryOpen()
+    if (lastError === '') return
+  }
+  console.warn('ai coding tab failed to open after retries:', lastError)
+}
+
+/**
+ * 启动会话并让对话重新占据主区，使右栏重新挂载。
+ * @param ctx - 客户端上下文。
+ * @param path - 工程目录；非空时先找到或新建对应工作区。
+ */
+async function startCodingSession(ctx: Context, path: string): Promise<void> {
+  const navigation = ctx.get('uiWorkspace') as WorkspaceNavigationFace | undefined
+  if (path === '') {
+    navigation?.startSession?.(undefined)
+    return
+  }
+  // ensureWorkspaceFor(openSession=true) 内部已调用 openWorkspace 打开会话；
+  // 没有 openWorkspace 的旧服务退回 startSession。
+  const workspaceId = await ensureWorkspaceFor(ctx, path, true, reportCodeAction)
+  if (workspaceId !== undefined && typeof navigation?.openWorkspace !== 'function') navigation?.startSession?.(workspaceId)
 }
 
 /** 当前设备绑定摘要：是否已绑定、平台地址与账号名（不含令牌）。 */
@@ -116,12 +226,122 @@ function currentLinkStatus(ctx: Context): { bound: boolean; baseUrl: string; use
   }
 }
 
+/** 当前会话所在的工作区目录：取活动会话的 cwd，没有会话时为空。 */
+function currentWorkspacePath(ctx: Context): string {
+  const sessionId = currentSessionId(ctx)
+  if (!sessionId) return ''
+  const sessions = ctx.get('sessions') as SessionsFace | undefined
+  return sessions?.list?.getSnapshot?.().byId?.[sessionId]?.cwd ?? ''
+}
+
+/** 同一目录的宽松比较：忽略分隔符、大小写与末尾斜杠。 */
+function sameWorkspacePath(a: string | undefined | null, b: string | undefined | null): boolean {
+  const norm = (value: string | undefined | null): string =>
+    (value ?? '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+  const left = norm(a)
+  return left !== '' && left === norm(b)
+}
+
+function workspaceItemsOf(ctx: Context): ReadonlyArray<{ workspaceId: string; path: string }> {
+  return (ctx.get('workspaces') as WorkspaceItemsFace | undefined)?.list?.getSnapshot?.().items ?? []
+}
+
+/**
+ * 让 Agent 侧跟上编程卡片绑定的工程：同路径工作区复用，没有就新建；
+ * openSession 为 true 时再打开（或复用）该工作区的会话。
+ * @returns 对应的工作区 id。
+ */
+async function ensureWorkspaceFor(
+  ctx: Context,
+  path: string,
+  openSession: boolean,
+  report: (ok: boolean, message?: string) => void,
+): Promise<string | undefined> {
+  const workspaces = ctx.get('workspaces') as WorkspacesFace | undefined
+  if (!workspaces?.create) { report(false); return undefined }
+  try {
+    const existing = workspaceItemsOf(ctx).find(item => sameWorkspacePath(item.path, path))
+    const workspace = existing ?? await workspaces.create({ path })
+    if (openSession) {
+      const navigation = ctx.get('uiWorkspace') as WorkspaceNavigationFace | undefined
+      await navigation?.openWorkspace?.(workspace.workspaceId)
+    }
+    report(true)
+    return workspace.workspaceId
+  } catch (error) {
+    report(false, error instanceof Error ? error.message : String(error))
+    return undefined
+  }
+}
+
+/** 把联动结果提示给面板：ok=false 时带原因，面板用 toast 显示。 */
+function reportCodeAction(ok: boolean, message?: string): void {
+  if (ok) return
+  if (message) console.warn('ai-coding workspace sync failed:', message)
+}
+
 /** 当前活动 Agent 会话 id；没有活动会话时返回空串。 */
 function currentSessionId(ctx: Context): string {
   const uiSession = ctx.get('uiSession') as NativeUISession | undefined
-  const session = uiSession?.current
+  // 真实 UiSession 只通过 adapter.current 暴露当前绑定（current 是私有字段）。
+  const session = uiSession?.adapter?.current ?? uiSession?.current
   const snapshot = session ? session.getSnapshot() : undefined
   return snapshot?.props?.sessionId || snapshot?.key || ''
+}
+
+/**
+ * 把提示词写进当前会话的对话输入框（不发送，用户可修改后再提交）。
+ * 当前会话不可写时退回到 uiWorkspace.startSession，在新会话里预填。
+ */
+function fillConversationDraft(ctx: Context, prompt: string): void {
+  const sessionId = currentSessionId(ctx)
+  const sessions = ctx.get('sessions') as { binding?: (id: string) => unknown } | undefined
+  const binding = sessionId ? sessions?.binding?.(sessionId) : undefined
+  const conversation = ctx.get('conversation') as {
+    input?: { requestDraftInitialization?: (binding: unknown, options: { prompt: string; whenDraftExists: 'replace' | 'append' | 'keep' }) => string }
+  } | undefined
+  if (binding !== undefined && conversation?.input?.requestDraftInitialization !== undefined) {
+    try {
+      if (conversation.input.requestDraftInitialization(binding, { prompt, whenDraftExists: 'replace' }) !== 'blocked') return
+    } catch {
+      // 当前会话不可写：退回新建会话预填。
+    }
+  }
+  const workspace = ctx.get('uiWorkspace') as
+    | { startSession?: (workspaceId?: undefined, options?: { prompt?: string; whenDraftExists?: 'replace' | 'append' | 'keep' }) => void }
+    | undefined
+  try {
+    workspace?.startSession?.(undefined, { prompt, whenDraftExists: 'replace' })
+  } catch {
+    // 没有可用工作区或会话时静默，不影响面板。
+  }
+}
+
+/** 右栏「AI 处理」页面里待打开的文档（面板点击 AI 时登记，页面 ready 后投递）。 */
+interface AiSideDocument {
+  what: 'word' | 'excel' | 'ppt'
+  id: number
+}
+
+/** 右栏功能页 iframe 与待打开文档的登记表。 */
+interface AiSideBridge {
+  targets: Array<{ frame: HTMLIFrameElement; ready: boolean }>
+  pending: AiSideDocument[]
+}
+
+/** 右栏功能页 ready 或新文档登记后，把它投递给 src 对得上的已就绪 iframe。 */
+function flushAiSideDocuments(bridge: AiSideBridge): void {
+  bridge.pending = bridge.pending.filter((item) => {
+    let delivered = false
+    for (const target of bridge.targets) {
+      if (!target.ready) continue
+      const src = target.frame.getAttribute('src') ?? ''
+      if (src.indexOf(`view=${item.what}`) < 0 || src.indexOf('aiSurface=side') < 0) continue
+      target.frame.contentWindow?.postMessage({ type: OPEN_DOCUMENT_IN_SIDE_MESSAGE, what: item.what, id: item.id }, window.location.origin)
+      delivered = true
+    }
+    return !delivered
+  })
 }
 
 /** 会话文件地址：与文档预览 / 资源模型共用同一套 `dsh-resource://file/session` 记法。 */
@@ -314,12 +534,47 @@ interface PanelInjected {
 
 type PanelProps = PropsLocale<typeof NS> & InjectFace<PanelInjected>
 
-function connectFrame(ctx: Context, frame: HTMLIFrameElement, protocol: FrameProtocol = INSIGHT_FRAME, handoff?: DocumentHandoffQueue): () => void {
+/** 待主面板打开的视图（如营销面板「采集设置」跳到数据采集）：面板重新挂载 ready 后投递。 */
+interface PendingView {
+  view: string
+  tab?: string
+}
+
+interface ConnectFrameOptions {
+  /** 主面板：面板 ready 时投递并清空待打开视图。 */
+  pendingView?: { current: PendingView | null }
+  /** 营销面板：收到「采集设置」消息后调用（由宿主切到主面板并登记待打开视图）。 */
+  onOpenCollection?: () => void
+  /** 右栏「AI 处理」页面的注册表：面板点 AI 时把当前文档投递到对应 iframe。 */
+  aiSide?: AiSideBridge
+  /**
+   * 登记本帧的「会话 + agent-context」推送函数：返回注销函数。
+   * 宿主在活动会话 / 工作区变化时调用所有已登记帧的推送函数，让中栏、右栏同步到同一工程。
+   */
+  registerAgentContext?: (send: () => void) => () => void
+  /** 向所有已连接帧广播最新 agent-context（工作区对齐后调用，让中栏、右栏同时跟随）。 */
+  notifyAgentContext?: () => void
+}
+
+function connectFrame(
+  ctx: Context,
+  frame: HTMLIFrameElement,
+  protocol: FrameProtocol = INSIGHT_FRAME,
+  handoff?: DocumentHandoffQueue,
+  options: ConnectFrameOptions = {},
+): () => void {
   const sendLocale = (): void => {
     frame.contentWindow?.postMessage({
       type: protocol.locale,
       locale: ctx.locale.getLocale().active,
     }, window.location.origin)
+  }
+  const sendPendingView = (): void => {
+    const pendingView = options.pendingView
+    if (!pendingView || !pendingView.current) return
+    const pending = pendingView.current
+    pendingView.current = null
+    frame.contentWindow?.postMessage({ type: OPEN_VIEW_MESSAGE, view: pending.view, tab: pending.tab }, window.location.origin)
   }
   const sendTheme = (): void => {
     frame.contentWindow?.postMessage({
@@ -338,12 +593,39 @@ function connectFrame(ctx: Context, frame: HTMLIFrameElement, protocol: FramePro
       type: SESSION_MESSAGE,
       sessionId: currentSessionId(ctx),
     }, window.location.origin)
+    sendAgentContext()
+  }
+  /**
+   * 回传当前工作区与会话摘要：面板据此显示「工程 ↔ 工作区」是否对齐、
+   * 会话是否已打开，并决定空态里给哪个按钮。
+   */
+  const sendAgentContext = (): void => {
+    const sessions = ctx.get('sessions') as {
+      list?: { getSnapshot?: () => { byId?: Record<string, { cwd?: string; displayTitle?: string }> } }
+    } | undefined
+    const sessionId = currentSessionId(ctx)
+    const summary = sessionId ? sessions?.list?.getSnapshot?.().byId?.[sessionId] : undefined
+    const cwd = typeof summary?.cwd === 'string' ? summary.cwd : ''
+    const item = workspaceItemsOf(ctx).find(candidate => sameWorkspacePath(candidate.path, cwd))
+    frame.contentWindow?.postMessage({
+      type: 'awbotdsh-intelligent-work:agent-context',
+      workspacePath: cwd,
+      workspaceId: item?.workspaceId ?? '',
+      sessionId,
+      sessionTitle: summary?.displayTitle ?? '',
+    }, window.location.origin)
   }
   const receive = (event: MessageEvent<unknown>): void => {
     if (event.source !== frame.contentWindow || event.origin !== window.location.origin) return
     if (typeof event.data !== 'object' || event.data === null) return
     if ('type' in event.data && event.data.type === protocol.ready) {
       sendLocale(); sendTheme(); sendSession()
+      sendPendingView()
+      // 右栏「AI 处理」页面的 iframe 刚就绪：把排队要打开的文档投递过去。
+      if (options.aiSide !== undefined) {
+        const target = options.aiSide.targets.find(item => item.frame === frame)
+        if (target !== undefined) { target.ready = true; flushAiSideDocuments(options.aiSide) }
+      }
       // 面板刚就绪：把排队的文档依次转给它，由它的 Word / PPT / Excel 编辑器接手。
       if (handoff) {
         handoff.setReadyFrame(frame)
@@ -355,9 +637,27 @@ function connectFrame(ctx: Context, frame: HTMLIFrameElement, protocol: FramePro
       const kind = (event.data as { kind?: unknown }).kind
       if (typeof kind === 'string' && kind !== '') ctx.aiSurface.openPage(kind)
     }
+    // 编辑器里的「AI」按钮：自动打开三栏、把提示词写进对话输入框，并把当前文档带到右栏功能页。
+    if ('type' in event.data && event.data.type === 'awbotdsh-intelligent-work:ask-ai') {
+      const payload = event.data as { kind?: unknown; prompt?: unknown; what?: unknown; id?: unknown }
+      const kind = typeof payload.kind === 'string' ? payload.kind : ''
+      const prompt = typeof payload.prompt === 'string' ? payload.prompt.trim() : ''
+      const what = payload.what === 'word' || payload.what === 'excel' || payload.what === 'ppt' ? payload.what : ''
+      const id = Math.floor(Number(payload.id) || 0)
+      if (kind !== '') {
+        ctx.aiSurface.openPage(kind)
+        if (what !== '' && id > 0 && options.aiSide !== undefined) {
+          options.aiSide.pending.push({ what, id })
+          flushAiSideDocuments(options.aiSide)
+        }
+        if (prompt !== '') fillConversationDraft(ctx, prompt)
+      }
+    }
     if ('type' in event.data && event.data.type === NEED_SESSION_MESSAGE) sendSession()
     // 日常工作卡片里的「AI 邮箱」跳到宿主面板；邮箱 UI 只在 React 侧实现一次。
     if ('type' in event.data && event.data.type === OPEN_MAIL_MESSAGE) ctx.layout.selectPanel(MAIL_PANEL_ID)
+    // 营销面板「新媒体矩阵运营 → 系统设置 → 采集设置」：切到智慧分析主面板的数据采集页。
+    if ('type' in event.data && event.data.type === OPEN_COLLECTION_MESSAGE) options.onOpenCollection?.()
     // 日常工作卡片里的「原生精修」把文档导出到会话工作区，再打开侧栏预览。
     if ('type' in event.data && event.data.type === OPEN_OFFICE_MESSAGE) {
       void openNativeOffice(ctx, frame, event.data as { what?: unknown; id?: unknown })
@@ -372,17 +672,49 @@ function connectFrame(ctx: Context, frame: HTMLIFrameElement, protocol: FramePro
       const ok = openSettingsSection(ctx, section)
       frame.contentWindow?.postMessage({ type: OPEN_SETTINGS_RESULT, ok }, window.location.origin)
     }
-    // 编程卡片的「AI 编程」：在右侧栏打开三栏工作台页签。
+    // 编程卡片的「AI 编程」：在右侧栏打开三栏工作台页签；没有会话上屏时先按工程目录启动会话。
     if ('type' in event.data && event.data.type === 'awbotdsh-intelligent-work:open-ai-coding') {
-      const sidebar = ctx.get('sidebarRight') as { openTab?: (kind: string) => void } | undefined
-      sidebar?.openTab?.(AI_CODING_KIND)
+      const request = event.data as { path?: unknown }
+      const path = typeof request.path === 'string' ? request.path : ''
+      void openAiCodingTab(ctx, path)
     }
+    // 编程卡片要选工程目录：调用宿主原生的目录选择器，把结果回传给面板。
+    if ('type' in event.data && event.data.type === 'awbotdsh-intelligent-work:pick-directory') {
+      const workspace = ctx.get('uiWorkspace') as { pickDirectory?: () => Promise<string | null> } | undefined
+      void (workspace?.pickDirectory?.() ?? Promise.resolve(null)).then(
+        (path) => { frame.contentWindow?.postMessage({ type: 'awbotdsh-intelligent-work:pick-directory-result', path: path ?? '' }, window.location.origin) },
+        () => { frame.contentWindow?.postMessage({ type: 'awbotdsh-intelligent-work:pick-directory-result', path: '' }, window.location.origin) },
+      )
+    }
+    // 绑定工程时同步 Agent 侧：复用/新建该目录的工作区，并按需打开会话。
+    if ('type' in event.data && event.data.type === 'awbotdsh-intelligent-work:ensure-workspace') {
+      const request = event.data as { path?: unknown; openSession?: unknown }
+      const path = typeof request.path === 'string' ? request.path : ''
+      if (path !== '') {
+        void ensureWorkspaceFor(ctx, path, request.openSession === true, reportCodeAction).then(() => {
+          // 工作区对齐后立即把最新上下文广播给所有帧：中栏保持当前工程，右栏跟随加载同一工程的文件树。
+          if (options.notifyAgentContext) options.notifyAgentContext()
+          else sendAgentContext()
+        })
+      }
+    }
+    // 在当前工作区里新开一个会话。
+    if ('type' in event.data && event.data.type === 'awbotdsh-intelligent-work:open-session') {
+      const navigation = ctx.get('uiWorkspace') as { startSession?: (workspaceId?: string) => void } | undefined
+      sendAgentContext()
+      const target = workspaceItemsOf(ctx).find(item => sameWorkspacePath(item.path, currentWorkspacePath(ctx)))
+      navigation?.startSession?.(target?.workspaceId)
+    }
+    // 面板需要重新对齐状态时主动来要。
+    if ('type' in event.data && event.data.type === 'awbotdsh-intelligent-work:need-agent-context') sendAgentContext()
   }
   window.addEventListener('message', receive)
   frame.addEventListener('load', sendLocale)
   frame.addEventListener('load', sendTheme)
   frame.addEventListener('load', sendSession)
   const unsubscribe = ctx.locale.subscribe(sendLocale)
+  // 活动会话 / 工作区变化时，宿主广播会话与 agent-context，本帧跟着更新工程与文件树。
+  const unregisterAgentContext = options.registerAgentContext?.(sendSession)
   sendLocale()
   return () => {
     window.removeEventListener('message', receive)
@@ -390,10 +722,49 @@ function connectFrame(ctx: Context, frame: HTMLIFrameElement, protocol: FramePro
     frame.removeEventListener('load', sendTheme)
     frame.removeEventListener('load', sendSession)
     themeObserver?.disconnect()
+    unregisterAgentContext?.()
     unsubscribe()
     // 帧已分离：复位就绪帧并清空队列，避免继续向失效 iframe 投递。
     handoff?.reset()
   }
+}
+
+/**
+ * 「AI 编程」三栏工作台的宿主外壳：AiCodingWorkbench 自己创建中栏工程区与右栏工作区 iframe，
+ * 宿主在 iframe 挂载后逐个接入 connectFrame（与主面板同一套 postMessage 协议），
+ * 让中栏能发 ensure-workspace、两侧都能收到 agent-context 并自动跟随同一工程。
+ * @param props - 页签 locale props 与宿主侧的帧连接函数。
+ */
+function AiCodingHost(
+  props: PropsLocale<typeof NS> & { connect: (frame: HTMLIFrameElement) => () => void },
+): ReturnType<typeof createElement> {
+  const host = useRef<HTMLDivElement>(null)
+  const connect = props.connect
+  useEffect(() => {
+    const root = host.current
+    if (root === null) return
+    const connected = new Map<HTMLIFrameElement, () => void>()
+    const sync = (): void => {
+      for (const frame of Array.from(root.querySelectorAll('iframe'))) {
+        if (!connected.has(frame)) connected.set(frame, connect(frame))
+      }
+      for (const [frame, dispose] of Array.from(connected.entries())) {
+        if (root.contains(frame)) continue
+        dispose()
+        connected.delete(frame)
+      }
+    }
+    const observer = new MutationObserver(sync)
+    observer.observe(root, { childList: true, subtree: true })
+    sync()
+    return () => {
+      observer.disconnect()
+      for (const dispose of connected.values()) dispose()
+      connected.clear()
+    }
+  }, [connect])
+  // display: contents 不占布局盒子：三栏网格仍直接铺满插槽容器。
+  return createElement('div', { ref: host, style: { display: 'contents' } }, createElement(AiCodingWorkbench, props as never))
 }
 
 function Frame({ src, title, connect }: { src: string; title: string; connect: PanelInjected['connectFrame'] }) {
@@ -501,7 +872,34 @@ export function apply(ctx: Context): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'awbotdsh-intelligent-work: dictionaries')
   const t = ctx.locale.bind(NS)
   const handoff = createDocumentHandoffQueue()
-  const frameConnector = (frame: HTMLIFrameElement): (() => void) => connectFrame(ctx, frame, INSIGHT_FRAME, handoff)
+  // 右栏「AI 处理」页面 iframe：面板点 AI 时把当前文档投递给对得上的页面。
+  const aiSide: AiSideBridge = { targets: [], pending: [] }
+  // 跨面板跳转：营销面板请求打开「数据采集」时先登记，主面板重新挂载 ready 后投递。
+  const pendingView: { current: PendingView | null } = { current: null }
+  // 已连接面板帧的 agent-context 推送函数：会话 / 工作区变化时统一广播，让中栏、右栏跟随同一工程。
+  const agentContextSenders = new Set<() => void>()
+  const registerAgentContext = (send: () => void): () => void => {
+    agentContextSenders.add(send)
+    return () => { agentContextSenders.delete(send) }
+  }
+  const broadcastAgentContext = (): void => {
+    for (const send of agentContextSenders) send()
+  }
+  const frameConnector = (frame: HTMLIFrameElement): (() => void) => {
+    const target = { frame, ready: false }
+    aiSide.targets.push(target)
+    const dispose = connectFrame(ctx, frame, INSIGHT_FRAME, handoff, {
+      pendingView, aiSide, registerAgentContext, notifyAgentContext: broadcastAgentContext,
+    })
+    return () => {
+      const index = aiSide.targets.indexOf(target)
+      if (index >= 0) aiSide.targets.splice(index, 1)
+      dispose()
+    }
+  }
+  // 三栏工作台的中栏 / 右栏 iframe：共用协议，但不参与主面板的待打开视图与文档交付。
+  const workbenchFrameConnector = (frame: HTMLIFrameElement): (() => void) =>
+    connectFrame(ctx, frame, INSIGHT_FRAME, undefined, { registerAgentContext, notifyAgentContext: broadcastAgentContext })
   // 「AI 处理」按钮：基座只给状态与回调；外观与位置由各页面自己决定。
   const aiToggle = (kind: string, title: string): ReturnType<typeof createElement> => {
     const face: AiSurfaceButtonInjected = ctx.aiSurface.button()
@@ -533,6 +931,7 @@ export function apply(ctx: Context): void {
     { kind: 'insight-settings', titleKey: 'aiPage.insight.settings', view: 'settings' },
   ]
   const marketingPages: ReadonlyArray<{ readonly id: string; readonly titleKey: InsightKey }> = [
+    { id: 'creator-hub', titleKey: 'aiPage.marketing.creator-hub' },
     { id: 'geo', titleKey: 'aiPage.marketing.geo' },
     { id: 'nav', titleKey: 'aiPage.marketing.nav' },
     { id: 'seo', titleKey: 'aiPage.marketing.seo' },
@@ -592,7 +991,25 @@ export function apply(ctx: Context): void {
   const panelInject = (): PanelInjected => ({ connectFrame: frameConnector, ...aiTabs() })
   // 营销工具工作台并入本插件后仍保留独立入口：面板在 /marketing，用自带的消息名。
   const MARKETING_PANEL_ID = 'awbotdsh-intelligent-work-marketing'
-  const marketingConnector = (frame: HTMLIFrameElement): (() => void) => connectFrame(ctx, frame, MARKETING_FRAME, handoff)
+  const marketingConnector = (frame: HTMLIFrameElement): (() => void) => connectFrame(ctx, frame, MARKETING_FRAME, handoff, {
+    onOpenCollection: () => {
+      pendingView.current = { view: 'collect', tab: 'settings' }
+      ctx.layout.selectPanel(SLOT_ID as MainPanelId)
+    },
+  })
+  // 当前会话 / 会话列表 / 工作区列表变化时广播 agent-context，三栏 iframe 跟随同一工程。
+  const subscribeAgentContext = (): (() => void) => {
+    const disposers: Array<() => void> = []
+    const uiSession = ctx.get('uiSession') as NativeUISession | undefined
+    const current = uiSession?.adapter?.current ?? uiSession?.current
+    const sessions = ctx.get('sessions') as SessionsFace | undefined
+    const workspaces = ctx.get('workspaces') as WorkspaceItemsFace | undefined
+    for (const source of [current, sessions?.list, workspaces?.list]) {
+      if (source && typeof source.subscribe === 'function') disposers.push(source.subscribe(broadcastAgentContext))
+    }
+    return () => { for (const dispose of disposers) dispose() }
+  }
+  ctx.effect(subscribeAgentContext, 'awbotdsh-intelligent-work: agent-context broadcast')
   const marketingInject = (): PanelInjected => ({ connectFrame: marketingConnector, ...aiTabs() })
 
   ctx.slots.inject('main', () => ctx.slots.register({
@@ -720,22 +1137,21 @@ export function apply(ctx: Context): void {
     locale: NS,
   }, ({ size }: { size?: number }) => createElement(WorldGlyph, { size: size ?? 18 })))
   applyKnowledgeClient(ctx)
-  registerAiCoding(ctx, t)
+  registerAiCoding(ctx, t, workbenchFrameConnector)
 }
 
 /**
  * 「AI 编程」页签：开始页卡片（排在 ComfyUI 之前）+ 三栏工作台主体。
  * @param ctx - 客户端根上下文，需要右侧栏页签注册表与槽位。
  * @param t - 本插件命名空间的翻译函数。
+ * @param connect - 把工作台内的中栏 / 右栏 iframe 接入宿主消息协议。
  */
-function registerAiCoding(ctx: Context, t: (key: InsightKey) => string): void {
-  const tabs = ctx.get('sidebarRightTabs') as {
-    register?: (definition: Record<string, unknown>) => () => void
-  } | undefined
-  const registerTab = tabs?.register
-  if (tabs && registerTab) {
+function registerAiCoding(ctx: Context, t: (key: InsightKey) => string, connect: (frame: HTMLIFrameElement) => () => void): void {
+  const registerWith = (scope: Context, tabs: SidebarRightTabsFace | undefined): void => {
+    const registerTab = tabs?.register
+    if (!tabs || !registerTab) return
     // 必须保留 this 指向 sidebarRightTabs registry，脱离调用会读不到内部表。
-    ctx.effect(() => registerTab.call(tabs, {
+    scope.effect(() => registerTab.call(tabs, {
       id: AI_CODING_ID,
       kind: AI_CODING_KIND,
       priority: 'builtin',
@@ -744,9 +1160,18 @@ function registerAiCoding(ctx: Context, t: (key: InsightKey) => string): void {
       guide: [{ id: 'ai-coding', order: 25, title: () => t('aiCoding.title'), description: () => t('aiCoding.description') }],
     }), 'awbotdsh-intelligent-work: AI coding tab type')
   }
+  const tabs = ctx.get('sidebarRightTabs') as SidebarRightTabsFace | undefined
+  if (tabs?.register) {
+    registerWith(ctx, tabs)
+  } else if (typeof ctx.inject === 'function') {
+    // 兼容未把 sidebarRightTabs 声明进 inject 的旧组合：等服务到达后再登记，避免静默跳过。
+    ctx.inject(['sidebarRightTabs'], (scope) => {
+      registerWith(scope, scope.get('sidebarRightTabs') as SidebarRightTabsFace | undefined)
+    })
+  }
   ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
     name: 'sidebar.right.pane.tab',
     key: AI_CODING_ID,
     locale: NS,
-  }, (props: PropsLocale<typeof NS>) => createElement(AiCodingWorkbench, props as never)))
+  }, (props: PropsLocale<typeof NS>) => createElement(AiCodingHost, { ...props, connect })))
 }

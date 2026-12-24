@@ -15,10 +15,14 @@
     ready: 'awbotdsh-media:ready',
     openTools: 'awbotdsh-media:open-tools',
     openComfyUI: 'awbotdsh-media:open-comfyui',
+    openComfyMarket: 'awbotdsh-media:open-comfy-market',
     comfyProbe: 'awbotdsh-media:comfyui-probe',
     openComputeSettings: 'awbotdsh-media:open-compute-settings',
     openImageEditor: 'awbotdsh-media:open-image-editor',
     openStage: 'awbotdsh-media:open-stage',
+    openGarment: 'awbotdsh-media:open-garment',
+    pickDirectory: 'awbotdsh-media:pick-directory',
+    pickDirectoryResult: 'awbotdsh-media:picked-directory',
     locale: 'awbotdsh-media:locale',
     theme: 'awbotdsh:theme',
     comfyOpenStatus: 'awbotdsh-media:comfyui-status',
@@ -373,6 +377,60 @@
     restoreForm(saved)
   }
 
+  /* ── 提示词即时检查（与宿主 creation_prompt_check 同一套规则，纯文本） ── */
+
+  var ABSTRACT_ACTING = ['开心', '高兴', '快乐', '难过', '悲伤', '愤怒', '生气', '震惊', '震撼', '惊讶', '紧张',
+    '自信', '兴奋', '感动', '优雅', '酷炫', '高级感', '氛围感',
+    'happy', 'sad', 'angry', 'excited', 'surprised', 'shocked', 'confident', 'emotional', 'cool', 'amazing']
+  var PACKAGING = ['字幕', '花字', '贴纸', '角标', '水印', '标题字', '文字叠加',
+    'subtitle', 'subtitles', 'caption', 'captions', 'sticker', 'watermark', 'lower third', 'text overlay']
+  var PROMPT_RULE_TITLES = {
+    'abstract-acting': { zh: '抽象表演词', en: 'Abstract acting words' },
+    'packaging-in-prompt': { zh: '包装层混入提示词', en: 'Packaging inside the prompt' },
+    'repeated-static-detail': { zh: '首帧已给仍重复静态描述', en: 'Repeats static detail of the first frame' }
+  }
+
+  function hits (text, words) {
+    var lower = text.toLowerCase()
+    return words.filter(function (word) { return lower.indexOf(word.toLowerCase()) >= 0 })
+  }
+
+  /**
+   * 检查一段提示词，返回中文/英文的简短建议。
+   * 与宿主 src/reverse/guard-helpers.ts 的规则一致：只提示，不改写。
+   * @param {string} text 提示词
+   * @param {{ hasFirstFrame?: boolean }} [options]
+   * @returns {Array<{rule: string, title: string, detail: string, fix: string}>}
+   */
+  DP.checkPromptText = function (text, options) {
+    var settings = options || {}
+    var value = String(text || '').trim()
+    var found = []
+    var title = function (rule) {
+      var entry = PROMPT_RULE_TITLES[rule]
+      return entry ? (DP.locale === 'zh' ? entry.zh : entry.en) : rule
+    }
+    if (!value) return found
+    var abstract = hits(value, ABSTRACT_ACTING)
+    if (abstract.length) {
+      found.push({ rule: 'abstract-acting', title: title('abstract-acting'), detail: abstract.join('、'),
+        fix: DP.locale === 'zh' ? '改写成看得见的微表情与动作，例如「嘴角上扬、右手抬起」' : 'Rewrite as visible micro-expression and action' })
+    }
+    var packaging = hits(value, PACKAGING)
+    if (packaging.length) {
+      found.push({ rule: 'packaging-in-prompt', title: title('packaging-in-prompt'), detail: packaging.join('、'),
+        fix: DP.locale === 'zh' ? '字幕、贴纸等后期叠加不要写进生成提示词' : 'Keep subtitles and stickers out of the generation prompt' })
+    }
+    if (settings.hasFirstFrame) {
+      var statics = hits(value, ['背景是', '穿着', '服装是', '发型是', 'background is', 'wearing', 'outfit'])
+      if (statics.length) {
+        found.push({ rule: 'repeated-static-detail', title: title('repeated-static-detail'), detail: statics.join('、'),
+          fix: DP.locale === 'zh' ? '首帧已提供：删掉重复的静态描述，只写运动、运镜与表情变化' : 'A first frame is supplied: drop repeated static detail' })
+      }
+    }
+    return found
+  }
+
   DP.ICONS = {
     upload: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="m6 10 6-6 6 6"/><path d="M4 20h16"/></svg>',
     screenplay: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v16H4z"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>',
@@ -568,11 +626,59 @@
     return true
   }
 
+  /** 注册在面板内渲染的工作区视图（如视频剪辑），按 id 索引，供 tab 渲染与事件挂载。 */
+  DP.VIEW_EXTENSIONS = {}
+
+  /**
+   * 注册一个工作区视图。
+   * @param {object} spec - { id, render(), mount(root)?, unmount(root)?, locales? }
+   *   id: 视图标识（小写字母开头，只含小写字母、数字与连字符）；render() -> HTML；
+   *   mount/unmount 在视图进入/离开时对根节点调用，用于挂事件；locales 合并进 DP.t。
+   * @returns {boolean} 注册是否成功；非法 id 只告警。
+   */
+  DP.registerView = function (spec) {
+    if (!spec || typeof spec !== 'object' || typeof spec.id !== 'string' || !NODE_ID_PATTERN.test(spec.id) || typeof spec.render !== 'function') {
+      nodeWarn('registerView 需要 { id, render }，已忽略')
+      return false
+    }
+    DP.VIEW_EXTENSIONS[spec.id] = {
+      id: spec.id,
+      render: spec.render,
+      mount: typeof spec.mount === 'function' ? spec.mount : null,
+      unmount: typeof spec.unmount === 'function' ? spec.unmount : null
+    }
+    mergeNodeLocales(spec.locales)
+    if (DP.state && typeof DP.render === 'function') DP.render()
+    return true
+  }
+
+  /**
+   * 渲染并挂载一个已注册视图到容器。
+   * 同一个容器上切换视图时先卸载上一个视图，避免事件重复绑定。
+   * @param {HTMLElement} root - 视图容器。
+   * @param {string} id - 视图标识。
+   * @returns {boolean} 视图是否存在并完成渲染。
+   */
+  DP.renderView = function (root, id) {
+    var view = DP.VIEW_EXTENSIONS[id]
+    if (!root || !view) return false
+    // 整页重绘会替换 root 节点：上一次挂载在旧节点上的视图必须先卸载，
+    // 否则挂在 window/document 上的监听器（如 keydown）会随每次重绘不断累积。
+    var previous = DP.__mountedView
+    if (previous && previous.view.unmount) previous.view.unmount(previous.root)
+    else if (root.__dpView && root.__dpView.unmount) root.__dpView.unmount(root)
+    root.__dpView = view
+    root.innerHTML = view.render()
+    if (view.mount) view.mount(root)
+    DP.__mountedView = { root: root, view: view }
+    return true
+  }
+
   DP.state = {
     view: (function () {
       try {
         var q = new URLSearchParams(location.search).get('view')
-        if (q === 'projects' || q === 'vectcut-ai' || q === 'pro3d' || q === 'settings') return q
+        if (q === 'projects' || q === 'vectcut-ai' || q === 'pro3d' || q === 'garment' || q === 'settings') return q
       } catch (error) { /* 无 URLSearchParams 时退回路径判断 */ }
       return location.pathname.indexOf('/drama/settings') === 0 ? 'settings' : 'home'
     })(),
@@ -678,6 +784,19 @@
     // 3D 导演台入口：只记当前选中的项目，编辑在父窗口的全屏导演台里进行。
     pro3d: {
       projectId: ''
+    },
+    // 3D 服装设计入口：选中项目、运行环境报告与已请求过的项目（避免重复请求/死循环）。
+    garment: {
+      projectId: '',
+      env: null,
+      envLoading: false,
+      envError: '',
+      envFor: null,
+      busy: false,
+      styles: [],
+      stylesLoading: false,
+      stylesError: '',
+      stylesFor: null
     }
   }
 
@@ -691,6 +810,139 @@
     return String(value == null ? '' : value)
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;').replace(/'/g, '&#39;')
+  }
+
+  /**
+   * 统一样式的确认框：复用 .modal-mask / .modal 样式，替代浏览器原生 confirm。
+   * 返回 Promise<boolean>：确认 true；取消、关闭按钮、遮罩或 Esc 均为 false。
+   * options: { title?, confirmLabel?, cancelLabel?, danger?: 默认 true 使用危险色 }
+   */
+  DP.confirm = function (message, options) {
+    var opts = options || {}
+    return new Promise(function (resolve) {
+      var existing = document.getElementById('dp-confirm-modal')
+      if (existing && existing.parentNode) existing.parentNode.removeChild(existing)
+      var previous = document.activeElement
+      var settled = false
+      var mask = null
+      var onKeydown = function (event) {
+        if (event.key === 'Escape') { event.preventDefault(); finish(false) }
+      }
+      var finish = function (value) {
+        if (settled) return
+        settled = true
+        document.removeEventListener('keydown', onKeydown, true)
+        if (mask && mask.parentNode) mask.parentNode.removeChild(mask)
+        if (previous && typeof previous.focus === 'function') previous.focus()
+        resolve(value)
+      }
+      mask = document.createElement('div')
+      mask.id = 'dp-confirm-modal'
+      mask.className = 'modal-mask'
+      var dialog = document.createElement('div')
+      dialog.className = 'modal'
+      dialog.setAttribute('role', 'dialog')
+      dialog.setAttribute('aria-modal', 'true')
+      var title = document.createElement('h2')
+      title.textContent = opts.title || DP.t('action.confirm')
+      var body = document.createElement('div')
+      body.className = 'confirm-body'
+      body.textContent = String(message == null ? '' : message)
+      var actions = document.createElement('div')
+      actions.className = 'actions'
+      var cancel = document.createElement('button')
+      cancel.type = 'button'
+      cancel.className = 'btn'
+      cancel.textContent = opts.cancelLabel || DP.t('action.cancel')
+      cancel.addEventListener('click', function () { finish(false) })
+      var ok = document.createElement('button')
+      ok.type = 'button'
+      ok.className = 'btn ' + (opts.danger === false ? 'primary' : 'danger')
+      ok.textContent = opts.confirmLabel || DP.t('action.confirm')
+      ok.addEventListener('click', function () { finish(true) })
+      actions.appendChild(cancel)
+      actions.appendChild(ok)
+      dialog.appendChild(title)
+      dialog.appendChild(body)
+      dialog.appendChild(actions)
+      mask.appendChild(dialog)
+      mask.addEventListener('click', function (event) { if (event.target === mask) finish(false) })
+      document.body.appendChild(mask)
+      document.addEventListener('keydown', onKeydown, true)
+      ok.focus()
+    })
+  }
+
+  /**
+   * 统一样式的输入弹窗：替代浏览器原生 prompt（宿主 iframe 里原生 prompt 常被禁用）。
+   * 返回 Promise<string|null>：确认返回输入文本（原样，不 trim）；取消、关闭按钮、遮罩或 Esc 返回 null。
+   * options: { title?, placeholder?, confirmLabel?, cancelLabel?, multiline? }
+   */
+  DP.prompt = function (message, defaultValue, options) {
+    var opts = options || {}
+    return new Promise(function (resolve) {
+      var existing = document.getElementById('dp-prompt-modal')
+      if (existing && existing.parentNode) existing.parentNode.removeChild(existing)
+      var previous = document.activeElement
+      var settled = false
+      var mask = null
+      var finish = function (value) {
+        if (settled) return
+        settled = true
+        document.removeEventListener('keydown', onKeydown, true)
+        if (mask && mask.parentNode) mask.parentNode.removeChild(mask)
+        if (previous && typeof previous.focus === 'function') previous.focus()
+        resolve(value)
+      }
+      var onKeydown = function (event) {
+        if (event.key === 'Escape') { event.preventDefault(); finish(null) }
+      }
+      mask = document.createElement('div')
+      mask.id = 'dp-prompt-modal'
+      mask.className = 'modal-mask'
+      var dialog = document.createElement('div')
+      dialog.className = 'modal dp-prompt-dialog'
+      dialog.setAttribute('role', 'dialog')
+      dialog.setAttribute('aria-modal', 'true')
+      var title = document.createElement('h2')
+      title.textContent = opts.title || DP.t('action.input')
+      var body = document.createElement('div')
+      body.className = 'confirm-body'
+      body.textContent = String(message == null ? '' : message)
+      var field = document.createElement(opts.multiline ? 'textarea' : 'input')
+      field.className = 'dp-prompt-input'
+      if (!opts.multiline) field.setAttribute('type', 'text')
+      else field.rows = 4
+      field.value = defaultValue == null ? '' : String(defaultValue)
+      if (opts.placeholder) field.setAttribute('placeholder', String(opts.placeholder))
+      var actions = document.createElement('div')
+      actions.className = 'actions'
+      var cancel = document.createElement('button')
+      cancel.type = 'button'
+      cancel.className = 'btn'
+      cancel.textContent = opts.cancelLabel || DP.t('action.cancel')
+      cancel.addEventListener('click', function () { finish(null) })
+      var ok = document.createElement('button')
+      ok.type = 'button'
+      ok.className = 'btn primary'
+      ok.textContent = opts.confirmLabel || DP.t('action.confirm')
+      ok.addEventListener('click', function () { finish(field.value) })
+      field.addEventListener('keydown', function (event) {
+        if (event.key === 'Enter' && !opts.multiline) { event.preventDefault(); finish(field.value) }
+      })
+      actions.appendChild(cancel)
+      actions.appendChild(ok)
+      dialog.appendChild(title)
+      dialog.appendChild(body)
+      dialog.appendChild(field)
+      dialog.appendChild(actions)
+      mask.appendChild(dialog)
+      mask.addEventListener('click', function (event) { if (event.target === mask) finish(null) })
+      document.body.appendChild(mask)
+      document.addEventListener('keydown', onKeydown, true)
+      field.focus()
+      if (typeof field.select === 'function') field.select()
+    })
   }
 
   DP.fmtDate = function (value) {
@@ -970,8 +1222,12 @@
     text.setAttribute('data-aspect', DP.aspectOf(width, height))
   }, true)
 
-  /** 打开设置页并切到指定分区（节点「打开设置」按钮共用）。 */
+  /**
+   * 打开设置页并切到指定分区（节点「打开设置」按钮与剪映界面设置入口共用）。
+   * 记住来源视图：设置页点「返回首页」时回到原视图（如 AI 剪映自动化）。
+   */
   DP.openSettings = function (section) {
+    if (DP.state.view !== 'settings') DP.state.settingsReturnView = DP.state.view
     DP.state.view = 'settings'
     DP.state.settingsSection = section || 'directory'
     DP.state.currentId = ''
@@ -1503,6 +1759,8 @@ DP.refresh = function () {
       DP.state.data = rows[0]
       DP.applyTheme()
       if (rows[1]) DP.state.models = rows[1]
+      // 深链 `?view=garment` 或刷新后：补齐默认项目，并按需拉取运行环境与款式列表。
+      if (DP.state.view === 'garment' && typeof DP.ensureGarmentProject === 'function') DP.ensureGarmentProject()
       if (!DP.state.currentId) {
         DP.state.detail = null
         return DP.render()
@@ -1617,6 +1875,7 @@ DP.refresh = function () {
     DP.api('/vectcut/library').then(function (data) {
       auto.library = {
         drafts: (data && Array.isArray(data.drafts)) ? data.drafts : [],
+        trashed: (data && Array.isArray(data.trashed)) ? data.trashed : [],
         presets: (data && Array.isArray(data.presets)) ? data.presets : [],
         templates: (data && Array.isArray(data.templates)) ? data.templates : [],
         customTemplates: (data && Array.isArray(data.customTemplates)) ? data.customTemplates : []
@@ -1770,10 +2029,120 @@ DP.refresh = function () {
     DP.render()
   }
 
+  /**
+   * 3D 服装设计：向宿主查询内置引擎（版型引擎 / 3D 试衣视口 / 布料模拟）状态。
+   * 只在进入该视图或切换项目时调用，不在 render 里调用，避免反复请求。
+   * 失败时保留可操作错误文本（error.message），不吞掉。
+   */
+  DP.requestGarmentEnv = function () {
+    var garment = DP.state.garment
+    var projectId = garment.projectId || ''
+    garment.envFor = projectId
+    garment.envLoading = true
+    garment.envError = ''
+    if (DP.state.view === 'garment') DP.render()
+    return DP.api('/garment-env?id=' + encodeURIComponent(projectId)).then(function (data) {
+      if (garment.projectId !== projectId) return data
+      garment.env = data && typeof data === 'object' ? data : null
+      garment.envError = ''
+      garment.envLoading = false
+      if (DP.state.view === 'garment') DP.render()
+      return data
+    }).catch(function (error) {
+      if (garment.projectId !== projectId) return null
+      garment.env = null
+      garment.envError = (error && error.message) || DP.t('node.errorUnknown')
+      garment.envLoading = false
+      if (DP.state.view === 'garment') DP.render()
+      return null
+    })
+  }
+
+  /**
+   * 3D 服装设计：读取当前项目已有的款式列表。
+   * 没有选中项目时清空列表，不发请求。
+   */
+  DP.requestGarmentList = function () {
+    var garment = DP.state.garment
+    var projectId = garment.projectId || ''
+    garment.stylesFor = projectId
+    if (!projectId) {
+      garment.styles = []
+      garment.stylesError = ''
+      garment.stylesLoading = false
+      if (DP.state.view === 'garment') DP.render()
+      return Promise.resolve([])
+    }
+    garment.stylesLoading = true
+    garment.stylesError = ''
+    if (DP.state.view === 'garment') DP.render()
+    return DP.api('/garment-list?id=' + encodeURIComponent(projectId)).then(function (data) {
+      if (garment.projectId !== projectId) return data
+      garment.styles = data && Array.isArray(data.garments) ? data.garments : []
+      garment.stylesError = ''
+      garment.stylesLoading = false
+      if (DP.state.view === 'garment') DP.render()
+      return garment.styles
+    }).catch(function (error) {
+      if (garment.projectId !== projectId) return null
+      garment.styles = []
+      garment.stylesError = (error && error.message) || DP.t('node.errorUnknown')
+      garment.stylesLoading = false
+      if (DP.state.view === 'garment') DP.render()
+      return null
+    })
+  }
+
+  /**
+   * 3D 服装设计：深链 `?view=garment` 或刷新后补齐默认项目，并只在项目变化时请求一次
+   * 运行环境与款式列表（envFor / stylesFor 记住已请求的项目，避免每次刷新都发请求）。
+   */
+  DP.ensureGarmentProject = function () {
+    var garment = DP.state.garment
+    var projects = (DP.state.data && DP.state.data.projects) || []
+    var alive = projects.some(function (project) { return project.id === garment.projectId })
+    if (!alive) garment.projectId = projects.length > 0 ? projects[0].id : ''
+    if (garment.envFor !== garment.projectId && typeof DP.requestGarmentEnv === 'function') DP.requestGarmentEnv()
+    if (garment.stylesFor !== garment.projectId && typeof DP.requestGarmentList === 'function') DP.requestGarmentList()
+  }
+
   DP.requestComfyProbe = function () {
     try {
       window.parent.postMessage({ type: DP.PROTOCOL.comfyProbe }, location.origin)
     } catch (error) { /* 独立打开面板时没有宿主 */ }
+  }
+
+  /* ── 本机文件夹选择：面板 → 宿主原生目录选择器 ──────────────────
+   * 面板发 `DP.PROTOCOL.pickDirectory`，宿主（src/client/index.ts 的 connectFrame）调用
+   * `ctx.uiWorkspace.pickDirectory()` 后用 `DP.PROTOCOL.pickDirectoryResult` 回传路径。
+   * 独立用浏览器打开面板时没有宿主，返回 null，调用方仍可手动输入路径。
+   */
+  var pendingPickDirectory = null
+
+  DP.pickDirectory = function () {
+    return new Promise(function (resolve) {
+      try {
+        if (!window.parent || window.parent === window) { resolve(null); return }
+        if (pendingPickDirectory) { pendingPickDirectory(null) }
+        var timer = setTimeout(function () {
+          if (pendingPickDirectory === settle) pendingPickDirectory = null
+          resolve(null)
+        }, 120000)
+        var done = false
+        function settle(path) {
+          if (done) return
+          done = true
+          clearTimeout(timer)
+          if (pendingPickDirectory === settle) pendingPickDirectory = null
+          resolve(typeof path === 'string' && path !== '' ? path : null)
+        }
+        pendingPickDirectory = settle
+        window.parent.postMessage({ type: DP.PROTOCOL.pickDirectory }, location.origin)
+      } catch (error) {
+        pendingPickDirectory = null
+        resolve(null)
+      }
+    })
   }
 
   DP.setLocale('zh')
@@ -1797,7 +2166,76 @@ DP.refresh = function () {
       DP.handleComfyReadiness(event.data.ready)
       return
     }
+    if (event.data.type === DP.PROTOCOL.pickDirectoryResult) {
+      var pending = pendingPickDirectory
+      if (pending) pending(typeof event.data.path === 'string' ? event.data.path : '')
+      return
+    }
   })
+  /* ── 面板 → 宿主 AI Agent 的提示词桥 ──────────────────────────
+   * 宿主（src/client/index.ts 的 connectFrame）监听 `awbotdsh-media:ai-prompt` 消息，
+   * 收到后调用 `ctx.uiWorkspace.startSession(undefined, { prompt, whenDraftExists: 'append' })`，
+   * 把提示词交给左侧对话里的 AI Agent（由模型调用 aipdd_vectcut / drama_* 等 MCP 工具）。
+   * 独立用浏览器打开面板时 window.parent === window，调用返回 false。
+   */
+  DP.AI_PROMPT_MESSAGE = 'awbotdsh-media:ai-prompt'
+
+  /** 把一段提示词交给 AI Agent；成功投递返回 true。 */
+  DP.askAi = function (prompt, title) {
+    var text = String(prompt == null ? '' : prompt).trim()
+    if (text === '') return false
+    try {
+      if (!window.parent || window.parent === window) return false
+      window.parent.postMessage({
+        type: DP.AI_PROMPT_MESSAGE,
+        prompt: text,
+        title: String(title || '')
+      }, window.location.origin)
+      return true
+    } catch (error) {
+      return false
+    }
+  }
+
+  /** 把提示词交给 AI Agent，并请求宿主先打开右侧 AI Agent 三栏（kind 见 src/client/index.ts 的 pageList）。 */
+  DP.askAiWithPage = function (prompt, kind, title) {
+    var text = String(prompt == null ? '' : prompt).trim()
+    if (text === '') return false
+    try {
+      if (!window.parent || window.parent === window) return false
+      if (kind) {
+        window.parent.postMessage({
+          type: 'awbotdsh-ai-surface:open',
+          kind: String(kind),
+          title: String(title || '')
+        }, window.location.origin)
+      }
+      window.parent.postMessage({
+        type: DP.AI_PROMPT_MESSAGE,
+        prompt: text,
+        title: String(title || '')
+      }, window.location.origin)
+      return true
+    } catch (error) {
+      return false
+    }
+  }
+
+  /** 只请求宿主打开右侧 AI Agent 三栏，不发送提示词。 */
+  DP.openAiSide = function (kind, title) {
+    try {
+      if (!window.parent || window.parent === window) return false
+      window.parent.postMessage({
+        type: 'awbotdsh-ai-surface:open',
+        kind: String(kind || 'media-vectcut'),
+        title: String(title || '')
+      }, window.location.origin)
+      return true
+    } catch (error) {
+      return false
+    }
+  }
+
   window.addEventListener('focus', function () {
     if (DP.state.view === 'home') DP.requestComfyProbe()
   })

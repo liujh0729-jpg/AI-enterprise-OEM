@@ -10,13 +10,14 @@ import { pluginRoot } from '../../settings.ts'
 import { JsonDatabase } from '../../shared/json-database.ts'
 import { assemblePdf, composePages, pdfFromImages, pdfFromTable, pickPages, rewriteCompact, type DrawCell, type PagePick } from './writer.ts'
 import {
-  addPageResource, appendPageOverlay, catalogRef, decodePdfString, dictGet, flattenForms, infoValue, openPdf, pageContent,
-  pageImages, pageSize, readAttachments, readBookmarks, readFormFieldNodes, readFormFields,
-  removeAnnotations as stripAnnotations, setDictEntry, setPageEntry, streamOf, textShowing,
-  type Bookmark,
+  addAnnotations, addPageResource, annotationKinds, appendPageOverlay, catalogRef, decodePdfString, dictGet, drawImageOnPage, flattenForms, infoValue, openPdf, pageContent,
+  pageImages, pageSize, readAttachments, readBookmarks, readFormFieldNodes, readFormFields, redrawFormAppearances,
+  removeAnnotations as stripAnnotations, setDictEntry, setPageContent, setPageEntry, streamOf, textShowing,
+  type Bookmark, type PdfAnnotationInput,
 } from './engine.ts'
 import { linesOfPage, readTextSpans } from './text.ts'
 import { createTesseractEngine, ocrPagesToTextLines, ocrPdfPages, type OcrDocumentResult, type OcrEngine } from './ocr.ts'
+import { replaceContentText } from './content-edit.ts'
 import { decodeImage } from './images.ts'
 import { pdfFromTextLines } from '../../shared/pdf.ts'
 
@@ -312,11 +313,14 @@ export class PdfService {
   }
 
   /** PDF 转 Markdown：标题按字号的相对大小映射为 #...，短行成项、长行成段，连续对齐的行成表格。 */
-  async toMarkdown(id: number): Promise<{ markdown: string }> {    const { bytes } = await this.bytes(id)
+  async toMarkdown (id: number, pages: number[] = []): Promise<{ markdown: string }> {
+    const { bytes } = await this.bytes(id)
     const spans = await readTextSpans(bytes)
+    const wanted = pages.length ? new Set(pages) : null
     const parts: string[] = []
     spans.forEach((page, index) => {
-      if (index > 0) parts.push('---')
+      if (wanted && !wanted.has(index + 1)) return
+      if (parts.length) parts.push('---')
       const lines = page.spans.slice().sort((a, b) => b.y - a.y || a.x - b.x)
       const sizes = [...new Set(lines.map(line => Math.round(line.size)))].sort((a, b) => b - a)
       const median = sizes[Math.floor(sizes.length / 2)] ?? 12
@@ -383,6 +387,35 @@ export class PdfService {
     return { ...recognized, document: saved }
   }
 
+  /**
+   * 页内文字替换：在内容流的文字操作数里查找并替换。
+   * @param id - PDF 文档 id。
+   * @param find - 原文（区分大小写）。
+   * @param replace - 新文字；空串表示删除。
+   * @param options.pages - 限定页码（1 起）；省略处理全部页。
+   * @returns 替换次数与更新后的文档摘要；没有命中时报可行动错误。
+   */
+  async editText (id: number, find: string, replace: string, options: { pages?: number[] } = {}): Promise<PdfSummary & { replaced: number }> {
+    const needle = (find ?? '').trim()
+    if (!needle) throw new Error('请填写要查找的文字')
+    const { bytes } = await this.bytes(id)
+    const document = openPdf(bytes)
+    const wanted = options.pages?.length ? new Set(options.pages) : null
+    let replaced = 0
+    document.pages.forEach((_, index) => {
+      if (wanted && !wanted.has(index + 1)) return
+      const content = pageContent(document, index)
+      if (!content.length) return
+      const edited = replaceContentText(content, needle, replace)
+      if (!edited.replaced) return
+      setPageContent(document, index, edited.content)
+      replaced += edited.replaced
+    })
+    if (!replaced) throw new Error(`没有找到「${needle}」：PDF 可能是扫描件（先做 OCR），或文字被拆成了多个片段`)
+    const saved = await this.replace(id, assemblePdf(document.pages.map((_, index) => ({ document, index }))))
+    return { ...saved, replaced }
+  }
+
   /** 插入另一份文档的页面：at 为插入位置（0 起），pages 为空表示全部页。 */
   async insertPages(id: number, otherId: number, options: { at: number; pages?: number[] }): Promise<PdfSummary> {
     const target = await this.bytes(id)
@@ -440,16 +473,22 @@ export class PdfService {
   }
 
   /** 每页的 TSV 文本：制表符分隔的行，页间空一行。 */
-  async toTsv(id: number): Promise<{ tsv: string }> {
-    const { pages } = await this.text(id)
-    return { tsv: pages.map(lines => lines.join('\t')).join('\n\n') }
+  /** 每页的 TSV 文本：制表符分隔的行，页间空一行；pages 非空时只导出这些页。 */
+  async toTsv (id: number, pages: number[] = []): Promise<{ tsv: string }> {
+    const wanted = pages.length ? new Set(pages) : null
+    const all = (await this.text(id)).pages
+    return { tsv: all.filter((_, index) => !wanted || wanted.has(index + 1)).map(lines => lines.join('\t')).join('\n\n') }
   }
 
-  /** 每行一条 JSON 的 JSONL：{ page, line, text }。 */
-  async toJsonl(id: number): Promise<{ jsonl: string }> {
-    const { pages } = await this.text(id)
+  /** 每行一条 JSON 的 JSONL：{ page, line, text }；pages 非空时只导出这些页。 */
+  async toJsonl (id: number, pages: number[] = []): Promise<{ jsonl: string }> {
+    const wanted = pages.length ? new Set(pages) : null
+    const all = (await this.text(id)).pages
     const rows: string[] = []
-    pages.forEach((lines, pageIndex) => lines.forEach((line, lineIndex) => rows.push(JSON.stringify({ page: pageIndex + 1, line: lineIndex + 1, text: line }))))
+    all.forEach((lines, pageIndex) => {
+      if (wanted && !wanted.has(pageIndex + 1)) return
+      lines.forEach((line, lineIndex) => rows.push(JSON.stringify({ page: pageIndex + 1, line: lineIndex + 1, text: line })))
+    })
     return { jsonl: rows.join('\n') }
   }
 
@@ -792,10 +831,72 @@ export class PdfService {
     return this.replace(id, assemblePdf([...pickPages(before), ...pickPages(blank), ...pickPages(after)]))
   }
 
+  /**
+   * 签名：把签名图片（手写签名 / 印章）贴到指定页的指定位置，并写入签名说明。
+   * 只做可见的图片签名，不做证书数字签名。
+   * @param id - 文档 id。
+   * @param input - 图片（base64）、页号（1 起）、矩形与签名人/时间。
+   */
+  async sign (id: number, input: { image: string; page?: number; x?: number; y?: number; width?: number; height?: number; signer?: string; reason?: string }): Promise<PdfSummary & { signedBy: string; page: number }> {
+    const base64 = String(input.image || '').replace(/^data:[^,]*,/, '')
+    if (!base64) throw new Error('请先提供签名图片（PNG 的 base64）')
+    const decoded = decodeImage(Buffer.from(base64, 'base64'))
+    const { bytes } = await this.editable(id)
+    const document = openPdf(bytes)
+    const pageIndex = Math.max(0, Math.floor(Number(input.page) || 1) - 1)
+    if (pageIndex >= document.pages.length) throw new Error(`第 ${pageIndex + 1} 页不存在（共 ${document.pages.length} 页）`)
+    const size = pageSize(document, pageIndex)
+    const width = Math.max(10, Math.min(size.width, Number(input.width) || 160))
+    const ratio = decoded.height / (decoded.width || 1)
+    const height = Math.max(10, Math.min(size.height, Number(input.height) || Math.round(width * ratio)))
+    const x = Math.max(0, Math.min(size.width - width, Number(input.x) ?? size.width - width - 40))
+    const y = Math.max(0, Math.min(size.height - height, Number(input.y) ?? 60))
+    drawImageOnPage(document, pageIndex, decoded, { x, y, width, height })
+    const signer = String(input.signer || '').trim().slice(0, 100)
+    const reason = String(input.reason || '').trim().slice(0, 200)
+    const caption = [signer ? `签名：${signer}` : '', reason, new Date().toLocaleString('zh-CN')].filter(Boolean).join('  ')
+    appendPageOverlay(document, pageIndex,
+      `BT /FStamp 8 Tf ${x.toFixed(2)} ${Math.max(2, y - 10).toFixed(2)} Td ${textShowing(caption)} Tj ET`)
+    const saved = await this.replace(id, rewriteCompact(document))
+    return { ...saved, signedBy: signer, page: pageIndex + 1 }
+  }
+
   /** 目录（书签）列表。 */
   async bookmarks (id: number): Promise<Bookmark[]> {
     const { bytes } = await this.bytes(id)
     return readBookmarks(openPdf(bytes))
+  }
+
+  /**
+   * 给页面加注释（高亮 / 便签 / 删除线）：写成真正的 PDF 注释对象，正文不动。
+   * @param id - 文档 id。
+   * @param annotations - 页号（1 起）、类型、矩形与文字。
+   * @returns 更新后的文档概况与写入条数。
+   */
+  async annotate (id: number, annotations: Array<{ page: number; kind: string; x: number; y: number; width: number; height: number; text?: string; author?: string; color?: [number, number, number] }>): Promise<PdfSummary & { added: number }> {
+    if (!annotations.length) throw new Error('请至少选择一处要注释的位置')
+    const { bytes } = await this.editable(id)
+    const document = openPdf(bytes)
+    const valid = annotationKinds().map(item => item.kind)
+    const inputs: PdfAnnotationInput[] = annotations.map((item) => {
+      if (!valid.includes(item.kind as PdfAnnotationInput['kind'])) throw new Error(`不支持的注释类型：${item.kind}（可用：${valid.join(' / ')}）`)
+      const page = Math.floor(Number(item.page) || 0) - 1
+      if (page < 0 || page >= document.pages.length) throw new Error(`第 ${item.page} 页不存在（共 ${document.pages.length} 页）`)
+      const width = Math.abs(Number(item.width) || 0)
+      const height = Math.abs(Number(item.height) || 0)
+      if (!width || !height) throw new Error('注释区域不能为空：请给出 x、y、width、height')
+      if (item.kind === 'note' && !String(item.text || '').trim()) throw new Error('便签注释需要填写文字')
+      return {
+        page, kind: item.kind as PdfAnnotationInput['kind'],
+        x: Number(item.x) || 0, y: Number(item.y) || 0, width, height,
+        ...(item.text ? { text: item.text } : {}),
+        ...(item.author ? { author: item.author } : {}),
+        ...(Array.isArray(item.color) ? { color: item.color } : {}),
+      }
+    })
+    const added = addAnnotations(document, inputs)
+    const saved = await this.replace(id, rewriteCompact(document))
+    return { ...saved, added }
   }
 
   /** 按目录拆分：一级书签之间切成独立文档；没有可用书签时报错。 */
@@ -889,6 +990,16 @@ export class PdfService {
     flattenForms(flattenDocument)
     const flattened = await this.replace(id, assemblePdf(flattenDocument.pages.map((_, index) => ({ document: flattenDocument, index }))))
     return { ...flattened, filled }
+  }
+
+  /** 重绘表单控件外观：统一配色与当前值，返回重绘与跳过的字段。 */
+  async restyleForm (id: number, options: { fontSize?: number } = {}): Promise<PdfSummary & { redrawn: number; skipped: string[] }> {
+    const { bytes } = await this.editable(id)
+    const document = openPdf(bytes)
+    const result = redrawFormAppearances(document, options)
+    if (!result.redrawn) throw new Error('该 PDF 没有可重绘外观的表单控件（需要带 /Rect 的文本或复选框字段）')
+    const saved = await this.replace(id, rewriteCompact(document))
+    return { ...saved, redrawn: result.redrawn, skipped: result.skipped }
   }
 
   /** 导出页面里的图片：只导出能以 DCTDecode（JPEG）原样取出的图片。 */

@@ -85,4 +85,13 @@ Page({
         that.setData({ loading: false, error: (error && error.message) || "记录加载失败" });
       });
   },
+
+  goQuiz: function () {
+    if (!this.data.bankCode) return;
+    wx.navigateTo({
+      url:
+        "/pages/quiz/quiz?bankCode=" + this.data.bankCode +
+        "&mode=practice&title=" + encodeURIComponent(this.data.bankTitle),
+    });
+  },
 });

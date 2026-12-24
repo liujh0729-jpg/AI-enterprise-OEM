@@ -11,8 +11,8 @@ export function createHostPairingPanel(React: ClientReact) {
   }): unknown {
     const { t } = props
     const [view, setView] = React.useState<HostPairingView | undefined>(undefined)
-    const [now, setNow] = React.useState(Date.now())
     const [image, setImage] = React.useState<string | undefined>(undefined)
+    const [now, setNow] = React.useState(Date.now())
     const [code, setCode] = React.useState('')
     const [busy, setBusy] = React.useState(false)
     const [locked, setLocked] = React.useState(false)
@@ -112,6 +112,12 @@ export function createHostPairingPanel(React: ClientReact) {
         if (timer !== undefined) clearTimeout(timer)
       }
     }, [active, props.serverUrl, props.disabled])
+    React.useEffect(() => {
+      let current = true; setImage(undefined)
+      if (view?.qrPayload) void QRCode.toDataURL(view.qrPayload, { width: 184, margin: 1, errorCorrectionLevel: 'L' })
+        .then(value => { if (current) setImage(value) }).catch(() => { if (current) setError(t('pairingError')) })
+      return () => { current = false }
+    }, [view?.qrPayload])
     const run = async (action: 'start' | 'confirm' | 'cancel', retry = false): Promise<void> => {
       if (flight.current) return
       flight.current = true
@@ -155,12 +161,6 @@ export function createHostPairingPanel(React: ClientReact) {
       const timer = setInterval(() => setNow(Date.now()), 1000)
       return () => clearInterval(timer)
     }, [active, view?.expiresAt])
-    React.useEffect(() => {
-      let current = true; setImage(undefined)
-      if (view?.qrPayload) void QRCode.toDataURL(view.qrPayload, { width: 184, margin: 1, errorCorrectionLevel: 'L' })
-        .then(value => { if (current) setImage(value) }).catch(() => { if (current) setError(t('pairingError')) })
-      return () => { current = false }
-    }, [view?.qrPayload])
     const remaining = view === undefined ? 0 : Math.max(0, Math.ceil((new Date(view.expiresAt).getTime() - now) / 1000))
     const remainingText = `${Math.floor(remaining / 60).toString().padStart(2, '0')}:${(remaining % 60).toString().padStart(2, '0')}`
     const retry = locked || view?.canRetry || view?.state === 'approved'
@@ -174,11 +174,11 @@ export function createHostPairingPanel(React: ClientReact) {
       React.createElement('p', { role: 'status', 'aria-live': 'polite', className: 'dshRemotePairingInstructions' }, ...instructionLines.flatMap((line, lineIndex) => [React.createElement('span', { key: lineIndex, className: lineIndex === 0 ? 'dshRemotePairingInstructionPrimary' : 'dshRemotePairingInstructionSecondary' }, ...line.split('DSH Go').flatMap((part, index) => index === 0 ? [part] : [React.createElement('a', { key: index, href: 'https://github.com/ccch1mneyyy/dsh-go', target: '_blank', rel: 'noopener noreferrer' }, 'DSH Go'), part])), lineIndex < instructionLines.length - 1 ? React.createElement('br', { key: `break-${lineIndex}` }) : null])),
         active && view?.state !== 'created' ? countdown : null),
       props.disabled ? React.createElement('p', null, t('pairingSaveServer')) : null,
+      image === undefined ? null : React.createElement('img', { src: image, width: 200, height: 200, alt: t('pairingQr'), className: 'dshRemotePairingQr' }),
       view?.state !== 'created' ? null : React.createElement('div', { className: 'dshRemotePairingQrActions' },
         countdown,
         React.createElement('button', { type: 'button', className: 'dshRemoteDiscard', disabled: busy || props.disabled,
           onClick: () => void run('cancel') }, t(busy ? 'pairingBusy' : 'pairingCancel'))),
-      image === undefined ? null : React.createElement('img', { src: image, width: 200, height: 200, alt: t('pairingQr'), className: 'dshRemotePairingQr' }),
       view?.mobile === undefined ? null : React.createElement('p', { className: 'dshRemotePairingIdentity' }, React.createElement('strong', null, view.mobile.name), React.createElement('br'), React.createElement('code', null, view.mobile.fingerprint)),
       view?.state !== 'claimed' || retry ? null : React.createElement('form', { className: 'dshRemotePairingCodeForm', onSubmit: (event: { preventDefault(): void; nativeEvent?: Event }) => {
         event.preventDefault()
@@ -196,6 +196,7 @@ export function createHostPairingPanel(React: ClientReact) {
         active && retry ? React.createElement('button', { type: 'button', className: 'dshRemoteDiscard', disabled: busy || props.disabled, onClick: () => void run('cancel') }, t('pairingCancel')) : null,
         view?.state === 'completed' ? React.createElement('button', { type: 'button', className: 'dshRemoteSave', disabled: busy || props.disabled,
           onClick: () => void finish() }, t(busy ? 'pairingBusy' : 'pairingDone')) : null,
-        active && !retry ? React.createElement('button', { type: 'button', className: 'dshRemoteDiscard', disabled: busy || props.disabled, onClick: () => void run('cancel') }, t(busy ? 'pairingBusy' : 'pairingCancel')) : null))
+        active || view?.state === 'completed' ? null : React.createElement('button', { type: 'button', className: 'dshRemoteSave', disabled: busy || props.disabled || !props.serverUrl,
+          onClick: () => void run(active ? 'cancel' : 'start') }, t(busy ? 'pairingBusy' : active ? 'pairingCancel' : 'pairingStart'))))
   }
 }

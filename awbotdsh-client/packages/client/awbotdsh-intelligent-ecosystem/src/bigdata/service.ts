@@ -766,6 +766,15 @@ export class BigDataService {
     return this.settings()
   }
 
+  async ensureNetwork(): Promise<void> {
+    if (!this.settingsValue.enabled) {
+      await this.requireIpv6()
+      this.settingsValue = await saveBigdataSettings({ enabled: true }, this.ctx)
+      this.settingsRef.value = this.settingsValue
+    }
+    await this.applyNetworkState()
+  }
+
   async join(): Promise<Record<string, unknown>> {
     await this.requireIpv6()
     this.settingsValue = await saveBigdataSettings({ enabled: true }, this.ctx)

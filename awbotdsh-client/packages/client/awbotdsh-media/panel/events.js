@@ -448,17 +448,18 @@
   function saveRecordAsPreset(recordId) {
     var id = recordId || DP.state.automation.automationId || ''
     if (!id) return
-    var name = window.prompt(DP.t('vc.presetNamePrompt'), '')
-    if (name === null) return
-    var title = String(name || '').trim()
-    DP.api('/vectcut/presets', {
-      action: 'create_from_automation',
-      automationId: id,
-      ...(title ? { name: title } : {})
-    }).then(function () {
-      DP.notify('ok', 'vc.presetCreated')
-      DP.loadVectcutLibrary()
-    }).catch(function (error) { DP.setMessage('error', error.message) })
+    DP.prompt(DP.t('vc.presetNamePrompt'), '', { title: DP.t('vc.presetNamePrompt') }).then(function (name) {
+      if (name === null) return
+      var title = String(name || '').trim()
+      return DP.api('/vectcut/presets', {
+        action: 'create_from_automation',
+        automationId: id,
+        ...(title ? { name: title } : {})
+      }).then(function () {
+        DP.notify('ok', 'vc.presetCreated')
+        DP.loadVectcutLibrary()
+      }).catch(function (error) { DP.setMessage('error', error.message) })
+    })
   }
 
   function promptInputOf(key) {
@@ -530,6 +531,19 @@
     // 通用节点动作最先分派，避免落到具体节点的 if 链里被误吞。
     if (dispatchNodeAction(action, button)) return
 
+    // 剪辑草稿目录：宿主原生文件夹选择器，选完回填输入框（也可手动输入路径）。
+    if (action === 'pick-vectcut-dir') {
+      var dirInput = document.getElementById('set-vectcut-dir')
+      if (typeof DP.pickDirectory === 'function') {
+        DP.pickDirectory().then(function (picked) {
+          if (typeof picked !== 'string' || picked === '') return
+          var current = document.getElementById('set-vectcut-dir') || dirInput
+          if (current) current.value = picked
+        })
+      }
+      return
+    }
+
     if (action === 'close-import') {
       if (event.target.closest('[data-no-close]') && event.target !== button) return
       state.importOpen = false
@@ -537,7 +551,14 @@
       return
     }
     if (action === 'nav') {
-      state.view = button.getAttribute('data-view') || 'home'
+      var targetView = button.getAttribute('data-view') || 'home'
+      // 从设置页返回首页时，如果是从 AI 剪映自动化等整屏视图进来的，回到原视图。
+      if (state.view === 'settings' && targetView === 'home' && state.settingsReturnView) {
+        targetView = state.settingsReturnView
+        state.settingsReturnView = ''
+      }
+      var previousView = state.view
+      state.view = targetView
       state.currentId = ''
       state.detail = null
       state.message = null
@@ -546,6 +567,19 @@
       state.promptLibraryFor = ''
       DP.render()
       if (state.view === 'home') DP.requestComfyProbe()
+      // 深链或「返回首页」回到 3D 服装设计视图时，补齐项目选择并拉取环境与款式。
+      if (state.view === 'garment') {
+        var navProjects = (state.data && state.data.projects) || []
+        var navAlive = navProjects.some(function (project) { return project.id === state.garment.projectId })
+        if (!navAlive) state.garment.projectId = navProjects.length > 0 ? navProjects[0].id : ''
+        var enterGarment = previousView !== 'garment'
+        if (enterGarment || state.garment.envFor !== state.garment.projectId) {
+          if (DP.requestGarmentEnv) DP.requestGarmentEnv()
+        }
+        if (enterGarment || state.garment.stylesFor !== state.garment.projectId) {
+          if (DP.requestGarmentList) DP.requestGarmentList()
+        }
+      }
       return
     }
     if (action === 'open-tools') {
@@ -574,6 +608,10 @@
       window.parent.postMessage({ type: DP.PROTOCOL.openComfyUI }, window.location.origin)
       return
     }
+    if (action === 'open-comfy-market') {
+      window.parent.postMessage({ type: DP.PROTOCOL.openComfyMarket }, window.location.origin)
+      return
+    }
     if (action === 'open-compute-settings') {
       window.parent.postMessage({ type: DP.PROTOCOL.openComputeSettings }, window.location.origin)
       return
@@ -582,6 +620,57 @@
       // 合并页的导演台入口：用 3D 页里选中的项目；项目视图的旧入口仍回退 currentId。
       var stageProject = state.pro3d.projectId || state.currentId || ''
       window.parent.postMessage({ type: DP.PROTOCOL.openStage, projectId: stageProject }, window.location.origin)
+      return
+    }
+    if (action === 'open-stage-garment') {
+      // 3D 服装设计入口：用服装页里选中的项目；项目视图的旧入口仍回退 currentId。
+      var garmentProject = state.garment.projectId || state.currentId || ''
+      window.parent.postMessage({ type: DP.PROTOCOL.openGarment, projectId: garmentProject }, window.location.origin)
+      return
+    }
+    if (action === 'open-garment') {
+      state.view = 'garment'
+      state.currentId = ''
+      state.detail = null
+      state.message = null
+      resetCanvasSelection()
+      var garmentProjects = (state.data && state.data.projects) || []
+      var garmentAlive = garmentProjects.some(function (project) { return project.id === state.garment.projectId })
+      if (!garmentAlive) state.garment.projectId = garmentProjects.length > 0 ? garmentProjects[0].id : ''
+      DP.render()
+      if (DP.requestGarmentEnv) DP.requestGarmentEnv()
+      if (DP.requestGarmentList) DP.requestGarmentList()
+      return
+    }
+    if (action === 'garment-env-refresh') {
+      if (DP.requestGarmentEnv) DP.requestGarmentEnv()
+      return
+    }
+    if (action === 'garment-create') {
+      var garment = state.garment
+      var garmentId = garment.projectId || ''
+      if (!garmentId || garment.busy) return
+      var askTitle = typeof DP.prompt === 'function'
+        ? DP.prompt(DP.t('garment.newPrompt'), '', { title: DP.t('garment.new'), confirmLabel: DP.t('garment.new') })
+        : Promise.resolve(window.prompt ? window.prompt(DP.t('garment.newPrompt'), '') : null)
+      askTitle.then(function (input) {
+        if (input === null) return
+        var title = String(input || '').trim() || DP.t('garment.titleDefault')
+        garment.busy = true
+        state.message = null
+        DP.render()
+        return DP.api('/garment-create', { projectId: garmentId, title: title }).then(function (data) {
+          garment.busy = false
+          var created = data && data.garment ? data.garment : null
+          state.message = { kind: 'ok', key: 'garment.newCreated', params: { title: created && created.title ? created.title : title } }
+          DP.render()
+          if (DP.requestGarmentList) return DP.requestGarmentList()
+          return null
+        }).catch(function (error) {
+          garment.busy = false
+          DP.setMessage('error', DP.t('garment.createError', { error: (error && error.message) || DP.t('node.errorUnknown') }))
+        })
+      })
       return
     }
     if (action === 'open-image-editor') {
@@ -617,18 +706,6 @@
       var projectAlive = pro3dProjects.some(function (project) { return project.id === state.pro3d.projectId })
       if (!projectAlive) state.pro3d.projectId = pro3dProjects.length > 0 ? pro3dProjects[0].id : ''
       DP.render()
-      return
-    }
-    if (action === 'pro3d-open-canvas') {
-      // 次要入口：退出 3D 页回到该项目的画布视图。
-      if (!state.pro3d.projectId) return
-      state.currentId = state.pro3d.projectId
-      state.loadedFor = ''
-      state.projectTab = 'canvas'
-      state.openEpisode = 0
-      state.message = null
-      state.view = 'home'
-      DP.refresh()
       return
     }
     if (action === 'vectcut-plan') {
@@ -680,8 +757,8 @@
     if (action === 'vectcut-run-batch') {
       var autoBatch = state.automation
       var batchBody = automationPayload()
-      // 批量：主题多行输入时逐行各出一条；只有一行时报错提示。
-      var briefLines = String(autoBatch.brief || '').split(/\r?\n/).map(function (line) { return line.trim() }).filter(Boolean)
+      // 批量：主题框每行一个主题（或逗号/顿号分隔），逐条各出一条；不足两个时报错提示。
+      var briefLines = String(autoBatch.brief || '').split(/[\r\n,，、]+/).map(function (line) { return line.trim() }).filter(Boolean)
       if (briefLines.length < 2) {
         autoBatch.error = DP.t('auto.batchNeedLines')
         DP.render()
@@ -690,7 +767,7 @@
       autoBatch.busy = true
       autoBatch.error = ''
       DP.render()
-      DP.api('/vectcut/automation/batch', Object.assign({}, batchBody, { briefs: briefLines, plan: undefined })).then(function (data) {
+      DP.api('/vectcut/automation/batch', Object.assign({}, batchBody, { briefs: briefLines, plan: autoBatch.plan || undefined })).then(function (data) {
         autoBatch.busy = false
         autoBatch.batchIds = (data && data.automationIds) || []
         DP.notify('ok', 'auto.batchStarted')
@@ -705,29 +782,30 @@
     if (action === 'vectcut-replan-segment') {
       var autoSeg = state.automation
       var segIndex = Number(button.getAttribute('data-index')) || 0
-      var reply = window.prompt(DP.t('auto.segmentPrompt'), '')
-      if (reply === null || !reply.trim() || !autoSeg.plan) return
-      autoSeg.busy = true
-      autoSeg.error = ''
-      DP.render()
-      var segInput = automationPayload()
-      DP.api('/vectcut/automation/replan', {
-        plan: autoSeg.plan,
-        segmentIndex: segIndex,
-        instruction: reply.trim().slice(0, 500),
-        brief: String(autoSeg.brief || autoSeg.plan.title || ''),
-        templateId: autoSeg.templateId || '',
-        aspect: segInput.aspect,
-        style: segInput.style,
-        targetDurationSec: Number(autoSeg.plan.totalDurationMs || 0) / 1000 || segInput.targetDurationSec
-      }).then(function (data) {
-        autoSeg.busy = false
-        if (data && data.plan) autoSeg.plan = data.plan
+      DP.prompt(DP.t('auto.segmentPrompt'), '', { title: DP.t('auto.rewriteSegment') }).then(function (reply) {
+        if (reply === null || !String(reply).trim() || !autoSeg.plan) return
+        autoSeg.busy = true
+        autoSeg.error = ''
         DP.render()
-      }).catch(function (error) {
-        autoSeg.busy = false
-        autoSeg.error = error.message
-        DP.render()
+        var segInput = automationPayload()
+        return DP.api('/vectcut/automation/replan', {
+          plan: autoSeg.plan,
+          segmentIndex: segIndex,
+          instruction: String(reply).trim().slice(0, 500),
+          brief: String(autoSeg.brief || autoSeg.plan.title || ''),
+          templateId: autoSeg.templateId || '',
+          aspect: segInput.aspect,
+          style: segInput.style,
+          targetDurationSec: Number(autoSeg.plan.totalDurationMs || 0) / 1000 || segInput.targetDurationSec
+        }).then(function (data) {
+          autoSeg.busy = false
+          if (data && data.plan) autoSeg.plan = data.plan
+          DP.render()
+        }).catch(function (error) {
+          autoSeg.busy = false
+          autoSeg.error = error.message
+          DP.render()
+        })
       })
       return
     }
@@ -856,10 +934,12 @@
     if (action === 'vc-custom-delete') {
       var customId = button.getAttribute('data-template') || ''
       var customName = button.getAttribute('data-name') || customId
-      if (!window.confirm(DP.t('vc.customDeleteConfirm', { name: customName }))) return
-      DP.api('/vectcut/templates', { action: 'delete', id: customId }).then(function () {
-        DP.loadVectcutLibrary()
-      }).catch(function (error) { DP.setMessage('error', error.message) })
+      DP.confirm(DP.t('vc.customDeleteConfirm', { name: customName }), { confirmLabel: DP.t('action.delete') }).then(function (yes) {
+        if (!yes) return
+        return DP.api('/vectcut/templates', { action: 'delete', id: customId }).then(function () {
+          DP.loadVectcutLibrary()
+        }).catch(function (error) { DP.setMessage('error', error.message) })
+      })
       return
     }
     if (action === 'vc-save-template') {
@@ -894,11 +974,12 @@
     if (action === 'vc-draft-rename') {
       var renameId = button.getAttribute('data-id') || ''
       var oldName = button.getAttribute('data-name') || ''
-      var nextName = window.prompt(DP.t('vc.draftRenamePrompt'), oldName)
-      if (nextName === null) return
-      DP.api('/vectcut/drafts', { action: 'rename', id: renameId, name: String(nextName).trim() }).then(function () {
-        DP.loadVectcutLibrary()
-      }).catch(function (error) { DP.setMessage('error', error.message) })
+      DP.prompt(DP.t('vc.draftRenamePrompt'), oldName).then(function (nextName) {
+        if (nextName === null) return
+        return DP.api('/vectcut/drafts', { action: 'rename', id: renameId, name: String(nextName).trim() }).then(function () {
+          DP.loadVectcutLibrary()
+        }).catch(function (error) { DP.setMessage('error', error.message) })
+      })
       return
     }
     if (action === 'vc-draft-duplicate') {
@@ -912,19 +993,22 @@
     if (action === 'vc-draft-delete') {
       var deleteId = button.getAttribute('data-id') || ''
       var deleteName = button.getAttribute('data-name') || deleteId
-      if (!window.confirm(DP.t('vc.draftDeleteConfirm', { name: deleteName }))) return
-      DP.api('/vectcut/drafts', { action: 'delete', id: deleteId }).then(function () {
-        DP.loadVectcutLibrary()
-      }).catch(function (error) { DP.setMessage('error', error.message) })
+      DP.confirm(DP.t('vc.draftDeleteConfirm', { name: deleteName }), { confirmLabel: DP.t('action.delete') }).then(function (yes) {
+        if (!yes) return
+        return DP.api('/vectcut/drafts', { action: 'delete', id: deleteId }).then(function () {
+          DP.loadVectcutLibrary()
+        }).catch(function (error) { DP.setMessage('error', error.message) })
+      })
       return
     }
     if (action === 'vc-draft-import') {
-      var sourceDir = window.prompt(DP.t('vc.draftImportPrompt'), '')
-      if (sourceDir === null || String(sourceDir).trim() === '') return
-      DP.api('/vectcut/drafts', { action: 'import', sourceDir: String(sourceDir).trim() }).then(function () {
-        DP.notify('ok', 'vc.draftImported', {})
-        DP.loadVectcutLibrary()
-      }).catch(function (error) { DP.setMessage('error', error.message) })
+      DP.prompt(DP.t('vc.draftImportPrompt'), '').then(function (sourceDir) {
+        if (sourceDir === null || String(sourceDir).trim() === '') return
+        return DP.api('/vectcut/drafts', { action: 'import', sourceDir: String(sourceDir).trim() }).then(function () {
+          DP.notify('ok', 'vc.draftImported', {})
+          DP.loadVectcutLibrary()
+        }).catch(function (error) { DP.setMessage('error', error.message) })
+      })
       return
     }
     if (action === 'vc-preset-create') {
@@ -959,10 +1043,12 @@
     if (action === 'vc-preset-delete') {
       var presetId = button.getAttribute('data-id') || ''
       var presetName = button.getAttribute('data-name') || presetId
-      if (!window.confirm(DP.t('vc.presetDeleteConfirm', { name: presetName }))) return
-      DP.api('/vectcut/presets', { action: 'delete', presetId: presetId }).then(function () {
-        DP.loadVectcutLibrary()
-      }).catch(function (error) { DP.setMessage('error', error.message) })
+      DP.confirm(DP.t('vc.presetDeleteConfirm', { name: presetName }), { confirmLabel: DP.t('action.delete') }).then(function (yes) {
+        if (!yes) return
+        return DP.api('/vectcut/presets', { action: 'delete', presetId: presetId }).then(function () {
+          DP.loadVectcutLibrary()
+        }).catch(function (error) { DP.setMessage('error', error.message) })
+      })
       return
     }
     if (action === 'vc-preset-run') {
@@ -1045,9 +1131,11 @@
     }
     if (action === 'export') { DP.act('export', { projectId: id }, 'message.exported'); return }
     if (action === 'delete') {
-      if (!window.confirm(DP.t('confirm.deleteProject'))) return
-      DP.act('delete', { projectId: id, confirm: true }, 'message.projectDeleted').then(function (data) {
-        if (data) { state.currentId = ''; state.detail = null; state.view = 'projects'; DP.refresh() }
+      DP.confirm(DP.t('confirm.deleteProject'), { confirmLabel: DP.t('action.delete') }).then(function (yes) {
+        if (!yes) return
+        DP.act('delete', { projectId: id, confirm: true }, 'message.projectDeleted').then(function (data) {
+          if (data) { state.currentId = ''; state.detail = null; state.view = 'projects'; DP.refresh() }
+        })
       })
       return
     }
@@ -1093,20 +1181,22 @@
     }
     if (action === 'prompt-reset') {
       var resetKey = button.getAttribute('data-key') || ''
-      if (!window.confirm(DP.t('prompts.confirmReset', { label: promptLabelOf(resetKey) }))) return
-      button.disabled = true
-      promptStatusOf(resetKey, '', false)
-      DP.api('/prompt-presets', { projectId: state.currentId, key: resetKey, reset: true }).then(function (data) {
-        state.promptLibrary = data
-        var fresh = promptItemOf(data, resetKey)
-        var input = promptInputOf(resetKey)
-        if (fresh && input) input.value = fresh.value
-        promptBadgeOf(resetKey, false)
-        promptStatusOf(resetKey, DP.t('prompts.resetDone'), false)
-      }).catch(function (error) {
-        promptStatusOf(resetKey, DP.t('prompts.saveFailed', { error: error.message }), true)
-      }).then(function () {
-        button.disabled = false
+      DP.confirm(DP.t('prompts.confirmReset', { label: promptLabelOf(resetKey) }), { confirmLabel: DP.t('action.reset') }).then(function (yes) {
+        if (!yes) return
+        button.disabled = true
+        promptStatusOf(resetKey, '', false)
+        DP.api('/prompt-presets', { projectId: state.currentId, key: resetKey, reset: true }).then(function (data) {
+          state.promptLibrary = data
+          var fresh = promptItemOf(data, resetKey)
+          var input = promptInputOf(resetKey)
+          if (fresh && input) input.value = fresh.value
+          promptBadgeOf(resetKey, false)
+          promptStatusOf(resetKey, DP.t('prompts.resetDone'), false)
+        }).catch(function (error) {
+          promptStatusOf(resetKey, DP.t('prompts.saveFailed', { error: error.message }), true)
+        }).then(function () {
+          button.disabled = false
+        })
       })
       return
     }
@@ -1350,6 +1440,7 @@
         if (document.getElementById('set-embedding-dimension')) modelPatch.embeddingDimension = numberValue('set-embedding-dimension') || 0
       }
       else if (category === 'enhance') modelPatch = { enhanceModel: model }
+      else if (category === 'threeD') modelPatch = { model3dModel: model }
       if (!modelPatch) return
       DP.act('settings', modelPatch, 'message.settingsSaved')
       return
@@ -1367,6 +1458,7 @@
       else if (inheritCategory === 'music') inheritPatch = { musicModel: '' }
       else if (inheritCategory === 'embedding') inheritPatch = { embeddingModel: '' }
       else if (inheritCategory === 'enhance') inheritPatch = { enhanceModel: '' }
+      else if (inheritCategory === 'threeD') inheritPatch = { model3dModel: '' }
       if (!inheritPatch) return
       DP.act('settings', inheritPatch, 'message.settingsSaved')
       return
@@ -1407,6 +1499,19 @@
     if (!select) return
     state.pro3d.projectId = String(select.value || '')
     DP.render()
+  })
+
+  // 3D 服装设计项目选择：切换项目后重新检测运行环境并读取该项目的款式列表。
+  DP.app.addEventListener('change', function (event) {
+    var select = event.target && event.target.closest ? event.target.closest('[data-garment-project]') : null
+    if (!select) return
+    state.garment.projectId = String(select.value || '')
+    state.garment.env = null
+    state.garment.styles = []
+    state.message = null
+    DP.render()
+    if (DP.requestGarmentEnv) DP.requestGarmentEnv()
+    if (DP.requestGarmentList) DP.requestGarmentList()
   })
 
   // 设置 → 资产：IPv6 地址边输入边存草稿，保存触发重绘后输入不丢。

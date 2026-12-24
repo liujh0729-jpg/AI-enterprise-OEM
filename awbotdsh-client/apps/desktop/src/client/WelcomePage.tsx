@@ -10,6 +10,7 @@ import type { WelcomeApi, WelcomeSection } from '../welcome-api.ts'
 export function Welcome({ api }: { api: WelcomeApi }) {
   const { messages: m } = api
   const [pending, setPending] = useState<WelcomeSection | null>(null)
+  const [failed, setFailed] = useState<WelcomeSection | null>(null)
 
   useEffect(() => {
     document.documentElement.lang = api.id
@@ -19,13 +20,18 @@ export function Welcome({ api }: { api: WelcomeApi }) {
   const open = async (section: WelcomeSection): Promise<void> => {
     if (pending !== null) return
     setPending(section)
+    setFailed(null)
     try {
       await api.openSettings(section)
     } catch (_workspaceFailed: unknown) {
-      // The Host reports workspace startup failures; keep the entry usable for a retry.
+      // The Host reports workspace startup failures; show the error inline and keep the entry usable for a retry.
+      setFailed(section)
       setPending(null)
     }
   }
+
+  const sectionLabel = (section: WelcomeSection): string =>
+    section === 'models' ? m.welcomeApiKey : m.welcomeApiAggregation
 
   return <>
     <div className="titlebar" aria-hidden="true" />
@@ -34,6 +40,14 @@ export function Welcome({ api }: { api: WelcomeApi }) {
       <div id="tagline" className="tagline">
         <h1 id="welcome-heading"><span>{m.welcomeTaglineBefore}</span><em>{m.welcomeTaglineBrand}</em><span>{m.welcomeTaglineAfter}</span></h1>
         <p id="welcome-description">{m.welcomeDescription}</p>
+        {failed !== null && (
+          <div id="welcome-error" role="alert" style={{ marginTop: '12px', display: 'flex', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'center', gap: '8px', whiteSpace: 'normal', lineHeight: '22px', fontSize: '14px' }}>
+            <span>{m.welcomeContinueFailed}</span>
+            <button type="button" disabled={pending !== null}
+              style={{ padding: '4px 10px', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: '8px', background: 'var(--dsw-alias-button-elevated-fill)', color: 'var(--dsw-alias-label-primary)', fontFamily: 'var(--dsw-font-family)', fontSize: '13px', lineHeight: '20px', cursor: pending !== null ? 'not-allowed' : 'pointer', opacity: pending !== null ? 0.4 : 1 }}
+              onClick={() => { void open(failed) }}>↻ {sectionLabel(failed)}</button>
+          </div>
+        )}
       </div>
       <div id="entry-actions" className="actions">
         <button id="api-aggregation" className="primary" type="button" disabled={pending !== null}

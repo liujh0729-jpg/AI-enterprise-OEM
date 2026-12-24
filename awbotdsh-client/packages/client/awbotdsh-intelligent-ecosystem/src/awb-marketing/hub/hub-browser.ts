@@ -56,8 +56,40 @@ export class HubBrowser {
     return this.call('awbotdsh_browser_manage', url ? { action: 'open', url } : { action: 'open' }, AbortSignal.timeout(60_000))
   }
 
+  /**
+   * 打开一个新标签页并切到前台。
+   *
+   * 内置 Chromium 首次加载随包 Automa 扩展时会自动弹出 `chrome-extension://…/newtab.html#/welcome`
+   * 窗口，盖住平台登录页；这里在打开后关掉这类扩展欢迎页，并激活刚打开的标签页。
+   */
   async openTab (url: string): Promise<string> {
-    return this.call('awbotdsh_browser_manage', { action: 'open_tab', url }, AbortSignal.timeout(60_000))
+    const opened = await this.call('awbotdsh_browser_manage', { action: 'open_tab', url }, AbortSignal.timeout(60_000))
+    const targetId = parseTargetId(opened)
+    // 首次启动时 onInstalled 触发的欢迎页可能稍晚出现：清理两次并留出时间。
+    await this.closeExtensionWelcomeTabs()
+    await new Promise(resolve => setTimeout(resolve, 250))
+    await this.closeExtensionWelcomeTabs()
+    if (targetId) {
+      await this.call('awbotdsh_browser_manage', { action: 'activate_tab', targetId }, AbortSignal.timeout(10_000)).catch(() => undefined)
+    }
+    return opened
+  }
+
+  /** 关闭扩展自动弹出的欢迎 / 仪表盘标签页（Automa 的 newtab.html#/welcome 等）。 */
+  private async closeExtensionWelcomeTabs (): Promise<void> {
+    const listed = await this.call('awbotdsh_browser_manage', { action: 'list_tabs' }, AbortSignal.timeout(20_000)).catch(() => '')
+    const payload = parseJsonObject(listed)
+    const items = Array.isArray(payload?.items) ? payload.items : []
+    for (const item of items) {
+      if (!item || typeof item !== 'object') continue
+      const row = item as Record<string, unknown>
+      const targetId = String(row.targetId ?? '').trim()
+      const url = String(row.url ?? '')
+      if (!targetId || !/^chrome-extension:\/\//iu.test(url)) continue
+      if (/(newtab\.html|welcome|automa)/iu.test(url)) {
+        await this.call('awbotdsh_browser_manage', { action: 'close_tab', targetId }, AbortSignal.timeout(10_000)).catch(() => undefined)
+      }
+    }
   }
 
   async navigate (targetId: string, url: string): Promise<string> {
@@ -97,6 +129,12 @@ export class HubBrowser {
 
 /** 工具执行结果一般是内容块数组或文本；统一压成文本。 */
 function textOf(raw: unknown): string {
+  // 宿主 tools.execute 的批结果：{ results: [{ result: { value } }] }。
+  const results = raw && typeof raw === 'object' ? (raw as { results?: unknown }).results : undefined
+  if (Array.isArray(results)) {
+    const value = (results[0] as { result?: { value?: unknown } } | undefined)?.result?.value
+    if (typeof value === 'string') return value
+  }
   if (typeof raw === 'string') return raw
   const rows = Array.isArray(raw) ? raw : (raw && typeof raw === 'object' && Array.isArray((raw as { content?: unknown }).content)
     ? (raw as { content: unknown[] }).content
@@ -106,4 +144,28 @@ function textOf(raw: unknown): string {
     if (item && typeof item === 'object' && typeof (item as { text?: unknown }).text === 'string') return (item as { text: string }).text
     try { return JSON.stringify(item) } catch { return String(item) }
   }).join('\n')
+}
+
+/** 解析宿主工具返回的 JSON 字符串；解析失败返回 null。 */
+function parseJsonObject (value: string): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(value)
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : null
+  } catch {
+    return null
+  }
+}
+
+/** 从 open_tab 的回执里取新标签页的 targetId。 */
+function parseTargetId (value: string): string {
+  const payload = parseJsonObject(value)
+  if (!payload) return ''
+  const direct = String(payload.targetId ?? '').trim()
+  if (direct) return direct
+  const data = payload.data
+  if (data && typeof data === 'object' && !Array.isArray(data)) {
+    const nested = String((data as Record<string, unknown>).targetId ?? '').trim()
+    if (nested) return nested
+  }
+  return ''
 }

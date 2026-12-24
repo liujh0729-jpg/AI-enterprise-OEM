@@ -4,6 +4,7 @@ import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {
   SessionRenameDialogInjected, SessionRenameDialogProps, SessionRenameTarget,
 } from '../contract/slots.ts'
+import { WorkspaceErrorNotice } from '../workspace-error.tsx'
 import css from '../rows/WorkspaceBrowser.module.css'
 
 /**
@@ -38,7 +39,7 @@ function RenameForm({ request, renameSession, onSettle, t }: {
 }) {
   const [draft, setDraft] = useState(request.currentTitle)
   const [renaming, setRenaming] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [failure, setFailure] = useState<{ reason: unknown } | null>(null)
   // IME composition: Enter that commits a composition must not submit.
   const composingRef = useRef(false)
   const trimmed = draft.trim()
@@ -50,13 +51,13 @@ function RenameForm({ request, renameSession, onSettle, t }: {
   const confirm = useCallback((): void => {
     if (blocked) return
     setRenaming(true)
-    setError(null)
+    setFailure(null)
     renameSession(request.sessionId, trimmed).then(() => {
       setRenaming(false)
       onSettle()
     }).catch((reason: unknown) => {
       setRenaming(false)
-      setError(reason instanceof Error ? reason.message : String(reason))
+      setFailure({ reason })
     })
   }, [blocked, onSettle, renameSession, request.sessionId, trimmed])
   return (
@@ -79,7 +80,7 @@ function RenameForm({ request, renameSession, onSettle, t }: {
         data-modal-autofocus
         disabled={renaming}
         onFocus={(e) => { e.target.select() }}
-        onChange={(e) => { setDraft(e.target.value); setError(null) }}
+        onChange={(e) => { setDraft(e.target.value); setFailure(null) }}
         onCompositionStart={() => { composingRef.current = true }}
         onCompositionEnd={() => { composingRef.current = false }}
         onKeyDown={(e) => {
@@ -89,7 +90,9 @@ function RenameForm({ request, renameSession, onSettle, t }: {
           }
         }}
       />
-      {error !== null && <div className={css.renameError} role="alert">{error}</div>}
+      {failure !== null && (
+        <WorkspaceErrorNotice summary={t('rename.session.failed')} reason={failure.reason} t={t} />
+      )}
     </Modal>
   )
 }

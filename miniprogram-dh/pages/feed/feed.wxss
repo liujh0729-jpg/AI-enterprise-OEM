@@ -14,13 +14,13 @@
   width: 100%;
   height: 320rpx;
   border-radius: 16rpx;
-  background: #e8eaee;
+  background: var(--bg-placeholder, #e8eaee);
 }
 
 .masonry-empty {
   line-height: 320rpx;
   text-align: center;
-  color: #b6bbc4;
+  color: var(--text-placeholder, #b6bbc4);
   font-size: 26rpx;
 }
 
@@ -35,7 +35,7 @@
 .masonry-meta {
   margin-top: 4rpx;
   font-size: 22rpx;
-  color: #8a8f99;
+  color: var(--text-muted, #8a8f99);
 }
 
 .empty-btn {
@@ -45,6 +45,7 @@
   margin: 24rpx auto 0;
   border-radius: 36rpx;
   background: var(--primary);
+  background-image: linear-gradient(var(--btn-shade, transparent), var(--btn-shade, transparent));
   color: #ffffff;
   font-size: 28rpx;
 }

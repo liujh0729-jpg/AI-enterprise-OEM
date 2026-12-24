@@ -1,4 +1,4 @@
-import { join } from 'node:path'
+import { isAbsolute, join, sep } from 'node:path'
 import type { JobStarter } from '../jobs-adapters.js'
 import {
   applyPreset,
@@ -17,6 +17,7 @@ import {
 import {
   draftCoverFile,
   listDrafts,
+  listTrashedDrafts,
   runDraftAction,
   type DraftActionInput,
 } from '../tools/vectcut/library.js'
@@ -24,6 +25,7 @@ import { featuredTemplatePreviewRelative, listTemplates } from '../tools/vectcut
 import type { VectcutToolBridge } from '../tools/vectcut/tools.js'
 import { saveProjectDraft } from '../tools/vectcut/draft.js'
 import { loadProject as loadVectcutProject } from '../tools/vectcut/project.js'
+import { exportNle, fromVectcutProject, NLE_EXTENSIONS, type NleFormat } from '../tools/vectcut/nle-export.js'
 import {
   automationRoot,
   buildAutomationDraft,
@@ -46,6 +48,21 @@ import {
 } from '../tools/vectcut/automation.js'
 import type { AutomationRecord } from '../tools/vectcut/automation-types.js'
 import type { PlanAutomationOptions } from '../tools/vectcut/automation.js'
+import {
+  addEditorClip,
+  editorDocumentFromDraft,
+  editorRoot,
+  exportEditorDraft,
+  listEditorDocuments,
+  loadEditorDocument,
+  normalizeEditorDocument,
+  removeEditorClip,
+  safeEditorId,
+  saveEditorDocument,
+  splitEditorClip,
+  updateEditorClip,
+} from '../tools/vectcut/editor-persist.js'
+import { renderEditorDocument, type RenderCodec, type RenderQuality } from '../tools/vectcut/editor-render.js'
 import { extractVideoFrame, readImageBytes } from '../tools/vectcut/asset-vision.js'
 import { ffmpegCommand } from '../tools/vectcut/process.js'
 import { AUTOMATION_CANCELLED_ERROR, applyJobTerminal } from '../tools/vectcut/job-state.js'
@@ -144,6 +161,224 @@ export class VectcutService extends AppService {
   }
 
   /**
+   * AI 润色剪辑文档：重写文字层文案、修正字幕标点，只改文案字段，不动时间线。
+   * 走 AWBotDSH 文本模型（由用户已配置的模型选择），模型失败时原样返回并报错。
+   * @param body - `{ documentId, instruction? }`。
+   */
+  async vectcutEditorPolish(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const documentId = asText(body.documentId)
+    const document = await loadEditorDocument(documentId)
+    const instruction = asText(body.instruction) || '润色文案：补全标点、去掉口头禅，保持原意和长度相近'
+    const target = document.clips.filter(clip => clip.kind === 'text' || clip.text !== '')
+    if (target.length === 0) return { ok: true, document, changed: 0 }
+    const reply = await this.llm.complete({
+      system: '你是剪辑文案编辑。按 JSON 返回 {"items":[{"id":"片段id","text":"改写后的文案"}]}，只改写给出的条目，不要新增。',
+      user: `${instruction}\n\n${JSON.stringify(target.map(clip => ({ id: clip.id, text: clip.text || clip.name })), null, 2)}`,
+      maxTokens: 4000,
+    })
+    let rewritten: Array<{ id: string; text: string }> = []
+    try {
+      const parsed = JSON.parse(reply) as { items?: Array<{ id?: unknown; text?: unknown }> }
+      rewritten = (parsed.items ?? [])
+        .filter(item => typeof item.id === 'string' && typeof item.text === 'string')
+        .map(item => ({ id: item.id as string, text: item.text as string }))
+    } catch {
+      throw new Error('模型没有返回合法 JSON，未改动文档')
+    }
+    let next = document
+    let changed = 0
+    for (const item of rewritten) {
+      const clip = next.clips.find(entry => entry.id === item.id)
+      if (clip === undefined) continue
+      next = updateEditorClip(next, item.id, { text: item.text.slice(0, 500) })
+      changed += 1
+    }
+    const saved = changed === 0 ? document : await saveEditorDocument(next)
+    return { ok: true, changed, document: saved }
+  }
+
+  /**
+   * AI Agent 指令：文本模型把自然语言转成受限操作列表，返回给面板执行。
+   * 模型只产出操作建议；真正应用到文档与二次校验在面板侧（editor-agent.ts）完成。
+   * @param body - `{ documentId, instruction, context? }`。
+   */
+  async vectcutEditorAgent(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const documentId = asText(body.documentId)
+    const document = await loadEditorDocument(documentId)
+    const instruction = asText(body.instruction).slice(0, 1000)
+    if (instruction === '') throw new Error('请描述要做的剪辑操作')
+    const context = body.context !== null && typeof body.context === 'object' ? body.context : {
+      documentId,
+      playheadUs: document.playheadUs,
+      tracks: document.tracks.map(track => ({ id: track.id, kind: track.kind, name: track.name })),
+      clips: document.clips.map(clip => ({
+        id: clip.id, trackId: clip.trackId, name: clip.name, kind: clip.kind,
+        startUs: clip.startUs, durationUs: clip.durationUs,
+      })),
+    }
+    const reply = await this.llm.complete({
+      system: [
+        '你是视频剪辑 Agent。把用户的一句话指令转成操作列表，只输出 JSON：{"reply":"给用户的一句话说明","ops":[...]}。',
+        '可用操作（只能用这些，且只能作用于上下文中已有的片段/轨道）：',
+        '- {"action":"seek","positionUs":微秒}',
+        '- {"action":"move","clipId":"...","trackId":"可选","startUs":微秒}',
+        '- {"action":"trim","clipId":"...","durationUs":微秒}',
+        '- {"action":"speed","clipId":"...","speed":0.1-10}',
+        '- {"action":"volume","clipId":"...","volume":0-2}',
+        '- {"action":"rename","clipId":"...","name":"..."}',
+        '- {"action":"remove","clipId":"..."}',
+        '- {"action":"ripple","clipId":"..."}',
+        '- {"action":"split","clipId":"...","positionUs":微秒}',
+        '- {"action":"addTrack","kind":"video|audio"}',
+        '时间单位统一为微秒。无法执行时 ops 留空并在 reply 里说明原因。',
+      ].join('\n'),
+      user: `指令：${instruction}\n\n当前工程：\n${JSON.stringify(context, null, 2)}`,
+      maxTokens: 2000,
+      purpose: 'repair',
+    })
+    let parsed: { reply?: unknown; ops?: unknown } = {}
+    try {
+      parsed = JSON.parse(reply) as { reply?: unknown; ops?: unknown }
+    } catch {
+      throw new Error('模型没有返回合法 JSON，请换个说法重试')
+    }
+    const ops = Array.isArray(parsed.ops) ? parsed.ops.slice(0, 30) : []
+    return { reply: typeof parsed.reply === 'string' ? parsed.reply.slice(0, 500) : '', ops }
+  }
+
+  /**
+   * 视频剪辑文档的统一动作入口：list / get / create / save / addClip / updateClip / removeClip / splitClip。
+   * 与 Agent 工具读写同一份存储，面板保存后 agent 立即可见。
+   */
+  /**
+   * 把本地剪辑项目导出成其他 NLE 的工程文件（Premiere XML / FCPXML / EDL）。
+   * @param body - `projectId` 与 `format`。
+   * @returns 工程内容与文件扩展名。
+   */
+  async vectcutNleExport(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const projectId = asText(body.projectId)
+    if (projectId === '') throw new Error('缺少项目 id')
+    const formatRaw = asText(body.format)
+    const format = (['premiere_xml', 'fcpxml', 'edl'].includes(formatRaw) ? formatRaw : 'premiere_xml') as NleFormat
+    const project = await loadVectcutProject(projectId)
+    const timeline = fromVectcutProject(project)
+    const content = exportNle(timeline, format)
+    return {
+      ok: true,
+      projectId,
+      format,
+      extension: NLE_EXTENSIONS[format],
+      tracks: timeline.tracks.map(track => ({ kind: track.kind, clips: track.clips.length })),
+      content,
+    }
+  }
+
+  /**
+   * 下载真实导出渲染的成品文件：documentId 必须通过 safeEditorId，文件名只允许同目录下的单层文件名。
+   * @returns 绝对路径；非法或不存在时返回 null（由路由返回 404）。
+   */
+  vectcutEditorExportFile(documentId: string, file: string): string | null {
+    try {
+      const safeDoc = safeEditorId(documentId)
+      const name = file.trim()
+      if (name === '' || name === '.' || name === '..' || /[\\/:*?"<>|\u0000-\u001f]/.test(name)) return null
+      const root = join(editorRoot(), 'exports', safeDoc)
+      const target = join(root, name)
+      if (!target.startsWith(root + sep)) return null
+      return target
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * 剪辑器预览用的本地媒体文件：只接受本机绝对路径且扩展名是视频/图片/音频；
+   * 仅宿主所有者可访问的路由使用。越界或非媒体返回 null。
+   */
+  vectcutEditorLocalMedia(path: string): string | null {
+    const target = path.trim()
+    if (target === '' || !isAbsolute(target)) return null
+    if (!/\.(mp4|mov|m4v|webm|mkv|avi|flv|mp3|wav|m4a|aac|flac|ogg|opus|jpg|jpeg|png|webp|gif|bmp|avif)$/i.test(target)) return null
+    if (/[\u0000-\u001f]/.test(target)) return null
+    return target
+  }
+
+  async vectcutEditorAction(body: Record<string, unknown>): Promise<Record<string, unknown>> {    const action = asText(body.action) || 'list'
+    const documentId = asText(body.documentId)
+    if (action === 'list') return { documents: await listEditorDocuments(20) }
+    if (action === 'create') {
+      const saved = await saveEditorDocument(normalizeEditorDocument(body.document === undefined ? body : body.document))
+      return { ok: true, document: saved }
+    }
+    if (action === 'fromDraft') {
+      const draftId = asText(body.draftId)
+      if (draftId === '') throw new Error('缺少草稿 id')
+      const converted = await editorDocumentFromDraft(draftId)
+      const saved = await saveEditorDocument(normalizeEditorDocument(converted))
+      return { ok: true, document: saved }
+    }
+    if (action === 'get') return { document: await loadEditorDocument(documentId) }
+    if (action === 'export') {
+      const document = await loadEditorDocument(documentId)
+      // 只在导出面板给出有限正数时透传画布尺寸；缺失或非法时由 exportEditorDraft 回退到文档尺寸。
+      const width = typeof body.width === 'number' && Number.isFinite(body.width) && body.width > 0 ? body.width : undefined
+      const height = typeof body.height === 'number' && Number.isFinite(body.height) && body.height > 0 ? body.height : undefined
+      const result = await exportEditorDraft(document, {
+        ...(asText(body.name) === '' ? {} : { name: asText(body.name) }),
+        overwrite: body.overwrite === true,
+        install: body.install !== false,
+        ...(width === undefined ? {} : { width }),
+        ...(height === undefined ? {} : { height }),
+      })
+      // 可选的真实文件渲染：format 为 mp4 / wav / fcpxml 时按设置生成可下载的成品文件。
+      const formatRaw = asText(body.format)
+      if (formatRaw === 'mp4' || formatRaw === 'wav' || formatRaw === 'fcpxml') {
+        const codec: RenderCodec = asText(body.codec) === 'hevc' ? 'hevc' : 'h264'
+        const quality: RenderQuality = asText(body.quality) === 'web' ? 'web' : 'high'
+        const rendered = await renderEditorDocument(document, {
+          format: formatRaw,
+          codec,
+          quality,
+          ...(width === undefined ? {} : { width }),
+          ...(height === undefined ? {} : { height }),
+          includeAudio: body.includeAudio !== false,
+          loudness: asText(body.loudness) || 'none',
+          rangeOnly: body.rangeOnly === true,
+          ...(asText(body.name) === '' ? {} : { name: asText(body.name) }),
+        })
+        return {
+          ok: true,
+          ...result,
+          rendered: {
+            format: rendered.format,
+            file: rendered.outputPath,
+            width: rendered.width,
+            height: rendered.height,
+            durationUs: rendered.durationUs,
+            warnings: rendered.warnings,
+          },
+        }
+      }
+      return { ok: true, ...result }
+    }
+    const current = await loadEditorDocument(documentId)
+    const asObject = (value: unknown): Record<string, unknown> =>
+      value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
+    const saved = action === 'save'
+      ? await saveEditorDocument(normalizeEditorDocument(body.document === undefined ? body : body.document, documentId))
+      : action === 'addClip'
+        ? await saveEditorDocument(addEditorClip(current, asObject(body.clip)))
+        : action === 'updateClip'
+          ? await saveEditorDocument(updateEditorClip(current, asText(body.clipId), asObject(body.patch)))
+          : action === 'removeClip'
+            ? await saveEditorDocument(removeEditorClip(current, asText(body.clipId)))
+            : action === 'splitClip'
+              ? await saveEditorDocument(splitEditorClip(current, asText(body.clipId), Number(body.positionUs)))
+              : (() => { throw new Error(`未知的剪辑动作：${action}`) })()
+    return { ok: true, document: saved }
+  }
+
+  /**
    * 批量矩阵出片：同一模板/设置下，每个主题各起一条自动化。
    * 每条独立记录、独立 job，单条失败不影响其余；逐条串行启动避免同时压满本机。
    * @param body - `{ briefs: string[], mediaPaths?, templateId?, ... }`，其余字段同单条运行。
@@ -193,7 +428,26 @@ export class VectcutService extends AppService {
         const plan = body.plan !== undefined && body.plan !== null
           ? await (async () => {
             const probed = await probeAutomationAssets(input.mediaPaths, signal)
-            const adopted = normalizePlan(body.plan, input, probed.assets)
+            const describe = this.assetDescriber()
+            // 采用已生成方案时同样理解素材，素材才能按语义分配。
+            const described = describe === undefined
+              ? []
+              : await (async () => {
+                const rows: Array<{ index: number; text: string }> = []
+                for (const [position, asset] of probed.assets.entries()) {
+                  signal.throwIfAborted()
+                  if (asset.kind !== 'image' && asset.kind !== 'video') continue
+                  try {
+                    const description = (await describe(asset, signal)).trim()
+                    if (description !== '') rows.push({ index: position + 1, text: description.slice(0, 300) })
+                  } catch (error) {
+                    signal.throwIfAborted()
+                    probed.warnings.push(`${asset.name} 内容理解失败：${error instanceof Error ? error.message : String(error)}`)
+                  }
+                }
+                return rows
+              })()
+            const adopted = normalizePlan(body.plan, input, probed.assets, undefined, described)
             return { ...adopted, warnings: [...probed.warnings, ...adopted.warnings] }
           })()
           : await planAutomation(this.llm, input, signal, { describeAssets: this.assetDescriber() })
@@ -382,20 +636,23 @@ export class VectcutService extends AppService {
    * 精选模板与其余区块照常返回，接口本身仍为 200。
    */
   async vectcutLibrary(): Promise<Record<string, unknown>> {
-    const [drafts, presets, customTemplates] = await Promise.allSettled([
+    const [drafts, presets, customTemplates, trashed] = await Promise.allSettled([
       listDrafts(),
       listPresets(),
       listCustomTemplates(),
+      listTrashedDrafts(),
     ])
     const errors: Record<string, string> = {}
     if (drafts.status === 'rejected') errors.drafts = libraryErrorText('草稿库', drafts.reason)
     if (presets.status === 'rejected') errors.presets = libraryErrorText('预设库', presets.reason)
     if (customTemplates.status === 'rejected') errors.customTemplates = libraryErrorText('我的模板', customTemplates.reason)
+    if (trashed.status === 'rejected') errors.trashed = libraryErrorText('最近删除', trashed.reason)
     return {
       templates: listTemplates(),
       customTemplates: customTemplates.status === 'fulfilled' ? customTemplates.value : [],
       presets: presets.status === 'fulfilled' ? presets.value : [],
       drafts: drafts.status === 'fulfilled' ? drafts.value : [],
+      trashed: trashed.status === 'fulfilled' ? trashed.value : [],
       errors,
     }
   }
@@ -499,7 +756,7 @@ export class VectcutService extends AppService {
 
   async vectcutDraftAction(body: Record<string, unknown>): Promise<Record<string, unknown>> {
     const action = asText(body.action) as DraftActionInput['action']
-    if (!['rename', 'duplicate', 'delete', 'install', 'import', 'reveal'].includes(action)) throw new Error('不支持的草稿操作')
+    if (!['rename', 'duplicate', 'delete', 'install', 'import', 'reveal', 'trash', 'restore', 'purge'].includes(action)) throw new Error('不支持的草稿操作')
     const editorValue = asText(body.editor)
     const result = await runDraftAction({
       action,

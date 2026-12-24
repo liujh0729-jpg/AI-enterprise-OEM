@@ -2,8 +2,8 @@
   margin: 24rpx;
   padding: 16rpx;
   border-radius: 12rpx;
-  background: #fdecec;
-  color: #c62828;
+  background: var(--danger-soft, #fdecec);
+  color: var(--danger, #e5484d);
   font-size: 24rpx;
   line-height: 1.6;
 }
@@ -11,8 +11,8 @@
 .badge {
   padding: 6rpx 16rpx;
   border-radius: 18rpx;
-  background: #eef3ff;
-  color: #3370ff;
+  background: var(--brand-soft, #eef3ff);
+  color: var(--brand, #3370ff);
   font-size: 24rpx;
 }
 
@@ -25,7 +25,7 @@
 
 .label {
   width: 160rpx;
-  color: #8a8f99;
+  color: var(--text-muted, #8a8f99);
   flex-shrink: 0;
 }
 
@@ -48,14 +48,14 @@
 }
 
 .action {
-  color: #3370ff;
+  color: var(--brand, #3370ff);
   font-size: 26rpx;
 }
 
 .item {
   margin-top: 16rpx;
   padding-bottom: 16rpx;
-  border-bottom: 1rpx solid #eef0f3;
+  border-bottom: 1rpx solid var(--divider, #eef0f3);
 }
 
 .item-title {
@@ -65,7 +65,7 @@
 .total {
   margin-top: 20rpx;
   padding-top: 16rpx;
-  border-top: 1rpx solid #eef0f3;
+  border-top: 1rpx solid var(--divider, #eef0f3);
   font-size: 30rpx;
   font-weight: 600;
 }
@@ -87,7 +87,7 @@
   width: 12rpx;
   height: 12rpx;
   border-radius: 6rpx;
-  background: #3370ff;
+  background: var(--brand, #3370ff);
   margin-right: 16rpx;
 }
 
@@ -103,7 +103,7 @@
   width: 100%;
   margin-top: 12rpx;
   border-radius: 12rpx;
-  background: #f7f8fa;
+  background: var(--bg-input, #f7f8fa);
 }
 
 .leave-image {
@@ -111,7 +111,7 @@
   height: 240rpx;
   margin-top: 16rpx;
   border-radius: 12rpx;
-  background: #f7f8fa;
+  background: var(--bg-input, #f7f8fa);
 }
 
 .tip {
@@ -134,8 +134,8 @@
 
 .button-ghost {
   margin-top: 16rpx;
-  background: #f2f5ff;
-  color: #3370ff;
+  background: var(--brand-soft, #f2f5ff);
+  color: var(--brand, #3370ff);
   border-radius: 12rpx;
   font-size: 28rpx;
 }

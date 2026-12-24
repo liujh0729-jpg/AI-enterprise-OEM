@@ -112,11 +112,18 @@ export async function apply(ctx:Context):Promise<KnowledgeAssembly>{
     }
     return [...counts.entries()].map(([name,count])=>({ name,count })).sort((a,b)=>a.name.localeCompare(b.name))
   }
+  // 写入面：其它域（如营销工具）把自己产出的业务知识与品牌上下文沉淀进本地知识库，
+  // 统一走 KnowledgeService，不在知识目录之外另存一份。importEntries 按 sourceRef 幂等更新。
+  const importEntries = (inputs: Parameters<KnowledgeService['importExternal']>[0], options?: { project?: string }) =>
+    service.importExternal(inputs, options || {})
+  const createEntry = (input: Record<string, unknown>) => service.createEntry(input)
   ctx.effect(()=>ctx.provide('awbotdshKnowledge',{
     context,
     projects,
     personas:listPersonas,
     knowledge:(query:string,limit=6)=>knowledgeExcerpt(service.store.entries.values(),query||'',limit),
+    createEntry,
+    importEntries,
   }))
   return { context, projects, service }
 }

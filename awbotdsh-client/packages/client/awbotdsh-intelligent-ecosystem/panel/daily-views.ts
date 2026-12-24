@@ -16,18 +16,23 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
     var toast = kit.toast
     var reportError = kit.reportError
     var showModal = kit.showModal
+    var confirmDialog = kit.confirmDialog
     var formatTime = kit.formatTime
     var render = kit.render
     // AI 邮箱由宿主侧面板承载；宿主未接线时这张卡片不出现，避免点开空白。
     var openMail = kit.openMail
     /** 原生精修：把当前文档导出到会话工作区，交给宿主侧栏的 Office 原生预览打开。 */
-    function openNativeOffice (what, id) {
-      if (!window.confirm(t('daily.nativeOverwrite'))) return
+    async function openNativeOffice (what, id) {
+      if (!(await confirmDialog(t('daily.nativeOverwrite'), { confirmLabel: t('common.actionOverwrite') }))) return
       window.parent.postMessage({ type: 'awbotdsh-intelligent-work:open-office', what: what, id: id }, window.location.origin)
     }
 
     /** 平台绑定状态：宿主通过消息回填；未收到前按未绑定处理（不臆造账号）。 */
     var linkStatus = { bound: false, baseUrl: '', username: '' }
+    /** 宿主目录选择器的待决请求：面板发 pick-directory，宿主回 pick-directory-result。 */
+    var pendingPickDirectory: { resolve: (value: string | null) => void } | null = null
+    /** 宿主的当前工作区与会话状态：工程对齐提示与会话空态据此显示。 */
+    var agentContext = { workspacePath: '', workspaceId: '', sessionId: '', sessionTitle: '', ready: false }
     window.addEventListener('message', function (event) {
       if (event.origin !== window.location.origin) return
       var data = event.data
@@ -35,6 +40,25 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       if (data.type === 'awbotdsh-intelligent-work:link-status') {
         linkStatus = { bound: data.bound === true, baseUrl: String(data.baseUrl || ''), username: String(data.username || '') }
         render()
+        return
+      }
+      if (data.type === 'awbotdsh-intelligent-work:pick-directory-result') {
+        var pending = pendingPickDirectory
+        pendingPickDirectory = null
+        if (pending) pending.resolve(typeof data.path === 'string' && data.path ? data.path : null)
+        return
+      }
+      if (data.type === 'awbotdsh-intelligent-work:agent-context') {
+        agentContext = {
+          workspacePath: String(data.workspacePath || ''),
+          workspaceId: String(data.workspaceId || ''),
+          sessionId: String(data.sessionId || ''),
+          sessionTitle: String(data.sessionTitle || ''),
+          ready: true,
+        }
+        renderKeepScroll()
+        // 左栏 Agent 会话 / 工作区变了：中栏、右栏都跟随到匹配的工程（同一工程由宿主广播）。
+        if (agentContext.workspacePath) void syncProjectToAgentWorkspace()
         return
       }
       // Agent 产物默认打开：宿主带着文件路径请求在对应编辑器里打开。
@@ -51,6 +75,17 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         render()
         editor.openFile({ path: String(data.path || ''), sessionId: String(data.sessionId || '') })
       }
+      // 宿主把指定 id 的文档打开到右栏「AI 处理」页面（在编辑器里点 AI 后自动打开当前文档）。
+      if (data.type === 'awbotdsh-intelligent-work:open-document-in-side') {
+        var sideWhat = data.what === 'ppt' ? 'ppt' : data.what === 'excel' ? 'excel' : 'word'
+        var sideId = Number(data.id) || 0
+        var sideEditor = sideWhat === 'ppt' ? pptEditor : sideWhat === 'excel' ? excelEditor : wordEditor
+        if (!sideId || !sideEditor) return
+        D.error = ''
+        D.page = sideWhat === 'ppt' ? 'ppt-project' : sideWhat === 'excel' ? 'excel-project' : 'word-project'
+        render()
+        if (typeof sideEditor.openById === 'function') sideEditor.openById(sideId)
+      }
     })
 
     function requestLinkStatus () {
@@ -62,6 +97,93 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
     /** 打开「设置 → 设备绑定」：宿主把设置面板切到 account 分区。 */
     function openDeviceBinding () {
       window.parent.postMessage({ type: 'awbotdsh-intelligent-work:open-settings', sectionId: 'account' }, window.location.origin)
+    }
+
+    /**
+     * 用宿主的原生目录选择器选一个文件夹；独立打开面板（没有宿主）时退回 null，
+     * 调用方仍可手动输入路径。
+     * @returns 选中的绝对路径，或 null（取消 / 不可用）。
+     */
+    function pickDirectory (): Promise<string | null> {
+      return new Promise(function (resolve) {
+        try {
+          if (!window.parent || window.parent === window) { resolve(null); return }
+          pendingPickDirectory = { resolve: resolve }
+          window.parent.postMessage({ type: 'awbotdsh-intelligent-work:pick-directory' }, window.location.origin)
+          setTimeout(function () {
+            if (pendingPickDirectory && pendingPickDirectory.resolve === resolve) {
+              pendingPickDirectory = null
+              resolve(null)
+            }
+          }, 120000)
+        } catch (error) {
+          pendingPickDirectory = null
+          resolve(null)
+        }
+      })
+    }
+
+    /**
+     * 让宿主为工程目录准备一个工作区：同路径已有工作区就复用，否则新建。
+     * @param path - 工程目录绝对路径。
+     * @param openSession - 是否同时打开（或复用）该工作区的会话。
+     */
+    function ensureAgentWorkspace (path: string, openSession: boolean) {
+      try {
+        window.parent.postMessage({ type: 'awbotdsh-intelligent-work:ensure-workspace', path: path, openSession: openSession }, window.location.origin)
+      } catch (error) { /* 没有宿主时只影响工作区联动。 */ }
+    }
+
+    /** 切到工程对应的工作区并打开会话。 */
+    function switchToAgentWorkspace () {
+      var path = D.codeProject && D.codeProject.path ? D.codeProject.path : ''
+      if (!path) { toast(t('daily.codePathRequired'), 'error'); return }
+      ensureAgentWorkspace(path, true)
+    }
+
+    /** 在当前工作区里新开一个会话。 */
+    function openAgentSession () {
+      try {
+        window.parent.postMessage({ type: 'awbotdsh-intelligent-work:open-session' }, window.location.origin)
+      } catch (error) { /* 同上。 */ }
+    }
+
+    /** 比较两个路径是否同一目录（忽略分隔符、大小写与末尾斜杠）。 */
+    function samePath (a, b) {
+      var norm = function (value) { return String(value || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase() }
+      var left = norm(a)
+      var right = norm(b)
+      return left !== '' && left === right
+    }
+
+    /** 工程与当前 Agent 工作区是否对齐；没有工程或还没收到宿主状态时返回 null。 */
+    function workspaceAligned () {
+      if (!D.codeProject || !agentContext.ready || !agentContext.workspacePath) return null
+      return samePath(D.codeProject.path, agentContext.workspacePath)
+    }
+
+    /** 目录字段：输入框 + 「选择文件夹」按钮，选择后写回输入框与状态。 */
+    function directoryField (label, id, value, apply, hint?) {
+      return field(label, id, h('div', { class: 'toolbar code-dir-field' },
+        h('input', {
+          type: 'text',
+          id: id,
+          placeholder: t('daily.codePathPlaceholder'),
+          value: value,
+          class: 'grow-input',
+          onchange: function (event) { apply(event.target.value) },
+        }),
+        h('button', {
+          class: 'btn',
+          onclick: function () {
+            void pickDirectory().then(function (picked) {
+              if (!picked) return
+              apply(picked)
+              var input = document.getElementById(id) as HTMLInputElement | null
+              if (input) input.value = picked
+            })
+          },
+        }, t('daily.codePickFolder'))), hint ? { hint: hint } : undefined)
     }
 
     /** 同步当前文档到平台数字资产：先写会话工作区，再由平台上传接口入库。 */
@@ -174,7 +296,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
 
     var D: any = {
       page: 'home',
-      suiteTab: 'tender',
+      suiteTab: 'overview',
       sources: [],
       account: null,
       keyword: '',
@@ -183,6 +305,21 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       picked: [],
       searching: false,
       result: null,
+      matchProfile: { name: '', business: '', region: '', minBudget: '', maxBudget: '', qualifications: '' },
+      matchResult: null,
+      matching: false,
+      reviews: null,
+      reviewProject: null,
+      reviewBusy: false,
+      reviewDiff: null,
+      bidPrefill: null,
+      profileRecords: '',
+      profileResult: null,
+      awardCompany: '',
+      awardResult: null,
+      subscriptions: null,
+      briefing: null,
+      briefingBusy: false,
       saveTarget: 'local',
       saveTableId: 0,
       saveTableName: '',
@@ -248,11 +385,28 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       codeMessage: '',
       codeOpen: {},
       codeMenuOpen: false,
-      codeOutputTab: 'runs',
+      codeTab: 'workspace',
+      codeHubTab: 'open',
       codeEnvOpen: false,
       codeProjectPath: '',
       codeProjectName: '',
       codeIos: null,
+      // 随手记：列表、筛选（关键词 / 标签 / 是否含归档）、正在编辑的草稿与附件。
+      memoState: null,
+      memoKeyword: '',
+      memoTag: '',
+      memoArchived: false,
+      memoDraft: null,
+      // 演示画布：列表、当前打开的演示、帧草稿（新增/编辑弹层）。
+      presDecks: null,
+      presDeck: null,
+      presFrameDraft: null,
+      // Git 工作树：列表（null 未加载）、新建表单与忙碌标记。
+      codeWorktrees: null,
+      worktreeName: '',
+      worktreeLocation: 'in_repo',
+      worktreeCustomDir: '',
+      worktreeForce: false,
       codeLogFilter: '',
       codeLogFollow: true,
       codePreviewRunId: 0,
@@ -367,6 +521,8 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
     var CODE_ENV_IDS = [
       'node', 'python', 'code-git', 'code-wechat-devtools', 'code-android-jdk',
       'code-android-sdk', 'code-android-emulator', 'code-flutter', 'chromium-render',
+      // 熔炼功能依赖的环境：OCR、页面栅格化、图像导出（缺失时功能报可行动错误）。
+      'ffmpeg', 'tesseract', 'pdf-canvas', 'image-raster',
     ]
     // 单次运行最长时长（分钟）：与宿主 CodeService.startRun 的 timeoutMinutes 取值范围一致。
     var CODE_TIMEOUT_DEFAULT = 120
@@ -398,6 +554,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       }
       if (page === 'tender') { page = 'bid-suite'; D.suiteTab = 'tender' }
       if (page === 'bid') { page = 'bid-suite'; D.suiteTab = 'bid' }
+      if (page === 'bid-suite' && !D.suiteTab) D.suiteTab = 'overview'
       if (page === 'prototype') {
         D.page = 'prototype'
         D.error = ''
@@ -413,8 +570,16 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       if (page !== 'code') { stopCodePoll(); stopWorkspacePoll() }
       render()
       if (page === 'home') void loadMeta().then(function () { render() })
-      if (page === 'bid-suite') void (D.suiteTab === 'bid' ? loadProjects() : loadTender())
+      if (page === 'bid-suite') {
+        if (D.suiteTab === 'bid') void loadProjects()
+        else if (D.suiteTab === 'review') { void loadTenderReviews(); void loadProjects() }
+        else if (D.suiteTab === 'subscribe') void loadSubscriptions()
+        else if (D.suiteTab === 'overview') { void loadTenderReviews(); void loadProjects(); void loadTender() }
+        else void loadTender()
+      }
       if (page === 'research') void loadResearchProjects()
+      if (page === 'memos') void loadMemos()
+      if (page === 'presentations') void loadPresentations()
       if (page === 'tables') void loadTables()
       if (page === 'mindmap') void loadMindmaps()
       if (page === 'flowchart') void loadFlowcharts()
@@ -513,6 +678,8 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
           if (openMail) cards.push({ tag: 'MAIL', title: t('daily.mailCardTitle'), desc: t('daily.mailCardDesc'), id: 'mail' })
           // 会议脚本未加载时这张卡片不出现，避免点开空白。
           if (meetingViews) cards.push({ tag: 'MEET', title: t('daily.meetingCardTitle'), desc: t('daily.meetingCardDesc'), id: 'meeting' })
+          cards.push({ tag: 'MEMO', title: t('daily.memoTitle'), desc: t('daily.memoDesc'), id: 'memos' })
+          cards.push({ tag: 'PRES', title: t('daily.presTitle'), desc: t('daily.presDesc'), id: 'presentations' })
           return cards
         })() },
         // 专业类（招投标 / 标书）放在最后：它是低频的重头业务，先给常用工具让位。
@@ -553,17 +720,72 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       })
     }
 
+    // 招投标四步：找项目 → 企业匹配 → 招标解析 → 做标书；工作台概览是入口，页签可自由跳转。
+    var SUITE_STEPS = [['tender', 'daily.suiteFind'], ['match', 'daily.suiteMatch'], ['review', 'daily.suiteReview'], ['subscribe', 'daily.suiteSubscribe'], ['bid', 'daily.suiteBid']]
+
     function bidSuitePage () {
-      var tab = D.suiteTab === 'bid' ? 'bid' : 'tender'
+      var view = D.suiteTab === 'overview' || !D.suiteTab ? 'overview' : D.suiteTab
       return h('div', { class: 'page' },
         h('section', { class: 'hero' },
           h('h2', null, t('daily.bidSuiteTitle')),
           h('p', null, t('daily.bidSuiteDesc'))),
         notice(),
-        h('div', { class: 'toolbar' },
-          h('button', { class: 'btn' + (tab === 'tender' ? ' primary' : ''), onclick: function () { switchSuiteTab('tender') } }, t('daily.suiteFind')),
-          h('button', { class: 'btn' + (tab === 'bid' ? ' primary' : ''), onclick: function () { switchSuiteTab('bid') } }, t('daily.suiteBid'))),
-        tab === 'bid' ? bidProjects() : tenderSearch())
+        view === 'overview' ? bidOverview()
+          : h('div', null,
+            h('div', { class: 'toolbar' },
+              h('button', { class: 'btn', onclick: function () { switchSuiteTab('overview') } }, t('daily.suiteBack')),
+              h('span', { class: 'badge gray' }, t('daily.suiteLane' + (view === 'review' || view === 'bid' || view === 'subscribe' ? 'Bid' : 'Find'))),
+              SUITE_STEPS.map(function (item) {
+                return h('button', { class: 'btn small' + (view === item[0] ? ' primary' : ''), onclick: function () { switchSuiteTab(item[0]) } }, t(item[1]))
+              })),
+            view === 'bid' ? bidProjects()
+              : view === 'review' ? tenderReviews()
+                : view === 'subscribe' ? subscriptionsPage()
+                  : tenderSearch(view === 'match')))
+    }
+
+    /** 工作台概览：两条业务路径按步骤递进，每步显示当前状态与下一步动作。 */
+    function bidOverview () {
+      var findRows = (D.result && D.result.rows && D.result.rows.length) || 0
+      var matched = D.matchResult ? D.matchResult.rows.length : 0
+      var reviews = D.reviews || []
+      var reviewList = Array.isArray(reviews) ? reviews : []
+      var analyzed = reviewList.filter(function (row) { return row.hasReview }).length
+      var fatal = reviewList.reduce(function (sum, row) { return sum + (row.fatalCount || 0) }, 0)
+      var projects = D.projects || []
+      var projectList = Array.isArray(projects) ? projects : []
+      var outlined = projectList.filter(function (row) { return row.outlineConfirmed }).length
+      function step (no, title, desc, state, action, goTo) {
+        return h('div', { class: 'panel', style: 'margin-top:10px' },
+          h('div', { class: 'row-between' },
+            h('div', null,
+              h('h3', { style: 'margin:0' }, no + ' · ' + title),
+              h('div', { class: 'muted' }, desc)),
+            h('div', { class: 'row' },
+              h('span', { class: 'badge ' + state.tone }, state.text),
+              h('button', { class: 'btn small primary', onclick: goTo }, action))))
+      }
+      return h('div', null,
+        h('div', { class: 'panel' },
+          h('h3', null, t('daily.laneFindTitle')),
+          h('div', { class: 'muted' }, t('daily.laneFindDesc')),
+          step('1', t('daily.stepSearch'), t('daily.stepSearchDesc'),
+            findRows ? { tone: 'green', text: t('daily.countRows', { count: findRows }) } : { tone: 'gray', text: t('daily.notStarted') },
+            findRows ? t('daily.continue') : t('daily.start'), function () { switchSuiteTab('tender') }),
+          step('2', t('daily.stepMatch'), t('daily.stepMatchDesc'),
+            matched ? { tone: 'green', text: t('daily.countRows', { count: matched }) } : { tone: 'gray', text: t('daily.notStarted') },
+            matched ? t('daily.continue') : t('daily.start'), function () { switchSuiteTab('match') }),
+          step('3', t('daily.stepToBid'), t('daily.stepToBidDesc'),
+            { tone: 'sky', text: t('daily.openLane') }, t('daily.goBid'), function () { switchSuiteTab('review') })),
+        h('div', { class: 'panel' },
+          h('h3', null, t('daily.laneBidTitle')),
+          h('div', { class: 'muted' }, t('daily.laneBidDesc')),
+          step('1', t('daily.stepParse'), t('daily.stepParseDesc'),
+            analyzed ? { tone: fatal ? 'orange' : 'green', text: t('daily.countAnalyzed', { count: analyzed, fatal: fatal }) } : { tone: 'gray', text: t('daily.notStarted') },
+            analyzed ? t('daily.continue') : t('daily.start'), function () { switchSuiteTab('review') }),
+          step('2', t('daily.stepOutline'), t('daily.stepOutlineDesc'),
+            outlined ? { tone: 'green', text: t('daily.countOutline', { count: outlined }) } : { tone: 'gray', text: t('daily.notStarted') },
+            outlined ? t('daily.continue') : t('daily.start'), function () { switchSuiteTab('bid') })))
     }
 
     function switchSuiteTab (tab) {
@@ -572,6 +794,9 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       D.error = ''
       render()
       if (tab === 'bid') void loadProjects()
+      else if (tab === 'review') { void loadTenderReviews(); void loadProjects() }
+      else if (tab === 'subscribe') void loadSubscriptions()
+      else if (tab === 'overview') { void loadTenderReviews(); void loadProjects(); void loadTender() }
       else void loadTender()
     }
 
@@ -594,17 +819,18 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
           source.note ? h('span', { class: 'muted' }, source.note) : null),
         !source.builtin ? h('button', {
           class: 'btn small danger',
-          onclick: function () {
-            if (!window.confirm(t('daily.removeSourceConfirm', { name: source.name }))) return
+          onclick: async function () {
+            if (!(await confirmDialog(t('daily.removeSourceConfirm', { name: source.name }), { confirmLabel: t('common.delete') }))) return
             api('tender/source/remove', { key: source.key }).then(reloadMeta).catch(reportError)
           },
         }, t('common.delete')) : null)
     }
 
-    function tenderSearch () {
+    function tenderSearch (alwaysMatch?) {
+      var showMatch = alwaysMatch || (D.result && D.result.rows && D.result.rows.length)
       return h('div', null,
         h('div', { class: 'panel' },
-          h('h3', null, t('daily.sourcesTitle')),
+          h('h3', null, t('daily.stepHeading', { no: 1, title: t('daily.sourcesTitle') })),
           h('div', { class: 'stack' }, D.sources.map(sourceRow)),
           h('div', { class: 'toolbar mt-10' },
             h('input', { type: 'text', placeholder: t('daily.customName'), id: 'daily-source-name', 'aria-label': t('daily.customName') }),
@@ -618,13 +844,140 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
               },
             }, t('daily.addSource')))),
         h('div', { class: 'panel' },
+          h('h3', null, t('daily.stepHeading', { no: 2, title: t('daily.searchTitle') })),
           h('div', { class: 'toolbar' },
             h('input', { type: 'search', id: 'tender-keyword', placeholder: t('daily.keyword'), 'aria-label': t('daily.keyword'), value: D.keyword, onchange: function (event) { D.keyword = event.target.value } }),
             h('input', { type: 'text', id: 'tender-region', placeholder: t('daily.region'), 'aria-label': t('daily.region'), value: D.region, onchange: function (event) { D.region = event.target.value } }),
             h('input', { type: 'number', id: 'tender-days', placeholder: t('daily.days'), 'aria-label': t('daily.days'), value: D.days, class: 'w-110', onchange: function (event) { D.days = event.target.value } }),
             h('button', { class: 'btn primary', disabled: D.searching, onclick: runSearch }, D.searching ? t('common.loading') : t('daily.search'))),
           h('div', { class: 'muted' }, t('daily.picked', { count: D.picked.length }))),
-        D.result ? tenderResult() : null)
+        D.result ? tenderResult() : null,
+        showMatch ? matchPanel() : null)
+    }
+
+    /** 企业匹配：对已检索到的行按企业信息打分排序，纯规则、可解释。 */
+    function matchPanel () {
+      var profile = D.matchProfile
+      function update (key) { return function (event) { profile[key] = event.target.value } }
+      var rows = D.matchResult ? D.matchResult.rows : []
+      var columns = [
+        { title: t('daily.fitScore'), render: function (row) { return h('span', { class: 'badge ' + (row.fitScore >= 70 ? 'green' : row.fitScore >= 40 ? 'gray' : 'red') }, String(row.fitScore)) } },
+        { title: t('daily.projectName'), render: function (row) { return row.sourceUrl ? h('a', { class: 'link', href: row.sourceUrl, target: '_blank', rel: 'noreferrer' }, row.projectName) : row.projectName } },
+        { title: t('daily.colRegion'), key: 'region' },
+        { title: t('daily.budget'), render: function (row) { return row.budget === null ? t('common.none') : row.budget + ' ' + t('daily.wan') } },
+        { title: t('daily.matchReasons'), render: function (row) { return (row.reasons || []).join('；') || t('common.none') } },
+        { title: t('daily.toVerify'), render: function (row) { return (row.toVerify || []).join('；') || t('common.none') } },
+      ]
+      return h('div', { class: 'panel', style: 'margin-top:14px' },
+        h('h3', null, t('daily.stepHeading', { no: 3, title: t('daily.matchTitle') })),
+        h('div', { class: 'muted' }, t('daily.matchHint')),
+        h('div', { class: 'row' },
+          field(t('daily.companyName'), 'match-name', h('input', { type: 'text', id: 'match-name', value: profile.name, onchange: update('name') })),
+          field(t('daily.business'), 'match-business', h('input', { type: 'text', id: 'match-business', value: profile.business, onchange: update('business') })),
+          field(t('daily.colRegion'), 'match-region', h('input', { type: 'text', id: 'match-region', value: profile.region, onchange: update('region') }))),
+        h('div', { class: 'row' },
+          field(t('daily.minBudget'), 'match-min', h('input', { type: 'number', id: 'match-min', value: profile.minBudget, class: 'w-140', onchange: update('minBudget') })),
+          field(t('daily.maxBudget'), 'match-max', h('input', { type: 'number', id: 'match-max', value: profile.maxBudget, class: 'w-140', onchange: update('maxBudget') })),
+          field(t('daily.qualifications'), 'match-qual', h('input', { type: 'text', id: 'match-qual', value: profile.qualifications, onchange: update('qualifications') })),
+          h('button', { class: 'btn primary', disabled: D.matching, onclick: runMatch }, D.matching ? t('common.loading') : t('daily.runMatch'))),
+        h('details', { style: 'margin-top:10px' },
+          h('summary', { class: 'muted' }, t('daily.inferTitle')),
+          h('div', { class: 'muted' }, t('daily.inferHint')),
+          field(t('daily.inferRecords'), 'profile-records',
+            h('textarea', { id: 'profile-records', rows: 3, placeholder: t('daily.inferRecordsHint'), onchange: function (event) { D.profileRecords = event.target.value } }, D.profileRecords),
+            { full: true }),
+          h('div', { class: 'row' },
+            h('button', { class: 'btn small', onclick: runInferProfile }, t('daily.inferRun')),
+            D.result && D.result.rows && D.result.rows.length
+              ? h('button', { class: 'btn small', onclick: function () {
+                D.profileRecords = D.result.rows.map(function (item) {
+                  return [item.projectName, item.category, item.region, item.budget === null ? '' : item.budget].join('|')
+                }).join('\n')
+                render()
+              } }, t('daily.inferFromRows'))
+              : null),
+          D.profileResult ? h('div', { style: 'margin-top:8px' },
+            h('div', { class: 'muted' }, t('daily.inferProfile') + '：' + JSON.stringify(D.profileResult.profile)),
+            D.profileResult.evidence.map(function (line) { return h('div', { class: 'muted' }, '· ' + line) }),
+            D.profileResult.caveats.map(function (line) { return h('div', { class: 'muted' }, '⚠ ' + line) })) : null),
+        h('details', { style: 'margin-top:10px' },
+          h('summary', { class: 'muted' }, t('daily.awardTitle')),
+          h('div', { class: 'row' },
+            field(t('daily.companyName'), 'award-company', h('input', { type: 'text', id: 'award-company', value: D.awardCompany, onchange: function (event) { D.awardCompany = event.target.value } })),
+            h('button', { class: 'btn small', onclick: runAwardOverview }, t('daily.awardRun'))),
+          D.awardResult ? awardOverviewView(D.awardResult) : null),
+        D.matchResult ? table(columns, rows, t('daily.noRows')) : null,
+        D.matchResult ? h('div', { class: 'row', style: 'margin-top:10px' },
+          h('button', { class: 'btn small primary', onclick: function () { switchSuiteTab('review') } }, t('daily.nextParse'))) : null)
+    }
+
+    /** 企业中标画像：汇总 + 分年份/地区/行业/金额段的分布条。 */
+    function awardOverviewView(result) {
+      function bar (title, pairs, key) {
+        var max = pairs.reduce(function (top, item) { return Math.max(top, item[key]) }, 1)
+        return h('div', { style: 'margin-top:8px' },
+          h('div', { class: 'badge gray' }, title),
+          pairs.slice(0, 8).map(function (item) {
+            var value = item[key]
+            return h('div', { class: 'row-between' },
+              h('span', { class: 'muted' }, item.name || item.band),
+              h('span', null,
+                h('span', { style: 'display:inline-block;height:6px;border-radius:3px;background:var(--in-blue);width:' + Math.round(value / max * 120) + 'px;margin-right:6px' }),
+                h('span', { class: 'muted' }, String(value))))
+          }))
+      }
+      return h('div', { style: 'margin-top:8px' },
+        h('div', { class: 'muted' }, t('daily.awardSummary', { company: result.company, total: result.total, amount: result.totalAmount })),
+        bar(t('daily.awardByYear'), Object.keys(result.byYear).sort().map(function (year) { return { name: year, count: result.byYear[year] } }), 'count'),
+        bar(t('daily.awardByRegion'), result.byRegion, 'count'),
+        bar(t('daily.awardByCategory'), result.byCategory, 'count'),
+        bar(t('daily.awardByAmount'), result.byAmount, 'count'))
+    }
+
+    function runInferProfile () {
+      var records = String(D.profileRecords || '').split(/\n+/).map(function (line) {
+        var parts = line.split(/[|｜,，\t]/).map(function (item) { return item.trim() })
+        return { projectName: parts[0] || '', category: parts[1] || '', region: parts[2] || '', amount: Number(parts[3]) || 0 }
+      }).filter(function (record) { return record.projectName })
+      api('tender/profile/infer', { name: D.matchProfile.name, records: records }).then(function (result) {
+        D.profileResult = result
+        var profile = result.profile || {}
+        if (profile.business) D.matchProfile.business = profile.business
+        if (profile.region) D.matchProfile.region = profile.region
+        if (profile.minBudget) D.matchProfile.minBudget = profile.minBudget
+        if (profile.maxBudget) D.matchProfile.maxBudget = profile.maxBudget
+        toast(t('daily.inferApplied'), 'ok')
+        render()
+      }).catch(reportError)
+    }
+
+    function runAwardOverview () {
+      api('tender/company/overview', { company: D.awardCompany, rows: (D.result && D.result.rows) || [] }).then(function (result) {
+        D.awardResult = result
+        render()
+      }).catch(reportError)
+    }
+
+    function runMatch () {
+      D.matching = true
+      render()
+      var profile = D.matchProfile
+      api('tender/match', {
+        rows: (D.result && D.result.rows) || [],
+        name: profile.name,
+        business: profile.business,
+        region: profile.region,
+        qualifications: profile.qualifications,
+        minBudget: Number(profile.minBudget) || 0,
+        maxBudget: Number(profile.maxBudget) || 0,
+      }).then(function (result) {
+        D.matchResult = result
+      }).catch(function (error) {
+        D.error = error && error.message ? error.message : String(error)
+      }).finally(function () {
+        D.matching = false
+        render()
+      })
     }
 
     function runSearch () {
@@ -641,6 +994,41 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       })
     }
 
+    /** 从检索行建招标解析项目：有来源链接就抓取正文导入，否则退回收拢行内已知字段。 */
+    function reviewFromRow (row) {
+      if (row.sourceUrl) {
+        api('tender/review/import', { title: row.projectName || '', url: row.sourceUrl }).then(function (project) {
+          toast(t('msg.saved'), 'ok')
+          openTenderReview(project.id)
+        }).catch(function (error) {
+          // 抓取失败不阻断：提示原因后仍允许用行内字段手工建项目。
+          toast(t('common.labelValue', { label: t('common.error'), value: error && error.message ? error.message : String(error) }), 'error')
+        })
+        return
+      }
+      createReviewFromFields(row)
+    }
+
+    function createReviewFromFields (row) {
+      var lines = [
+        '项目名称：' + (row.projectName || ''),
+        row.purchaser ? '采购人：' + row.purchaser : '',
+        row.agency ? '代理机构：' + row.agency : '',
+        row.region ? '地区：' + row.region : '',
+        row.budget === null || row.budget === undefined ? '' : '预算：' + row.budget + ' 万元',
+        row.announceAt ? '发布时间：' + row.announceAt : '',
+        row.deadline ? '截止时间：' + row.deadline : '',
+        row.sourceUrl ? '来源：' + row.sourceUrl : '',
+        '',
+        '摘要：',
+        row.summary || '',
+      ].filter(function (line) { return line !== '' })
+      api('tender/review/create', { title: row.projectName || t('daily.newTenderReview'), tenderText: lines.join('\n') }).then(function (project) {
+        toast(t('msg.saved'), 'ok')
+        openTenderReview(project.id)
+      }).catch(reportError)
+    }
+
     function tenderResult () {
       var rows = (D.result && D.result.rows) || []
       var stats = (D.result && D.result.sources) || []
@@ -652,6 +1040,11 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         { title: t('daily.budget'), render: function (row) { return row.budget === null ? t('common.none') : row.budget + ' ' + t('daily.wan') } },
         { title: t('daily.deadline'), key: 'deadline' },
         { title: t('daily.source'), key: 'sourceName' },
+        { title: t('common.actions'), render: function (row) {
+          return h('div', { class: 'row' },
+            row.sourceUrl ? h('a', { class: 'btn small', href: row.sourceUrl, target: '_blank', rel: 'noreferrer' }, t('daily.verifySource')) : null,
+            h('button', { class: 'btn small', onclick: function () { reviewFromRow(row) } }, t('daily.parseRow')))
+        } },
       ]
       return h('div', { class: 'panel' },
         h('h3', null, t('daily.resultTitle', { count: rows.length })),
@@ -660,6 +1053,9 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         }),
         warnings.length ? h('div', { class: 'notice warn' }, warnings.slice(0, 4).join(t('common.listSep'))) : null,
         table(columns, rows, t('daily.noRows')),
+        rows.length ? h('div', { class: 'row', style: 'margin-top:10px' },
+          h('button', { class: 'btn small primary', onclick: function () { D.suiteTab = 'match'; render() } }, t('daily.nextMatch')),
+          h('button', { class: 'btn small', onclick: function () { switchSuiteTab('review') } }, t('daily.nextParse'))) : null,
         rows.length ? h('div', { class: 'panel', style: 'margin-top:14px' },
           h('h3', null, t('daily.saveTitle')),
           h('div', { class: 'toolbar' },
@@ -720,26 +1116,31 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         { title: t('daily.projectTitle'), render: function (row) { return h('a', { class: 'link', href: '#', onclick: function (event) { event.preventDefault(); openProject(row.id) } }, row.title) } },
         { title: t('daily.progress'), render: function (row) { return (row.doneCount || 0) + ' / ' + (row.sectionCount || 0) } },
         { title: t('daily.confirmed'), render: function (row) { return row.outlineConfirmed ? t('daily.yes') : t('daily.no') } },
+        { title: t('daily.bidReviewTitle'), render: function (row) {
+          if (!row.reviewScore && row.reviewScore !== 0) return h('span', { class: 'badge gray' }, t('daily.noReview'))
+          return h('span', { class: 'badge ' + (row.reviewScore >= 80 ? 'green' : row.reviewScore >= 60 ? 'gray' : 'red') }, t('daily.score', { score: row.reviewScore }))
+        } },
         { title: t('daily.updated'), render: function (row) { return formatTime(row.updatedAt) } },
         { title: t('common.actions'), render: function (row) {
-          return h('button', { class: 'btn small danger', onclick: function () {
-            if (!window.confirm(t('daily.deleteConfirm'))) return
+          return h('button', { class: 'btn small danger', onclick: async function () {
+            if (!(await confirmDialog(t('daily.deleteConfirm'), { confirmLabel: t('common.delete') }))) return
             api('bid/project/remove', { id: row.id }).then(function () { return loadProjects() }).catch(reportError)
           } }, t('common.delete'))
         } },
       ]
       return h('div', null,
         h('div', { class: 'panel' },
-          h('h3', null, t('daily.newProject')),
-          field(t('daily.projectTitle'), 'bid-new-title', h('input', { type: 'text', id: 'bid-new-title' })),
+          h('h3', null, t('daily.stepHeading', { no: 1, title: t('daily.newProject') })),
+          D.bidPrefill ? h('div', { class: 'notice' }, t('daily.prefillHint', { title: D.bidPrefill.title }) + (D.bidPrefill.requirements ? ' ' + t('daily.prefillRequirements') : '')) : null,
+          field(t('daily.projectTitle'), 'bid-new-title', h('input', { type: 'text', id: 'bid-new-title', value: D.bidPrefill ? D.bidPrefill.title : '' })),
           field(t('daily.tenderText'), 'bid-new-text',
-            h('textarea', { id: 'bid-new-text', rows: 6, placeholder: t('daily.tenderTextHint') })),
+            h('textarea', { id: 'bid-new-text', rows: 6, placeholder: t('daily.tenderTextHint') }, D.bidPrefill ? D.bidPrefill.tenderText : '')),
           h('div', { class: 'row' },
             field(t('daily.targetMin'), 'bid-new-min', h('input', { type: 'number', id: 'bid-new-min', class: 'w-140' })),
             field(t('daily.targetMax'), 'bid-new-max', h('input', { type: 'number', id: 'bid-new-max', class: 'w-140' })),
             h('button', { class: 'btn primary', onclick: createProject }, t('daily.createProject')))),
         h('div', { class: 'panel' },
-          h('h3', null, t('daily.myProjects')),
+          h('h3', null, t('daily.stepHeading', { no: 2, title: t('daily.myProjects') })),
           table(columns, rows, t('daily.noProjects'))))
     }
 
@@ -749,11 +1150,30 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         tenderText: (document.getElementById('bid-new-text') as any).value,
         targetMin: Number((document.getElementById('bid-new-min') as any).value) || 0,
         targetMax: Number((document.getElementById('bid-new-max') as any).value) || 0,
+        requirements: D.bidPrefill ? D.bidPrefill.requirements || '' : '',
       }
       api('bid/project/create', body).then(function (project) {
+        D.bidPrefill = null
         toast(t('msg.saved'), 'ok')
         openProject(project.id)
       }).catch(reportError)
+    }
+
+    /** 把招标解析的成果带进新建标书表单：预填可编辑字段与已解析的招标要点，不直接创建项目。 */
+    function prefillBidFromReview () {
+      var project = D.reviewProject
+      if (!project) return
+      var review = project.review
+      var requirements = review
+        ? [
+          review.scoring ? '评分办法：' + review.scoring : '',
+          review.requirements && review.requirements.length
+            ? '要求清单：\n' + review.requirements.map(function (item) { return '[' + item.level + '][' + item.category + '] ' + item.text }).join('\n')
+            : '',
+        ].filter(Boolean).join('\n\n')
+        : ''
+      D.bidPrefill = { title: project.title, tenderText: project.tenderText || '', requirements: requirements }
+      switchSuiteTab('bid')
     }
 
     function bidProjectPage () {
@@ -769,14 +1189,56 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
             h('span', { class: 'pill' }, project.outlineConfirmed ? t('daily.confirmed') : t('daily.unconfirmed')))),
         notice(),
         h('div', { class: 'panel' },
-          h('h3', null, t('daily.step1')),
+          h('h3', null, t('daily.stepHeading', { no: 1, title: t('daily.step1') })),
           h('div', { class: 'row' },
             field(t('daily.targetMin'), 'bid-outline-min', h('input', { type: 'number', id: 'bid-outline-min', value: project.targetMin || '', class: 'w-140' })),
             field(t('daily.targetMax'), 'bid-outline-max', h('input', { type: 'number', id: 'bid-outline-max', value: project.targetMax || '', class: 'w-140' })),
             h('button', { class: 'btn primary', disabled: D.busy, onclick: function () { runOutline(false) } }, t('daily.readOutline')),
             h('button', { class: 'btn', disabled: D.busy, onclick: function () { runOutline(true) } }, t('daily.genOutline')))),
         project.requirements ? h('div', { class: 'panel' }, h('h3', null, t('daily.requirements')), h('div', { class: 'excerpt' }, project.requirements)) : null,
-        project.sections.length ? outlinePanel(project) : null)
+        project.sections.length ? outlinePanel(project) : null,
+        project.sections.length ? bidReviewPanel(project) : null)
+    }
+
+    /** 标书质量审查：对已生成章节做合规 / 查重 / 核对，展示得分与问题，并可导出报告。 */
+    function bidReviewPanel (project) {
+      var review = project.review
+      var columns = [
+        { title: t('daily.severity'), render: function (row) { return h('span', { class: 'badge ' + (row.severity === '致命' ? 'red' : row.severity === '严重' ? 'gray' : 'green') }, row.severity) } },
+        { title: t('daily.findingKind'), key: 'kind' },
+        { title: t('daily.findingLocation'), key: 'location' },
+        { title: t('daily.findingDetail'), key: 'detail' },
+        { title: t('daily.findingSuggestion'), key: 'suggestion' },
+      ]
+      return h('div', { class: 'panel' },
+        h('h3', null, t('daily.stepHeading', { no: 3, title: t('daily.bidReviewTitle') })),
+        h('div', { class: 'muted' }, t('daily.bidReviewHint')),
+        h('div', { class: 'row', style: 'margin-top:8px' },
+          h('button', { class: 'btn primary', disabled: D.busy, onclick: runBidReview }, D.busy ? t('common.loading') : (review ? t('daily.reanalyze') : t('daily.runBidReview'))),
+          review ? h('button', { class: 'btn', onclick: function () { window.location.href = '/api/intelligent-work/daily/download?what=bid-review&id=' + project.id + '&format=markdown' } }, t('daily.exportMd')) : null,
+          review ? h('button', { class: 'btn', onclick: function () { window.location.href = '/api/intelligent-work/daily/download?what=bid-review&id=' + project.id + '&format=word' } }, t('daily.exportWord')) : null,
+          review ? h('span', { class: 'pill' }, t('daily.score', { score: review.score })) : null),
+        review && review.dimensions && review.dimensions.length
+          ? h('div', { style: 'margin-top:8px' }, review.dimensions.map(function (item) {
+            return h('div', { class: 'muted' }, item.name + '：' + item.score + (item.note ? ' · ' + item.note : ''))
+          }))
+          : null,
+        review ? table(columns, review.issues || [], t('daily.noFindings')) : null,
+        review && review.conclusion ? h('div', { class: 'excerpt', style: 'margin-top:8px' }, review.conclusion) : null)
+    }
+
+    function runBidReview () {
+      D.busy = true
+      render()
+      api('bid/review', { id: D.project.id }).then(function (project) {
+        D.project = project
+        toast(t('daily.reviewReady'), 'ok')
+      }).catch(function (error) {
+        toast(t('common.labelValue', { label: t('common.error'), value: error && error.message ? error.message : String(error) }), 'error')
+      }).finally(function () {
+        D.busy = false
+        render()
+      })
     }
 
     function runOutline (forceGenerate) {
@@ -802,7 +1264,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
     function outlinePanel (project) {
       var locked = project.outlineConfirmed
       return h('div', { class: 'panel' },
-        h('h3', null, t('daily.step2')),
+        h('h3', null, t('daily.stepHeading', { no: 2, title: t('daily.step2') })),
         h('div', { class: 'muted' }, t('daily.outlineHint')),
         project.sections.map(function (section, index) {
           var promptValue = D.sectionPrompt[section.id] === undefined ? section.prompt : D.sectionPrompt[section.id]
@@ -893,6 +1355,290 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
 
     function downloadBid (format) {
       window.location.href = '/api/intelligent-work/daily/download?what=bid&id=' + D.project.id + '&format=' + format
+    }
+
+    /* ------------------------------------------------ 招标解析审查 */
+
+    function loadTenderReviews () {
+      return apiGet('daily/tender/reviews').then(function (rows) {
+        D.reviews = rows || []
+      }).catch(function (error) {
+        D.reviews = []
+        D.error = error && error.message ? error.message : String(error)
+      }).then(function () { render() })
+    }
+
+    function openTenderReview (id) {
+      D.page = 'tender-review'
+      D.reviewProject = null
+      D.reviewDiff = null
+      D.error = ''
+      render()
+      apiGet('daily/tender/review', { id: id }).then(function (project) {
+        D.reviewProject = project
+        render()
+      }).catch(function (error) {
+        D.error = error && error.message ? error.message : String(error)
+        render()
+      })
+    }
+
+    function tenderReviews () {
+      var rows = D.reviews || []
+      var columns = [
+        { title: t('daily.projectTitle'), render: function (row) { return h('a', { class: 'link', href: '#', onclick: function (event) { event.preventDefault(); openTenderReview(row.id) } }, row.title) } },
+        { title: t('daily.hasReview'), render: function (row) { return row.hasReview ? t('daily.yes') : t('daily.no') } },
+        { title: t('daily.requirementsTitle'), key: 'requirementCount' },
+        { title: t('daily.findingCount'), render: function (row) { return String(row.findingCount || 0) + (row.fatalCount ? '（' + t('daily.fatalCount', { count: row.fatalCount }) + '）' : '') } },
+        { title: t('daily.updated'), render: function (row) { return formatTime(row.updatedAt) } },
+        { title: t('common.actions'), render: function (row) {
+          return h('button', { class: 'btn small danger', onclick: async function () {
+            if (!(await confirmDialog(t('daily.deleteConfirm'), { confirmLabel: t('common.delete') }))) return
+            api('tender/review/remove', { id: row.id }).then(function () { return loadTenderReviews() }).catch(reportError)
+          } }, t('common.delete'))
+        } },
+      ]
+      return h('div', null,
+        h('div', { class: 'panel' },
+          h('h3', null, t('daily.stepHeading', { no: 1, title: t('daily.newTenderReview') })),
+          h('div', { class: 'muted' }, t('daily.analyzeHint')),
+          field(t('daily.projectTitle'), 'trev-new-title', h('input', { type: 'text', id: 'trev-new-title' })),
+          field(t('daily.tenderText'), 'trev-new-text',
+            h('textarea', { id: 'trev-new-text', rows: 6, placeholder: t('daily.tenderTextHint') })),
+          h('div', { class: 'row' },
+            h('button', { class: 'btn primary', onclick: createTenderReview }, t('daily.createTenderReview')))),
+        h('div', { class: 'panel' },
+          h('h3', null, t('daily.stepHeading', { no: 2, title: t('daily.myTenderReviews') })),
+          table(columns, rows, t('daily.noTenderReviews')),
+          rows.length ? h('div', { class: 'row', style: 'margin-top:10px' },
+            h('button', { class: 'btn small', onclick: function () { switchSuiteTab('bid') } }, t('daily.nextBid'))) : null))
+    }
+
+    function createTenderReview () {
+      api('tender/review/create', {
+        title: (document.getElementById('trev-new-title') as any).value,
+        tenderText: (document.getElementById('trev-new-text') as any).value,
+      }).then(function (project) {
+        toast(t('msg.saved'), 'ok')
+        openTenderReview(project.id)
+      }).catch(reportError)
+    }
+
+    function tenderReviewPage () {
+      if (!D.reviewProject) return h('div', { class: 'page' }, notice(), h('div', { class: 'panel' }, t('common.loading')))
+      var project = D.reviewProject
+      var review = project.review
+      return h('div', { class: 'page' },
+        h('section', { class: 'hero' },
+          h('h2', null, project.title),
+          h('div', { class: 'meta' },
+            h('span', { class: 'pill' }, review ? t('daily.hasReview') : t('daily.noReview')),
+            project.previousReview ? h('span', { class: 'pill' }, t('daily.hasPrevious')) : null,
+            project.model ? h('span', { class: 'pill' }, project.model) : null)),
+        notice(),
+        h('div', { class: 'panel' },
+          h('div', { class: 'row' },
+            h('button', { class: 'btn primary', disabled: D.reviewBusy, onclick: runTenderAnalyze }, D.reviewBusy ? t('common.loading') : (review ? t('daily.reanalyze') : t('daily.analyzeTender'))),
+            review && project.previousReview ? h('button', { class: 'btn', onclick: function () { loadReviewDiff(project.id) } }, t('daily.diffTitle')) : null,
+            review ? h('button', { class: 'btn', onclick: function () { window.location.href = '/api/intelligent-work/daily/download?what=tender-review&id=' + project.id + '&format=markdown' } }, t('daily.exportMd')) : null,
+            review ? h('button', { class: 'btn', onclick: function () { window.location.href = '/api/intelligent-work/daily/download?what=tender-review&id=' + project.id + '&format=word' } }, t('daily.exportWord')) : null)),
+        D.reviewDiff ? reviewDiffView(D.reviewDiff) : null,
+        review ? tenderReviewResult(review) : h('div', { class: 'panel' }, h('div', { class: 'muted' }, t('daily.analyzeHint'))))
+    }
+
+    function loadReviewDiff (id) {
+      apiGet('daily/tender/review/diff', { id: id }).then(function (diff) {
+        D.reviewDiff = diff
+        render()
+      }).catch(reportError)
+    }
+
+    /** 解析前后对比：只显示有变化的项，没有变化就明确说没有。 */
+    function reviewDiffView (diff) {
+      function list (title, delta) {
+        if (!delta.added.length && !delta.removed.length) return null
+        return h('div', { style: 'margin-top:8px' },
+          h('div', { class: 'badge gray' }, title),
+          delta.added.map(function (item) { return h('div', { class: 'muted' }, '+ ' + item) }),
+          delta.removed.map(function (item) { return h('div', { class: 'muted' }, '− ' + item) }))
+      }
+      var blocks = [
+        list(t('daily.diffRequirements'), diff.requirements),
+        list(t('daily.diffFindings'), diff.findings),
+        diff.scoringChanged ? h('div', { class: 'muted', style: 'margin-top:8px' }, '± ' + t('daily.scoringTitle')) : null,
+        diff.timelineChanged ? h('div', { class: 'muted', style: 'margin-top:8px' }, '± ' + t('daily.timelineTitle')) : null,
+      ].filter(Boolean)
+      return h('div', { class: 'panel' },
+        h('div', { class: 'row-between' },
+          h('h3', { style: 'margin:0' }, t('daily.diffTitle')),
+          h('button', { class: 'btn small ghost', onclick: function () { D.reviewDiff = null; render() } }, t('common.close'))),
+        blocks.length ? blocks : h('div', { class: 'muted' }, t('daily.diffNone')))
+    }
+
+    function runTenderAnalyze () {
+      D.reviewBusy = true
+      render()
+      api('tender/review/analyze', { id: D.reviewProject.id }).then(function (project) {
+        D.reviewProject = project
+        toast(t('daily.reviewReady'), 'ok')
+      }).catch(function (error) {
+        toast(t('common.labelValue', { label: t('common.error'), value: error && error.message ? error.message : String(error) }), 'error')
+      }).finally(function () {
+        D.reviewBusy = false
+        render()
+      })
+    }
+
+    function tenderReviewResult (review) {
+      var basics = Object.keys(review.basics || {}).map(function (key) {
+        return h('div', { class: 'muted' }, key + '：' + review.basics[key])
+      })
+      var groups = {}
+      ;(review.requirements || []).forEach(function (item) {
+        (groups[item.category] = groups[item.category] || []).push(item)
+      })
+      var columns = [
+        { title: t('daily.severity'), render: function (row) { return h('span', { class: 'badge ' + (row.severity === '致命' ? 'red' : row.severity === '严重' ? 'gray' : 'green') }, row.severity) } },
+        { title: t('daily.findingKind'), key: 'kind' },
+        { title: t('daily.findingLocation'), key: 'location' },
+        { title: t('daily.findingDetail'), key: 'detail' },
+        { title: t('daily.findingSuggestion'), key: 'suggestion' },
+      ]
+      return h('div', null,
+        h('div', { class: 'panel' },
+          h('h3', null, t('daily.stepHeading', { no: 1, title: t('daily.basicInfo') })),
+          basics.length ? basics : h('div', { class: 'muted' }, t('common.none'))),
+        h('div', { class: 'panel' },
+          h('h3', null, t('daily.stepHeading', { no: 2, title: t('daily.scoringTitle') })),
+          h('div', { class: 'excerpt' }, review.scoring || t('common.none')),
+          h('h3', { style: 'margin-top:12px' }, t('daily.timelineTitle')),
+          h('div', { class: 'excerpt' }, review.timeline || t('common.none'))),
+        h('div', { class: 'panel' },
+          h('h3', null, t('daily.stepHeading', { no: 3, title: t('daily.requirementsTitle') })),
+          Object.keys(groups).length
+            ? Object.keys(groups).map(function (category) {
+              return h('div', { style: 'margin-top:8px' },
+                h('div', { class: 'badge gray' }, category),
+                groups[category].map(function (item) { return h('div', { class: 'muted' }, '[' + item.level + '] ' + item.text) }))
+            })
+            : h('div', { class: 'muted' }, t('common.none'))),
+        h('div', { class: 'panel' },
+          h('h3', null, t('daily.stepHeading', { no: 4, title: t('daily.findingsTitle') })),
+          table(columns, review.findings || [], t('daily.noFindings'))),
+        h('div', { class: 'panel' },
+          h('h3', null, t('daily.stepHeading', { no: 5, title: t('daily.conclusionTitle') })),
+          h('div', { class: 'excerpt' }, review.conclusion || t('common.none')),
+          h('div', { class: 'row', style: 'margin-top:10px' },
+            h('button', { class: 'btn small primary', onclick: prefillBidFromReview }, t('daily.nextBid')))))
+    }
+
+    /* ------------------------------------------------ 标讯订阅与日报 */
+
+    function loadSubscriptions () {
+      return apiGet('daily/tender/subscriptions').then(function (rows) {
+        D.subscriptions = rows || []
+      }).catch(function (error) {
+        D.subscriptions = []
+        D.error = error && error.message ? error.message : String(error)
+      }).then(function () { render() })
+    }
+
+    function subscriptionsPage () {
+      var rows = Array.isArray(D.subscriptions) ? D.subscriptions : []
+      var columns = [
+        { title: t('daily.subName'), key: 'name' },
+        { title: t('daily.keyword'), key: 'keyword' },
+        { title: t('daily.colRegion'), key: 'region' },
+        { title: t('daily.subLastRun'), render: function (row) { return (row.lastRunAt ? formatTime(row.lastRunAt) : t('common.none')) + ' · ' + (row.lastCount || 0) } },
+        { title: t('daily.subCron'), render: function (row) { return (row.cron || t('common.none')) + (row.jobId ? ' · ' + t('daily.subAttached') : '') } },
+        { title: t('daily.subEnabled'), render: function (row) {
+          return h('input', { type: 'checkbox', checked: row.enabled, 'aria-label': t('daily.subEnabled'), onchange: function (event) { toggleSubscription(row, event.target.checked) } })
+        } },
+        { title: t('common.actions'), render: function (row) {
+          return h('div', { class: 'row' },
+            h('button', { class: 'btn small primary', disabled: D.briefingBusy, onclick: function () { runSubscription(row.id) } }, t('daily.subRun')),
+            row.cron ? h('button', { class: 'btn small', onclick: function () { scheduleSubscription(row.id) } }, t('daily.subSchedule')) : null,
+            h('button', { class: 'btn small danger', onclick: async function () {
+              if (!(await confirmDialog(t('daily.deleteConfirm'), { confirmLabel: t('common.delete') }))) return
+              api('tender/subscription/remove', { id: row.id }).then(function () { return loadSubscriptions() }).catch(reportError)
+            } }, t('common.delete')))
+        } },
+      ]
+      return h('div', null,
+        h('div', { class: 'panel' },
+          h('h3', null, t('daily.stepHeading', { no: 1, title: t('daily.subNew') })),
+          h('div', { class: 'muted' }, t('daily.subHint')),
+          h('div', { class: 'row' },
+            field(t('daily.subName'), 'sub-name', h('input', { type: 'text', id: 'sub-name', value: D.keyword || '' })),
+            field(t('daily.keyword'), 'sub-keyword', h('input', { type: 'search', id: 'sub-keyword', value: D.keyword || '' })),
+            field(t('daily.colRegion'), 'sub-region', h('input', { type: 'text', id: 'sub-region', value: D.region || '' }))),
+          h('div', { class: 'row' },
+            field(t('daily.days'), 'sub-days', h('input', { type: 'number', id: 'sub-days', value: D.days || '', class: 'w-110' })),
+            field(t('daily.minBudget'), 'sub-min', h('input', { type: 'number', id: 'sub-min', class: 'w-140' })),
+            field(t('daily.subCron'), 'sub-cron', h('input', { type: 'text', id: 'sub-cron', placeholder: '0 9 * * *' })),
+            h('button', { class: 'btn primary', onclick: saveSubscription }, t('daily.subSave')))),
+        h('div', { class: 'panel' },
+          h('h3', null, t('daily.stepHeading', { no: 2, title: t('daily.subMine') })),
+          table(columns, rows, t('daily.subEmpty')),
+          D.briefing ? h('div', { class: 'panel', style: 'margin-top:12px' },
+            h('div', { class: 'row-between' },
+              h('h3', { style: 'margin:0' }, t('daily.subBriefing')),
+              h('button', { class: 'btn small', onclick: function () { copyText(D.briefing.briefing) } }, t('daily.copyBriefing'))),
+            h('div', { class: 'excerpt', style: 'max-height:320px;margin-top:8px' }, D.briefing.briefing)) : null))
+    }
+
+    function saveSubscription () {
+      api('tender/subscription/save', {
+        name: (document.getElementById('sub-name') as any).value,
+        keyword: (document.getElementById('sub-keyword') as any).value,
+        region: (document.getElementById('sub-region') as any).value,
+        days: Number((document.getElementById('sub-days') as any).value) || 0,
+        minBudget: Number((document.getElementById('sub-min') as any).value) || 0,
+        cron: (document.getElementById('sub-cron') as any).value,
+        sources: D.picked,
+      }).then(function () { toast(t('msg.saved'), 'ok'); return loadSubscriptions() }).catch(reportError)
+    }
+
+    function runSubscription (id) {
+      D.briefingBusy = true
+      render()
+      api('tender/subscription/run', { id: id }).then(function (result) {
+        D.briefing = result
+        toast(t('daily.subBriefingReady', { count: (result.rows || []).length }), 'ok')
+        return loadSubscriptions()
+      }).catch(reportError).finally(function () {
+        D.briefingBusy = false
+        render()
+      })
+    }
+
+    function scheduleSubscription (id) {
+      api('tender/subscription/schedule', { id: id }).then(function (result) {
+        toast(t('daily.subScheduled', { id: result.jobId }), 'ok')
+        return loadSubscriptions()
+      }).catch(reportError)
+    }
+
+    function toggleSubscription (row, enabled) {
+      api('tender/subscription/save', { id: row.id, keyword: row.keyword, name: row.name, region: row.region, days: row.days, minBudget: row.minBudget, cron: row.cron, sources: row.sources, enabled: enabled })
+        .then(function () { return loadSubscriptions() })
+        .catch(reportError)
+    }
+
+    /** 复制文本到剪贴板：优先 clipboard API，旧环境退回临时 textarea。 */
+    function copyText (value) {
+      var text = String(value || '')
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(function () { toast(t('common.copied'), 'ok') }).catch(function () { fallback() })
+      } else fallback()
+      function fallback () {
+        var area = document.createElement('textarea')
+        area.value = text
+        document.body.appendChild(area)
+        area.select()
+        try { document.execCommand('copy'); toast(t('common.copied'), 'ok') } catch { toast(t('common.error'), 'error') }
+        document.body.removeChild(area)
+      }
     }
 
     /* ------------------------------------------------ AI 科研 */
@@ -1033,8 +1779,8 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
           field(t('daily.researchSeed'), 'research-edit-seed', h('textarea', { id: 'research-edit-seed', rows: 4 }, project.seed || ''), { full: true })),
         h('div', { class: 'toolbar' },
           h('button', { class: 'btn primary', disabled: D.researchBusy, onclick: function () { saveResearchProject(project.id) } }, t('common.save')),
-          h('button', { class: 'btn danger', disabled: D.researchBusy, onclick: function () {
-            if (!window.confirm(t('daily.researchDeleteConfirm'))) return
+          h('button', { class: 'btn danger', disabled: D.researchBusy, onclick: async function () {
+            if (!(await confirmDialog(t('daily.researchDeleteConfirm'), { confirmLabel: t('common.delete') }))) return
             researchRun(api('research/project/remove', { id: project.id })).then(function () { go('research') })
           } }, t('common.delete'))))
     }
@@ -1375,6 +2121,387 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       }).then(function () { render() })
     }
 
+    /* ------------------------------------------------ 随手记 */
+
+    /** 拉取随手记列表；筛选条件交给后端前先清空旧数据，避免闪出过期结果。 */
+    function loadMemos () {
+      return apiGet('memos/state').then(function (state) {
+        D.memoState = state || { memos: [], tags: [], total: 0, archived: 0 }
+        render()
+      }).catch(function (error) {
+        D.error = error && error.message ? error.message : String(error)
+        render()
+      })
+    }
+
+    /** 保存（新建或更新）：成功后回到列表并刷新；失败保留草稿与错误提示。 */
+    function saveMemo (draft) {
+      var body: any = { content: draft.content, visibility: draft.visibility }
+      if (draft.id) {
+        body.id = draft.id
+        body.pinned = draft.pinned
+        body.archived = draft.archived
+        body.attachmentIds = draft.attachments.map(function (file) { return file.id })
+        api('memos/update', body).then(closeMemoDraft).catch(function (error) { toast(error && error.message ? error.message : String(error), 'error') })
+      } else {
+        body.pinned = draft.pinned
+        body.attachmentIds = draft.attachments.map(function (file) { return file.id })
+        api('memos/create', body).then(closeMemoDraft).catch(function (error) { toast(error && error.message ? error.message : String(error), 'error') })
+      }
+    }
+
+    function closeMemoDraft () {
+      D.memoDraft = null
+      void loadMemos()
+    }
+
+    function startMemo (memo?) {
+      D.memoDraft = memo
+        ? { id: memo.id, content: memo.content, visibility: memo.visibility, pinned: memo.pinned, archived: memo.archived, attachments: (memo.attachments || []).slice() }
+        : { id: 0, content: '', visibility: 'PRIVATE', pinned: false, archived: false, attachments: [] }
+      render()
+    }
+
+    /** 附件：读成本地文件再转 base64 上传，成功后把返回的附件记录挂到草稿上。 */
+    function addMemoAttachment (draft) {
+      var input = document.createElement('input')
+      input.type = 'file'
+      input.multiple = true
+      input.onchange = function () {
+        var files = Array.prototype.slice.call(input.files || [])
+        files.reduce(function (chain, file) {
+          return chain.then(function () {
+            return new Promise(function (resolve) {
+              var reader = new FileReader()
+              reader.onload = function () {
+                var dataUrl = String(reader.result || '')
+                api('memos/attachment/add', { name: file.name, mime: file.type, base64: dataUrl }).then(function (attachment) {
+                  draft.attachments = draft.attachments.concat([attachment]).slice(0, 20)
+                  render()
+                }).catch(function (error) { toast(error && error.message ? error.message : String(error), 'error') }).then(resolve)
+              }
+              reader.readAsDataURL(file)
+            })
+          })
+        }, Promise.resolve())
+      }
+      input.click()
+    }
+
+    function memoDraftPage () {
+      var draft = D.memoDraft
+      var area = h('textarea', {
+        id: 'memo-content', rows: 8, placeholder: t('daily.memoPlaceholder'), class: 'grow-input',
+        oninput: function (event) { draft.content = event.target.value },
+      })
+      area.value = draft.content || ''
+      return h('div', { class: 'page' },
+        h('section', { class: 'hero' }, h('h2', null, draft.id ? t('daily.memoEdit') : t('daily.memoNew')), h('p', null, t('daily.memoHint'))),
+        h('div', { class: 'panel' },
+          h('div', { class: 'field full' }, h('label', { for: 'memo-content' }, t('daily.memoContent')), area),
+          draft.attachments.length
+            ? h('div', { class: 'asset-list' }, draft.attachments.map(function (file) {
+              return h('span', { class: 'chip', title: file.name }, file.name + ' (' + Math.round((file.size || 0) / 1024) + ' KB)')
+            }))
+            : null,
+          h('div', { class: 'toolbar' },
+            h('button', { class: 'btn', onclick: function () { addMemoAttachment(draft) } }, t('daily.memoAttach')),
+            h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: draft.pinned, onchange: function (event) { draft.pinned = event.target.checked } }), t('daily.memoPin')),
+            draft.id ? h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: draft.archived, onchange: function (event) { draft.archived = event.target.checked } }), t('daily.memoArchive')) : null,
+            h('select', { onchange: function (event) { draft.visibility = event.target.value }, 'aria-label': t('daily.memoVisibility') },
+              [['PRIVATE', t('daily.memoPrivate')], ['PROTECTED', t('daily.memoProtected')], ['PUBLIC', t('daily.memoPublic')]].map(function (item) {
+                return h('option', { value: item[0], selected: draft.visibility === item[0] }, item[1])
+              }))),
+          h('div', { class: 'toolbar' },
+            h('button', { class: 'btn primary', onclick: function () { saveMemo(draft) } }, t('daily.memoSave')),
+            h('button', { class: 'btn', onclick: function () { D.memoDraft = null; render() } }, t('common.cancel')))),
+      )
+    }
+
+    function memosPage () {
+      if (D.memoDraft) return memoDraftPage()
+      var state = D.memoState || { memos: [], tags: [], total: 0, archived: 0 }
+      var keyword = D.memoKeyword.trim().toLowerCase()
+      var memos = (state.memos || []).filter(function (memo) {
+        if (D.memoArchived ? !memo.archived : memo.archived) return false
+        if (D.memoTag && (memo.tags || []).indexOf(D.memoTag) < 0) return false
+        return !keyword || String(memo.content || '').toLowerCase().indexOf(keyword) >= 0
+      }).sort(function (left, right) { return (right.pinned ? 1 : 0) - (left.pinned ? 1 : 0) })
+      return h('div', { class: 'page' },
+        h('section', { class: 'hero' },
+          h('div', { class: 'asset-hero-head' }, h('h2', null, t('daily.memoTitle'))),
+          h('p', null, t('daily.memoDesc'))),
+        notice(),
+        h('div', { class: 'toolbar' },
+          h('input', { type: 'search', placeholder: t('daily.memoSearch'), value: D.memoKeyword, class: 'grow-input', onchange: function (event) { D.memoKeyword = event.target.value; render() } }),
+          h('button', { class: 'btn primary', onclick: function () { startMemo() } }, t('daily.memoNew')),
+          h('button', { class: 'btn' + (D.memoArchived ? ' primary' : ''), onclick: function () { D.memoArchived = !D.memoArchived; render() } }, t('daily.memoArchivedTab') + (state.archived ? ' (' + state.archived + ')' : ''))),
+        (state.tags || []).length
+          ? h('div', { class: 'toolbar' }, h('button', { class: 'btn small' + (D.memoTag ? '' : ' primary'), onclick: function () { D.memoTag = ''; render() } }, t('daily.memoAllTags')),
+            state.tags.map(function (entry) {
+              return h('button', { class: 'btn small' + (D.memoTag === entry.tag ? ' primary' : ''), onclick: function () { D.memoTag = D.memoTag === entry.tag ? '' : entry.tag; render() } }, '#' + entry.tag + ' ' + entry.count)
+            }))
+          : null,
+        memos.length
+          ? h('div', { class: 'memo-list' }, memos.map(function (memo) {
+            return h('article', { class: 'panel memo-card' },
+              h('div', { class: 'row-between' },
+                h('div', { class: 'muted' }, '#' + memo.id + ' · ' + memo.name + ' · ' + memo.createdAt.slice(0, 16).replace('T', ' ') + (memo.pinned ? ' · ' + t('daily.memoPinned') : '') + (memo.archived ? ' · ' + t('daily.memoArchived') : '')),
+                h('div', { class: 'toolbar' },
+                  h('button', { class: 'btn small', onclick: function () { startMemo(memo) } }, t('common.edit')),
+                  h('button', { class: 'btn small', onclick: function () {
+                    api('memos/update', { id: memo.id, pinned: !memo.pinned }).then(loadMemos).catch(function (error) { toast(String(error && error.message || error), 'error') })
+                  } }, memo.pinned ? t('daily.memoUnpin') : t('daily.memoPin')),
+                  h('button', { class: 'btn small', onclick: function () {
+                    api('memos/update', { id: memo.id, archived: !memo.archived }).then(loadMemos).catch(function (error) { toast(String(error && error.message || error), 'error') })
+                  } }, memo.archived ? t('daily.memoUnarchive') : t('daily.memoArchive')),
+                  h('button', { class: 'btn small danger', onclick: async function () {
+                    if (!(await confirmDialog(t('daily.memoRemoveConfirm', { id: memo.id }), { confirmLabel: t('common.delete') }))) return
+                    api('memos/remove', { id: memo.id }).then(loadMemos).catch(function (error) { toast(String(error && error.message || error), 'error') })
+                  } }, t('common.delete')))),
+              h('div', { class: 'memo-content' }, memo.content),
+              (memo.tags || []).length ? h('div', { class: 'muted' }, memo.tags.map(function (tag) { return '#' + tag }).join(' ')) : null,
+              (memo.attachments || []).length
+                ? h('div', { class: 'asset-list' }, memo.attachments.map(function (file) { return h('a', { class: 'chip', href: file.url, target: '_blank', rel: 'noreferrer' }, file.name) }))
+                : null,
+              (memo.reactions || []).length
+                ? h('div', { class: 'toolbar' }, memo.reactions.map(function (reaction) {
+                  return h('button', { class: 'btn small' + (reaction.reacted ? ' primary' : ''), onclick: function () {
+                    api('memos/reaction', { id: memo.id, emoji: reaction.emoji }).then(loadMemos).catch(function (error) { toast(String(error && error.message || error), 'error') })
+                  } }, reaction.emoji + ' ' + reaction.count)
+                }))
+                : null,
+              h('div', { class: 'toolbar' }, ['👍', '❤️', '🎉'].map(function (emoji) {
+                return h('button', { class: 'btn small ghost', 'aria-label': emoji, onclick: function () {
+                  api('memos/reaction', { id: memo.id, emoji: emoji }).then(loadMemos).catch(function (error) { toast(String(error && error.message || error), 'error') })
+                } }, emoji)
+              })))
+          }))
+          : emptyState(D.memoArchived ? t('daily.memoArchivedEmpty') : t('daily.memoEmpty'), {
+            desc: t('daily.memoEmptyDesc'),
+            actions: [h('button', { class: 'btn primary', onclick: function () { startMemo() } }, t('daily.memoNew'))],
+          }),
+      )
+    }
+
+    /* ------------------------------------------------ 演示画布 */
+
+    function loadPresentations () {
+      return apiGet('presentation/list').then(function (decks) {
+        D.presDecks = decks || []
+        render()
+      }).catch(function (error) {
+        D.error = error && error.message ? error.message : String(error)
+        render()
+      })
+    }
+
+    function openPresentation (id) {
+      if (!id) { D.presDeck = null; render(); return }
+      apiGet('presentation/get', { id: id }).then(function (deck) {
+        D.presDeck = deck || null
+        D.presFrameDraft = null
+        render()
+      }).catch(function (error) {
+        D.error = error && error.message ? error.message : String(error)
+        render()
+      })
+    }
+
+    /** 演示画布放映/预览地址：直接打开后端返回的自包含 HTML。 */
+    function presentationUrl (id, frameId?) {
+      return '/api/intelligent-work/daily/presentation/present?id=' + encodeURIComponent(String(id)) + (frameId ? '&frame=' + encodeURIComponent(frameId) : '')
+    }
+
+    /** 帧来源的简短描述：类型 + 关键定位字段。 */
+    function frameSourceLabel (source) {
+      if (!source) return t('common.none')
+      if (source.kind === 'ppt-slide') return t('daily.presSrcPpt') + ' #' + source.deckId + '/' + source.slideId
+      if (source.kind === 'table-view') return t('daily.presSrcTable') + ' #' + source.tableId
+      if (source.kind === 'markdown') return t('daily.presSrcMarkdown') + ' · ' + String(source.markdown || '').slice(0, 24)
+      if (source.kind === 'html') return t('daily.presSrcHtml') + ' ' + source.prototypeId + (source.pageId ? '/' + source.pageId : '')
+      if (source.kind === 'mindmap') return t('daily.presSrcMindmap') + ' ' + source.mindmapId
+      if (source.kind === 'embed') return t('daily.presSrcEmbed') + ' ' + source.url
+      return t('common.none')
+    }
+
+    /** 弹层里编辑一帧：来源类型 + 对应定位字段 + 版式/隐藏。 */
+    function openFrameDraft (frame?) {
+      D.presFrameDraft = frame
+        ? JSON.parse(JSON.stringify(frame))
+        : { id: '', title: '', source: { kind: 'markdown', markdown: '' }, layout: 'full', hidden: false }
+      render()
+    }
+
+    function frameSourceFields (draft) {
+      var kindSelect = h('select', { id: 'pf-kind', onchange: function (event) {
+        var kind = event.target.value
+        draft.source = kind === 'ppt-slide' ? { kind: 'ppt-slide', deckId: 0, slideId: '' }
+          : kind === 'table-view' ? { kind: 'table-view', tableId: 0 }
+            : kind === 'html' ? { kind: 'html', prototypeId: '' }
+              : kind === 'mindmap' ? { kind: 'mindmap', mindmapId: '' }
+                : kind === 'embed' ? { kind: 'embed', url: '' }
+                  : { kind: 'markdown', markdown: '' }
+        render()
+      } }, [
+        ['markdown', t('daily.presSrcMarkdown')],
+        ['ppt-slide', t('daily.presSrcPpt')],
+        ['table-view', t('daily.presSrcTable')],
+        ['html', t('daily.presSrcHtml')],
+        ['mindmap', t('daily.presSrcMindmap')],
+        ['embed', t('daily.presSrcEmbed')],
+      ].map(function (item) { return h('option', { value: item[0], selected: draft.source.kind === item[0] }, item[1]) }))
+      var fields: any[] = [field(t('daily.presFrameSource'), 'pf-kind', kindSelect)]
+      var text = function (label, id, value, apply, placeholder?) {
+        var input = h('input', { type: 'text', id: id, placeholder: placeholder || '' })
+        input.value = value === undefined || value === null ? '' : String(value)
+        input.addEventListener('input', function () { apply(input.value) })
+        return field(label, id, input)
+      }
+      var source = draft.source
+      if (source.kind === 'markdown') {
+        var area = h('textarea', { id: 'pf-md', rows: 5, placeholder: '# 标题' })
+        area.value = source.markdown || ''
+        area.addEventListener('input', function () { source.markdown = area.value })
+        fields.push(field(t('daily.presMarkdown'), 'pf-md', area, { full: true }))
+      } else if (source.kind === 'ppt-slide') {
+        fields.push(text(t('daily.presDeckId'), 'pf-deck', source.deckId, function (value) { source.deckId = Number(value) || 0 }))
+        fields.push(text(t('daily.presSlideId'), 'pf-slide', source.slideId, function (value) { source.slideId = value }))
+      } else if (source.kind === 'table-view') {
+        fields.push(text(t('daily.presTableId'), 'pf-table', source.tableId, function (value) { source.tableId = Number(value) || 0 }))
+      } else if (source.kind === 'html') {
+        fields.push(text(t('daily.presProtoId'), 'pf-proto', source.prototypeId, function (value) { source.prototypeId = value }))
+        fields.push(text(t('daily.presPageId'), 'pf-page', source.pageId, function (value) { source.pageId = value }, '（可选）'))
+      } else if (source.kind === 'mindmap') {
+        fields.push(text(t('daily.presMindmapId'), 'pf-map', source.mindmapId, function (value) { source.mindmapId = value }))
+      } else if (source.kind === 'embed') {
+        fields.push(text(t('daily.presEmbedUrl'), 'pf-url', source.url, function (value) { source.url = value }, 'https://'))
+      }
+      return fields
+    }
+
+    function saveFrameDraft (deck) {
+      var draft = D.presFrameDraft
+      if (!draft) return
+      var source = draft.source || {}
+      var missing = source.kind === 'markdown' ? !String(source.markdown || '').trim()
+        : source.kind === 'ppt-slide' ? !source.deckId || !source.slideId
+          : source.kind === 'table-view' ? !source.tableId
+            : source.kind === 'html' ? !source.prototypeId
+              : source.kind === 'mindmap' ? !source.mindmapId
+                : !String(source.url || '').trim()
+      if (missing) { toast(t('daily.presSourceRequired'), 'error'); return }
+      var request = draft.id
+        ? api('presentation/frame/update', { id: deck.id, frameId: draft.id, patch: { title: draft.title, source: source, layout: draft.layout, hidden: !!draft.hidden } })
+        : api('presentation/frame/add', { id: deck.id, frame: { source: source, title: draft.title, layout: draft.layout, hidden: !!draft.hidden } })
+      request.then(function () {
+        D.presFrameDraft = null
+        openPresentation(deck.id)
+        toast(t('msg.saved'), 'ok')
+      }).catch(function (error) { toast(error && error.message ? error.message : String(error), 'error') })
+    }
+
+    function presentationList () {
+      var rows = D.presDecks || []
+      var title = h('input', { type: 'text', id: 'pres-new-title', placeholder: t('daily.presTitlePlaceholder'), 'aria-label': t('daily.presTitle') })
+      return h('div', { class: 'panel' },
+        h('div', { class: 'toolbar' },
+          title,
+          h('button', { class: 'btn primary', onclick: function () {
+            api('presentation/create', { title: title.value || '' }).then(function (deck) {
+              toast(t('msg.saved'), 'ok')
+              openPresentation(deck && deck.id)
+            }).catch(reportError)
+          } }, t('daily.presNew'))),
+        table([
+          { title: t('daily.presTitle'), render: function (row) {
+            return h('a', { class: 'link', href: '#', onclick: function (event) { event.preventDefault(); openPresentation(row.id) } }, row.title || ('#' + row.id))
+          } },
+          { title: t('daily.presFrames'), render: function (row) { return String(row.frameCount || 0) } },
+          { title: t('daily.updated'), render: function (row) { return formatTime(row.updatedAt) } },
+          { title: t('common.actions'), render: function (row) {
+            return h('span', null,
+              h('button', { class: 'btn small', onclick: function () { openPresentation(row.id) } }, t('common.edit')),
+              h('button', { class: 'btn small danger', onclick: async function () {
+                if (!(await confirmDialog(t('daily.presRemoveConfirm', { title: row.title || ('#' + row.id) }), { confirmLabel: t('common.delete') }))) return
+                api('presentation/remove', { id: row.id }).then(loadPresentations).catch(reportError)
+              } }, t('common.delete')))
+          } },
+        ], rows, t('daily.presEmpty')))
+    }
+
+    function presentationDetail (deck) {
+      if (D.presFrameDraft) return frameDraftPanel(deck)
+      var frames = (deck.frames || []).slice().sort(function (left, right) { return (left.order || 0) - (right.order || 0) })
+      var outline = h('textarea', { id: 'pres-outline', rows: 6, placeholder: '## 第一页\n- 要点\n## 第二页\n- 要点' })
+      return h('div', { class: 'panel' },
+        h('div', { class: 'toolbar' },
+          h('button', { class: 'btn', onclick: function () { D.presDeck = null; render(); void loadPresentations() } }, t('daily.presBackToList')),
+          h('h3', { style: 'margin:0' }, deck.title || ('#' + deck.id)),
+          h('div', { class: 'spacer' }),
+          h('a', { class: 'btn', href: presentationUrl(deck.id), target: '_blank', rel: 'noreferrer' }, t('daily.presPlay')),
+          h('button', { class: 'btn', onclick: function () { openFrameDraft() } }, t('daily.presAddFrame'))),
+        frames.length
+          ? h('div', { class: 'pres-frame-list' }, frames.map(function (frame) {
+            return h('div', { class: 'row-between pres-frame-row' },
+              h('div', null,
+                h('strong', null, frame.title || frame.id),
+                h('div', { class: 'muted' }, frameSourceLabel(frame.source) + ' · ' + t('daily.presLayout') + '：' + String(frame.layout || 'full') + (frame.hidden ? ' · ' + t('daily.presHidden') : ''))),
+              h('div', { class: 'toolbar' },
+                h('a', { class: 'btn small', href: presentationUrl(deck.id, frame.id), target: '_blank', rel: 'noreferrer' }, t('daily.presPreview')),
+                h('button', { class: 'btn small', onclick: function () { api('presentation/frame/move', { id: deck.id, frameId: frame.id, direction: 'up' }).then(function () { openPresentation(deck.id) }).catch(reportError) } }, '↑'),
+                h('button', { class: 'btn small', onclick: function () { api('presentation/frame/move', { id: deck.id, frameId: frame.id, direction: 'down' }).then(function () { openPresentation(deck.id) }).catch(reportError) } }, '↓'),
+                h('button', { class: 'btn small', onclick: function () { openFrameDraft(frame) } }, t('common.edit')),
+                h('button', { class: 'btn small danger', onclick: async function () {
+                  if (!(await confirmDialog(t('daily.presFrameRemoveConfirm'), { confirmLabel: t('common.delete') }))) return
+                  api('presentation/frame/remove', { id: deck.id, frameId: frame.id }).then(function () { openPresentation(deck.id) }).catch(reportError)
+                } }, t('common.delete'))))
+          }))
+          : h('div', { class: 'empty-state' }, h('p', { class: 'muted' }, t('daily.presNoFrames'))),
+        h('div', { class: 'pres-outline-box' },
+          h('h4', null, t('daily.presFromOutline')),
+          h('p', { class: 'muted' }, t('daily.presFromOutlineHint')),
+          outline,
+          h('div', { class: 'toolbar' },
+            h('label', { class: 'check' }, h('input', { type: 'checkbox', id: 'pres-outline-replace' }), t('daily.presOutlineReplace')),
+            h('button', { class: 'btn primary', onclick: function () {
+              var text = outline.value.trim()
+              if (!text) { toast(t('daily.presOutlineRequired'), 'error'); return }
+              var replace = (document.getElementById('pres-outline-replace') as HTMLInputElement | null)?.checked === true
+              api('presentation/from-outline', { id: deck.id, outline: text, replace: replace }).then(function () {
+                openPresentation(deck.id)
+                toast(t('msg.saved'), 'ok')
+              }).catch(reportError)
+            } }, t('daily.presGenerateFrame')))))
+    }
+
+    function frameDraftPanel (deck) {
+      var draft = D.presFrameDraft
+      var titleInput = h('input', { type: 'text', id: 'pf-title', placeholder: t('daily.presFrameTitle') })
+      titleInput.value = draft.title || ''
+      titleInput.addEventListener('input', function () { draft.title = titleInput.value })
+      return h('div', { class: 'panel' },
+        h('div', { class: 'toolbar' },
+          h('button', { class: 'btn', onclick: function () { D.presFrameDraft = null; render() } }, t('common.cancel')),
+          h('h3', { style: 'margin:0' }, draft.id ? t('daily.presEditFrame') : t('daily.presAddFrame'))),
+        h('div', { class: 'form-grid' },
+          field(t('daily.presFrameTitle'), 'pf-title', titleInput),
+          field(t('daily.presLayout'), 'pf-layout', h('select', { id: 'pf-layout', onchange: function (event) { draft.layout = event.target.value } },
+            ['full', 'left', 'right', 'top', 'bottom', 'center'].map(function (layout) { return h('option', { value: layout, selected: draft.layout === layout }, layout) }))),
+          h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!draft.hidden, onchange: function (event) { draft.hidden = event.target.checked } }), t('daily.presHidden')),
+          frameSourceFields(draft)),
+        h('div', { class: 'toolbar' }, h('button', { class: 'btn primary', onclick: function () { saveFrameDraft(deck) } }, t('common.save'))))
+    }
+
+    function presentationsPage () {
+      return h('div', { class: 'page' },
+        h('section', { class: 'hero' },
+          h('h2', null, t('daily.presTitle')),
+          h('p', null, t('daily.presDesc'))),
+        notice(),
+        D.presDeck ? presentationDetail(D.presDeck) : presentationList())
+    }
+
     function tablesPage () {
       var connected = !!(D.account && D.account.connected)
       var tabs = [['cloud', t('daily.tabCloud')], ['local', t('daily.tabLocal')]]
@@ -1502,8 +2629,8 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       })
     }
 
-    function removeRow (rowId) {
-      if (!window.confirm(t('daily.rowDeleteConfirm'))) return
+    async function removeRow (rowId) {
+      if (!(await confirmDialog(t('daily.rowDeleteConfirm'), { confirmLabel: t('common.delete') }))) return
       var action = D.tableTab === 'cloud' ? 'table/cloud/row/remove' : 'table/local/row/remove'
       api(action, { id: D.tableId, rowId: rowId }).then(function () { return loadRows() }).catch(reportError)
     }
@@ -1581,6 +2708,51 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       })
     }
 
+    /** 给页面加拖放：拖入文件时调用 onFiles，并在拖动期间标出高亮。 */
+    function dropTarget (element, onFiles) {
+      element.addEventListener('dragover', function (event) {
+        event.preventDefault()
+        element.classList.add('drop-active')
+      })
+      element.addEventListener('dragleave', function (event) {
+        // 子元素间移动也会触发 dragleave：只有真正离开时才取消高亮。
+        if (event.relatedTarget && element.contains(event.relatedTarget)) return
+        element.classList.remove('drop-active')
+      })
+      element.addEventListener('drop', function (event) {
+        event.preventDefault()
+        element.classList.remove('drop-active')
+        if (event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files.length) onFiles(event.dataTransfer.files)
+      })
+      return element
+    }
+
+    /** 目标格式下拉的选项：保留当前值，即使它不在候选里。 */    function targetOptionsFor (current) {
+      var targets = convertTargets()
+      var options = targets.map(function (ext) { return h('option', { value: ext, selected: current === ext }, ext.toUpperCase()) })
+      if (current && targets.indexOf(current) < 0) options.unshift(h('option', { value: current, selected: true }, current.toUpperCase()))
+      if (!current) options.unshift(h('option', { value: '', selected: true }, t('daily.convertPickTarget')))
+      return options
+    }
+
+    /** 失败项重试：重置为待转换，只转换这一项。 */
+    function retryConvertItem (item) {
+      if (D.convertBusy) return
+      item.status = 'pending'
+      item.error = ''
+      item.outputs = []
+      D.convertBusy = true
+      renderKeepScroll()
+      api('convert/file', { name: item.name, from: item.from, to: item.to, base64: item.base64 }).then(function (result) {
+        item.status = result && result.ok ? 'done' : 'failed'
+        item.outputs = (result && result.outputs) || []
+        item.error = result && result.error ? result.error : ''
+      }).catch(function (error) {
+        item.status = 'failed'
+        item.error = error && error.message ? error.message : String(error)
+      }).then(function () { D.convertBusy = false; renderKeepScroll() })
+    }
+
     function base64ToBlob (base64: string, mime: string): Blob {
       var binary = window.atob(base64)
       var bytes = new Uint8Array(binary.length)
@@ -1610,11 +2782,10 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       if (D.convertTarget && targets.indexOf(D.convertTarget) < 0) options.unshift(h('option', { value: D.convertTarget }, D.convertTarget.toUpperCase()))
       if (!D.convertTarget) options.unshift(h('option', { value: '' }, t('daily.convertPickTarget')))
       var done = D.convertQueue.filter(function (item) { return item.status === 'done' }).length
-      return h('div', { class: 'page' },
+      return dropTarget(h('div', { class: 'page' },
         h('section', { class: 'hero' },
           h('h2', null, t('daily.convertTitle')),
           h('p', null, t('daily.convertDesc'))),
-        notice(),
         h('div', { class: 'panel' },
           h('div', { class: 'toolbar' },
             h('input', {
@@ -1633,7 +2804,12 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
               return h('div', { class: 'row-between convert-item' },
                 h('div', { class: 'convert-item-main' },
                   h('strong', null, item.name),
-                  h('span', { class: 'muted' }, ' · ' + (item.from || '?') + ' → ' + (item.to || '?')),
+                  h('span', { class: 'muted' }, ' · ' + (item.from || '?') + ' → '),
+                  // 每项单独的目标格式：混批时逐项改，不共享一个全局选择。
+                  h('select', {
+                    class: 'w-110', 'aria-label': t('daily.convertTarget'), disabled: item.status === 'running',
+                    onchange: function (event) { item.to = event.target.value },
+                  }, targetOptionsFor(item.to)),
                   h('span', { class: 'pill' }, convertStatusLabel(item.status)),
                   item.error ? h('div', { class: 'notice error' }, item.error) : null,
                   item.outputs.length
@@ -1641,9 +2817,12 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
                       return h('button', { class: 'btn small', onclick: function () { downloadConvertOutput(item, out) } }, t('common.download') + ' ' + out.name)
                     }))
                     : null),
-                h('button', { class: 'btn small danger', disabled: item.status === 'running', onclick: function () { removeConvertItem(index) } }, t('common.delete')))
+                h('span', null,
+                  item.status === 'failed' ? h('button', { class: 'btn small', onclick: function () { retryConvertItem(item) } }, t('daily.convertRetry')) : null,
+                  h('button', { class: 'btn small danger', disabled: item.status === 'running', onclick: function () { removeConvertItem(index) } }, t('common.delete'))))
             }))
-            : emptyState(t('daily.convertEmpty'), { desc: t('daily.convertEmptyDesc') })))
+              : emptyState(t('daily.convertEmpty'), { desc: t('daily.convertEmptyDesc') }))),
+      addConvertFiles)
     }
 
     /* ------------------------------------------------ AI PDF */
@@ -1748,6 +2927,42 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       return String(record && record.name ? record.name : 'document').replace(/\.pdf$/i, '')
     }
 
+    /** 把一段数据下载成 JSON 文件；文件名由当前文档名 + 段名组成。 */
+    function downloadJson (section, data) {
+      var blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8' })
+      downloadBlob(blob, currentPdfName() + '-' + String(section).replace(/[\\/:*?"<>|\s]+/g, '_') + '.json')
+    }
+
+    /** 选中页的文字以 JSON 导出：只含所选页的逐行内容。 */
+    function exportSelectedJson (selected) {
+      var all = D.pdfText || []
+      var wanted = selected.length ? selected : all.map(function (_, index) { return index + 1 })
+      var payload = wanted.map(function (page) { return { page: page, lines: all[page - 1] || [] } })
+      downloadJson('pages', payload)
+    }
+
+    /** 依次导出所选页的图片；没有图片的页跳过，全部失败时提示原因。 */
+    function exportImagesOfPages (selected) {
+      if (D.pdfBusy) return
+      var pages = selected.length ? selected : [1]
+      D.pdfBusy = true
+      renderKeepScroll()
+      var total = 0
+      var chain = Promise.resolve()
+      pages.forEach(function (page) {
+        chain = chain.then(function () {
+          return api('pdf/export-images', { id: D.pdfId, page: page }).then(function (images) {
+            (images || []).forEach(function (out) { downloadBlob(base64ToBlob(out.base64, 'image/jpeg'), out.name); total += 1 })
+          }).catch(function () { /* 该页没有可导出的图片时跳过。 */ })
+        })
+      })
+      chain.then(function () {
+        D.pdfBusy = false
+        renderKeepScroll()
+        toast(total ? t('daily.pdfCreated', { count: total }) : t('daily.pdfNoExportableImages'), total ? 'ok' : 'warn')
+      })
+    }
+
     /** 读取逐页文字（详情页的文本预览）。 */
     function loadPdfText (id) {
       D.pdfBusy = true
@@ -1791,8 +3006,140 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       })
     }
 
-    function removePdfDoc (id) {
-      if (!window.confirm(t('daily.pdfRemoveConfirm'))) return
+    /**
+     * 添加 PDF 注释：高亮 / 便签 / 删除线。
+     * 坐标按页面显示尺寸的比例填写（0-1 或页内 pt），一次可提交多条。
+     */
+    function openPdfAnnotateDialog (): void {
+      if (!D.pdfId) { toast(t('daily.pdfSelectFirst'), 'warn'); return }
+      var totalPages = D.pdfPages.length ? Math.max.apply(null, D.pdfPages) : 1
+      var pageInput = h('input', { type: 'number', min: '1', value: '1', class: 'w-70' })
+      var kindSelect = h('select', null, ['highlight', 'note', 'strikeout'].map(function (kind) {
+        return h('option', { value: kind }, t('daily.pdfAnnotKind.' + kind))
+      }))
+      var xInput = h('input', { type: 'number', min: '0', max: '1', step: '0.01', value: '0.1', class: 'w-70' })
+      var yInput = h('input', { type: 'number', min: '0', max: '1', step: '0.01', value: '0.5', class: 'w-70' })
+      var wInput = h('input', { type: 'number', min: '0', max: '1', step: '0.01', value: '0.6', class: 'w-70' })
+      var hInput = h('input', { type: 'number', min: '0', max: '1', step: '0.01', value: '0.05', class: 'w-70' })
+      var textInput = h('input', { type: 'text', placeholder: t('daily.pdfAnnotText') })
+      showModal(t('daily.pdfAnnotate'), h('div', { class: 'stack' },
+        h('p', { class: 'muted' }, t('daily.pdfAnnotateHint', { pages: totalPages })),
+        h('div', { class: 'row' },
+          h('label', { class: 'field' }, h('span', null, t('daily.pdfAnnotPage')), pageInput),
+          h('label', { class: 'field' }, h('span', null, t('daily.pdfAnnotKindLabel')), kindSelect)),
+        h('div', { class: 'row' },
+          h('label', { class: 'field' }, h('span', null, 'x'), xInput),
+          h('label', { class: 'field' }, h('span', null, 'y'), yInput),
+          h('label', { class: 'field' }, h('span', null, 'w'), wInput),
+          h('label', { class: 'field' }, h('span', null, 'h'), hInput)),
+        h('label', { class: 'field' }, h('span', null, t('daily.pdfAnnotText')), textInput)), [
+        { label: t('common.cancel'), kind: 'ghost' },
+        {
+          label: t('daily.pdfAnnotate'), kind: 'primary',
+          onClick: function (close: () => void) {
+            var page = Math.max(1, Math.floor(Number(pageInput.value) || 1))
+            var paperW = 595
+            var paperH = 842
+            var rect = [
+              Number(xInput.value) * paperW,
+              (1 - Number(yInput.value)) * paperH,
+              Number(wInput.value) * paperW,
+              Number(hInput.value) * paperH,
+            ]
+            var annotation: Record<string, unknown> = {
+              page: page, kind: kindSelect.value,
+              x: rect[0], y: rect[1] - rect[3], width: rect[2], height: rect[3],
+            }
+            if (String(textInput.value || '').trim()) annotation.text = String(textInput.value).trim()
+            runPdfAction('pdf/annotate', { annotations: [annotation] })
+            close()
+          },
+        },
+      ])
+    }
+
+    /**
+     * PDF 签名：手写画板或上传签名图片，贴到指定页的右下角。
+     * 只做图片签名，不做证书数字签名。
+     */
+    function openPdfSignDialog (): void {
+      if (!D.pdfId) { toast(t('daily.pdfSelectFirst'), 'warn'); return }
+      var canvas: any = h('canvas', { width: '420', height: '140', class: 'pdf-sign-canvas' })
+      var signerInput = h('input', { type: 'text', placeholder: t('daily.pdfSigner') })
+      var reasonInput = h('input', { type: 'text', placeholder: t('daily.pdfSignReason') })
+      var pageInput = h('input', { type: 'number', min: '1', value: '1', class: 'w-70' })
+      var fileInput = h('input', { type: 'file', accept: 'image/png' })
+      var drawing = false
+      var setup = function (): void {
+        var context = canvas.getContext('2d')
+        context.fillStyle = '#ffffff'
+        context.fillRect(0, 0, canvas.width, canvas.height)
+        context.strokeStyle = '#1d1d1f'
+        context.lineWidth = 2.4
+        context.lineCap = 'round'
+      }
+      setup()
+      var pointOf = function (event: any): { x: number; y: number } {
+        var rect = canvas.getBoundingClientRect()
+        return { x: (event.clientX - rect.left) * canvas.width / rect.width, y: (event.clientY - rect.top) * canvas.height / rect.height }
+      }
+      canvas.onpointerdown = function (event: any) {
+        drawing = true
+        var context = canvas.getContext('2d')
+        var point = pointOf(event)
+        context.beginPath()
+        context.moveTo(point.x, point.y)
+      }
+      canvas.onpointermove = function (event: any) {
+        if (!drawing) return
+        var context = canvas.getContext('2d')
+        var point = pointOf(event)
+        context.lineTo(point.x, point.y)
+        context.stroke()
+      }
+      canvas.onpointerup = function () { drawing = false }
+      fileInput.onchange = function () {
+        var file = fileInput.files && fileInput.files[0]
+        if (!file) return
+        var reader = new FileReader()
+        reader.onload = function () {
+          var source = h('img', { src: String(reader.result || ''), class: 'pdf-sign-image' })
+          var context = canvas.getContext('2d')
+          source.onload = function () {
+            context.fillStyle = '#ffffff'
+            context.fillRect(0, 0, canvas.width, canvas.height)
+            var scale = Math.min(canvas.width / source.naturalWidth, canvas.height / source.naturalHeight, 1)
+            context.drawImage(source, 0, 0, source.naturalWidth * scale, source.naturalHeight * scale)
+          }
+        }
+        reader.readAsDataURL(file)
+      }
+      showModal(t('daily.pdfSign'), h('div', { class: 'stack' },
+        h('p', { class: 'muted' }, t('daily.pdfSignHint')),
+        canvas,
+        h('div', { class: 'row' },
+          h('button', { class: 'btn small ghost', onclick: setup }, t('daily.pdfSignClear')),
+          fileInput),
+        h('div', { class: 'row' },
+          h('label', { class: 'field' }, h('span', null, t('daily.pdfAnnotPage')), pageInput),
+          h('label', { class: 'field' }, h('span', null, t('daily.pdfSigner')), signerInput),
+          h('label', { class: 'field' }, h('span', null, t('daily.pdfSignReason')), reasonInput))), [
+        { label: t('common.cancel'), kind: 'ghost' },
+        {
+          label: t('daily.pdfSign'), kind: 'primary',
+          onClick: function (close: () => void) {
+            runPdfAction('pdf/sign', {
+              image: canvas.toDataURL('image/png'), page: Math.max(1, Number(pageInput.value) || 1),
+              signer: String(signerInput.value || '').trim(), reason: String(reasonInput.value || '').trim(),
+            })
+            close()
+          },
+        },
+      ])
+    }
+
+    async function removePdfDoc (id) {
+      if (!(await confirmDialog(t('daily.pdfRemoveConfirm'), { confirmLabel: t('common.delete') }))) return
       api('pdf/remove', { id: id }).then(function () {
         if (D.pdfId === id) { D.pdfId = 0; D.pdfText = null; D.pdfPages = [] }
         toast(t('msg.saved'), 'ok')
@@ -1832,7 +3179,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       void loadPdfDocs(false)
       if (D.pdfId) return pdfDetailPage()
       var docs = D.pdfDocs
-      return h('div', { class: 'page' },
+      return dropTarget(h('div', { class: 'page' },
         h('section', { class: 'hero' },
           h('h2', null, t('daily.pdfTitle')),
           h('p', null, t('daily.pdfDesc'))),
@@ -1860,7 +3207,8 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
                     h('a', { class: 'btn small', href: '/api/intelligent-work/daily/download?what=pdf&id=' + item.id }, t('common.download')),
                     h('button', { class: 'btn small danger', onclick: function () { removePdfDoc(item.id) } }, t('common.delete'))))
               }))
-              : emptyState(t('daily.pdfEmpty'), { desc: t('daily.pdfEmptyDesc') })))
+              : emptyState(t('daily.pdfEmpty'), { desc: t('daily.pdfEmptyDesc') }))),
+      importPdfFiles)
     }
 
     function pdfDetailPage () {
@@ -1882,11 +3230,13 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
             h('button', { class: 'btn', disabled: D.pdfBusy, onclick: function () { D.pdfPages = selected.length === pageCount ? [] : pages.slice(); render() } }, selected.length === pageCount ? t('daily.pdfSelectNone') : t('daily.pdfSelectAll')),
             h('button', { class: 'btn primary', disabled: D.pdfBusy || !selected.length, onclick: function () { runPdfAction('pdf/organize') } }, t('daily.pdfOrganize')),
             h('button', { class: 'btn', disabled: D.pdfBusy || !selected.length, onclick: function () { runPdfAction('pdf/extract') } }, t('daily.pdfExtract')),
+            h('button', { class: 'btn', disabled: D.pdfBusy, onclick: function () { exportSelectedJson(selected) } }, t('daily.pdfExportSelectedJson')),
+            h('button', { class: 'btn', disabled: D.pdfBusy || !selected.length, onclick: function () { exportImagesOfPages(selected) } }, t('daily.pdfExportSelectedImages')),
             h('button', { class: 'btn', disabled: D.pdfBusy, onclick: function () { runPdfAction('pdf/split') } }, t('daily.pdfSplit')),
             h('button', {
               class: 'btn danger', disabled: D.pdfBusy || !selected.length || selected.length === pageCount,
-              onclick: function () {
-                if (!window.confirm(t('daily.pdfDeleteSelectedConfirm'))) return
+              onclick: async function () {
+                if (!(await confirmDialog(t('daily.pdfDeleteSelectedConfirm'), { confirmLabel: t('common.delete') }))) return
                 runPdfAction('pdf/delete-pages', { pages: selected })
               },
             }, t('daily.pdfDeleteSelected')))),
@@ -1927,7 +3277,28 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
               renderKeepScroll()
               api('pdf/find', { id: D.pdfId, query: query }).then(function (items) { D.pdfHits = items || [] }).catch(reportError).then(function () { D.pdfBusy = false; renderKeepScroll() })
             },
-          }, t('daily.pdfFind'))),
+          }, t('daily.pdfFind')),
+          h('input', { type: 'text', id: 'pdf-find-replace', placeholder: t('daily.pdfReplaceWith'), 'aria-label': t('daily.pdfReplaceWith') }),
+          h('button', {
+            class: 'btn small', disabled: D.pdfBusy,
+            onclick: async function () {
+              var findEl = document.getElementById('pdf-find') as any
+              var replaceEl = document.getElementById('pdf-find-replace') as any
+              var find = findEl ? String(findEl.value || '') : ''
+              if (!find.trim()) { toast(t('daily.pdfFindPlaceholder'), 'error'); return }
+              if (!(await confirmDialog(t('daily.pdfEditConfirm', { find: find.slice(0, 30) }), { confirmLabel: t('common.actionReplace') }))) return
+              D.pdfBusy = true
+              renderKeepScroll()
+              api('pdf/edit-text', {
+                id: D.pdfId, find: find, replace: replaceEl ? String(replaceEl.value || '') : '',
+                pages: D.pdfPages,
+              }).then(function (result: any) {
+                toast(t('daily.pdfEdited', { count: (result && result.replaced) || 0 }), 'ok')
+                D.pdfText = null
+                loadPdfText(D.pdfId)
+              }).catch(reportError).then(function () { D.pdfBusy = false; renderKeepScroll() })
+            },
+          }, t('daily.pdfEditText'))),
         hits
           ? h('div', { class: 'stack' }, hits.length
             ? hits.slice(0, 50).map(function (item) {
@@ -1952,13 +3323,29 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
               var otherId = Number(el ? el.value : 0)
               D.pdfBusy = true
               renderKeepScroll()
-              api('pdf/compare', { id: D.pdfId, otherId: otherId }).then(function (result) { D.pdfCompare = result }).catch(reportError).then(function () { D.pdfBusy = false; renderKeepScroll() })
+              api('pdf/text-diff', { id: D.pdfId, otherId: otherId }).then(function (result) { D.pdfCompare = result }).catch(reportError).then(function () { D.pdfBusy = false; renderKeepScroll() })
             },
           }, t('daily.pdfCompare')),
           h('button', {
             class: 'btn small', disabled: D.pdfBusy,
             onclick: function () {
-              if (!window.confirm(t('daily.pdfOcrConfirm'))) return
+              var el = document.getElementById('pdf-compare-id') as any
+              var otherId = Number(el ? el.value : 0)
+              if (!otherId) { toast(t('daily.pdfCompareId'), 'error'); return }
+              D.pdfBusy = true
+              renderKeepScroll()
+              api('pdf/text-diff', { id: D.pdfId, otherId: otherId }).then(function (result) {
+                D.pdfCompare = Object.assign({}, result, {
+                  sameText: result.same,
+                  firstDiff: '逐行差异 ' + (result.addedLines + result.removedLines) + ' 处',
+                })
+              }).catch(reportError).then(function () { D.pdfBusy = false; renderKeepScroll() })
+            },
+          }, t('daily.pdfTextDiff')),
+          h('button', {
+            class: 'btn small', disabled: D.pdfBusy,
+            onclick: async function () {
+              if (!(await confirmDialog(t('daily.pdfOcrConfirm'), { confirmLabel: t('common.actionStart') }))) return
               runPdfAction('pdf/ocr', { pages: [] })
             },
           }, D.pdfBusy ? t('common.loading') : t('daily.pdfOcr')),
@@ -2002,10 +3389,25 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
             },
           }, t('daily.pdfToTsv'))),
         diff
-          ? h('div', { class: 'notice' + (diff.sameText ? ' ok' : ' warn') },
-            diff.sameText
-              ? t('daily.pdfCompareSame')
-              : t('daily.pdfCompareDiff', { detail: diff.firstDiff || '-' }) + ' · ' + t('daily.pdfComparePages', { left: diff.pages[0], right: diff.pages[1] }))
+          ? h('div', { class: 'stack' },
+            h('div', { class: 'notice' + (diff.sameText ? ' ok' : ' warn') },
+              diff.sameText
+                ? t('daily.pdfCompareSame')
+                : t('daily.pdfCompareDiff', { detail: diff.firstDiff || '-' }) + ' · ' + t('daily.pdfComparePages', { left: diff.pages[0], right: diff.pages[1] })),
+            Array.isArray(diff.entries)
+              ? h('details', { class: 'pdf-text-page' },
+                h('summary', null, t('daily.pdfTextDiff') + ' (' + diff.changedPages + ' / ' + diff.pages[0] + ')'),
+                h('div', { class: 'stack' }, diff.entries.filter(function (entry: any) { return entry.status !== 'same' }).slice(0, 30).map(function (entry: any) {
+                  return h('div', null,
+                    h('strong', null, t('daily.pdfPageLabel', { page: entry.page }) + ' · ' + entry.status),
+                    entry.lineChanges.slice(0, 20).map(function (change: any) {
+                      return h('div', { class: 'pdf-diff-line pdf-diff-' + change.kind },
+                        h('span', { class: 'pdf-diff-tag' }, change.kind === 'added' ? '+ ' : change.kind === 'removed' ? '− ' : '~ '),
+                        'L' + change.line + '：' + String(change.before || change.after || '').slice(0, 80))
+                    }))
+                })),
+                diff.truncated ? h('div', { class: 'muted' }, t('daily.pdfDiffTruncated')) : null)
+              : null)
           : null,
         labels
           ? h('details', { class: 'pdf-text-page' },
@@ -2068,13 +3470,20 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       var section = function (title, items, renderItem) {
         return h('details', { class: 'pdf-text-page' },
           h('summary', null, title + ' (' + items.length + ')'),
-          items.length ? h('div', { class: 'stack' }, items.map(renderItem)) : h('div', { class: 'muted' }, t('common.none')))
+          items.length
+            ? h('div', null,
+              h('div', { class: 'toolbar' },
+                h('button', { class: 'btn small', onclick: function () { downloadJson(title, items) } }, t('daily.pdfExportJson'))),
+              h('div', { class: 'stack' }, items.map(renderItem)))
+            : h('div', { class: 'muted' }, t('common.none')))
       }
       return h('div', { class: 'panel' },
         h('h3', null, t('daily.pdfAdvancedTitle')),
         h('div', { class: 'toolbar' },
           h('button', { class: 'btn small', disabled: D.pdfBusy, onclick: function () { runPdfAction('pdf/flatten') } }, t('daily.pdfFlatten')),
           h('button', { class: 'btn small', disabled: D.pdfBusy, onclick: function () { runPdfAction('pdf/remove-annotations') } }, t('daily.pdfRemoveAnnots')),
+          h('button', { class: 'btn small', disabled: D.pdfBusy, onclick: openPdfAnnotateDialog }, t('daily.pdfAnnotate')),
+          h('button', { class: 'btn small', disabled: D.pdfBusy, onclick: openPdfSignDialog }, t('daily.pdfSign')),
           h('button', { class: 'btn small', disabled: D.pdfBusy, onclick: function () { runPdfAction('pdf/clean') } }, t('daily.pdfClean')),
           h('button', { class: 'btn small', disabled: D.pdfBusy, onclick: function () { runPdfAction('pdf/repair') } }, t('daily.pdfRepair')),
           h('button', { class: 'btn small', disabled: D.pdfBusy, onclick: function () { runPdfAction('pdf/remove-blank-pages') } }, t('daily.pdfRemoveBlank'))),
@@ -2083,7 +3492,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
           h('button', { class: 'btn small', disabled: D.pdfBusy, onclick: function () { runPdfAction('pdf/booklet', { sheet: D.pdfPaper }) } }, t('daily.pdfBooklet')),
           h('button', { class: 'btn small', disabled: D.pdfBusy, onclick: function () { runPdfAction('pdf/single-page') } }, t('daily.pdfSinglePage')),
           h('button', { class: 'btn small', disabled: D.pdfBusy, onclick: function () { runPdfAction('pdf/split-by-bookmarks') } }, t('daily.pdfSplitByBookmarks')),
-          h('button', { class: 'btn small', disabled: D.pdfBusy, onclick: function () { runPdfAction('pdf/export-images', { page: 1 }) } }, t('daily.pdfExportImages'))),
+          h('button', { class: 'btn small', disabled: D.pdfBusy, onclick: function () { runPdfAction('pdf/export-images', { page: D.pdfPages.length ? D.pdfPages[0] : 1 }) } }, t('daily.pdfExportImages'))),
         section(t('daily.pdfOutline'), bookmarks, function (item) {
           return h('div', { class: 'row-between' },
             h('span', { style: 'padding-left:' + (item.level - 1) * 12 + 'px' }, item.title || t('common.none')),
@@ -2094,7 +3503,11 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         }),
         section(t('daily.pdfFields'), fields, function (item) {
           return h('div', { class: 'row-between' }, h('span', null, item.name + ' · ' + item.type), h('span', { class: 'muted' }, item.value || t('common.none')))
-        }))
+        }),
+        fields.length
+          ? h('div', { class: 'toolbar' },
+            h('button', { class: 'btn small', disabled: D.pdfBusy, onclick: function () { runPdfAction('pdf/restyle-form') } }, t('daily.pdfRestyleForm')))
+          : null)
     }
 
     /** 文字内容面板：加载中 / 逐页折叠 / 无可提取文字 三种状态。 */
@@ -2204,11 +3617,15 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       return index < 0 ? '.' : path.slice(0, index)
     }
 
+    /** 工作区目录列表的请求序号：早先发出的请求晚返回时丢弃，避免旧会话的目录覆盖新工程的树。 */
+    var wsLoadSeq = 0
+
     /**
      * 会话工作区的目录列表：有绑定的工程时浏览工程目录，否则浏览当前 Agent 会话工作区。
      * sessionId 由宿主 postMessage 下发；空路径表示根目录，宿主不接受空串，用 '.' 指代。
      */
     function loadWorkspace (path) {
+      var seq = ++wsLoadSeq
       var project = D.codeProject
       if (project && project.path) {
         D.wsBusy = true
@@ -2216,11 +3633,13 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         var base = path || '.'
         var target = base === '.' ? project.path : project.path.replace(/\\/g, '/') + '/' + base
         return api('workspace/list', { sessionId: D.sessionId || '', path: target }).then(function (result) {
+          if (seq !== wsLoadSeq) return
           D.wsPath = result && typeof result.path === 'string' ? stripProjectPrefix(result.path) : base
           D.wsEntries = result && result.entries ? result.entries : []
           D.wsBusy = false
           renderKeepScroll()
         }).catch(function (error) {
+          if (seq !== wsLoadSeq) return
           D.wsBusy = false
           D.wsError = error && error.message ? error.message : String(error)
           renderKeepScroll()
@@ -2236,11 +3655,13 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       D.wsBusy = true
       D.wsError = ''
       return api('workspace/list', { sessionId: D.sessionId, path: path || '.' }).then(function (result) {
+        if (seq !== wsLoadSeq) return
         D.wsPath = result && typeof result.path === 'string' ? result.path : (path || '.')
         D.wsEntries = result && result.entries ? result.entries : []
         D.wsBusy = false
         renderKeepScroll()
       }).catch(function (error) {
+        if (seq !== wsLoadSeq) return
         D.wsBusy = false
         D.wsError = error && error.message ? error.message : String(error)
         renderKeepScroll()
@@ -2373,12 +3794,12 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       return h('div', { class: 'code-crumbs' }, crumbs)
     }
 
-    /** 空工作区：没有任何会话、也没有绑定工程时只显示一句说明和操作，不渲染树和预览。 */
+    /** 空工作区：没有任何会话、也没有绑定工程时只显示一句说明，不渲染树和预览。 */
     function workspaceEmpty () {
       return h('div', { class: 'code-ws-empty' },
         h('p', { class: 'muted' }, t('daily.codeSessionEmptyHint')),
         h('div', { class: 'toolbar' },
-          h('button', { class: 'btn small primary', onclick: function () { D.codeMenuOpen = true; renderKeepScroll() } }, t('daily.codeProjectButton')),
+          h('button', { class: 'btn small primary', onclick: openAgentSession }, t('daily.codeNewSession')),
           h('button', { class: 'btn small', onclick: function () { requestSession(); renderKeepScroll() } }, t('daily.codeSessionRefresh'))))
     }
 
@@ -2390,6 +3811,8 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         : entries
       // 打开时是空的：没有会话也没有工程，就不显示树。
       var empty = !D.sessionId && !D.codeProject && !entries.length && !D.wsError
+      // 三栏工作台右栏（?view=workspace）只展示当前工程的文件；工程尚未匹配到时先给空态，等宿主推送 agent-context。
+      var waitingProject = viewParam() === 'workspace' && !D.codeProject
       return h('div', { class: 'panel code-workspace' },
         h('div', { class: 'toolbar' },
           h('h3', null, t('daily.codeSessionTitle')),
@@ -2397,8 +3820,8 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
           h('span', { class: 'spacer' }),
           D.wsPath ? h('button', { class: 'btn small', onclick: function () { void loadWorkspace(wsParent(D.wsPath)) } }, t('daily.codeSessionUp')) : null,
           h('button', { class: 'btn small', disabled: D.wsBusy, onclick: function () { void loadWorkspace(D.wsPath) } }, t('daily.codeSessionRefresh'))),
-        empty
-          ? (D.sessionId ? workspaceEmpty() : h('p', { class: 'muted' }, t('daily.codeSessionNoSession')))
+        (empty || waitingProject)
+          ? ((waitingProject || D.sessionId) ? workspaceEmpty() : h('p', { class: 'muted' }, t('daily.codeSessionNoSession')))
           : h('div', null,
             wsBreadcrumb(),
             D.wsError
@@ -2553,12 +3976,16 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         D.codeProjectPath = ''
         D.codeProjectName = ''
         D.codeMenuOpen = false
+        D.codeTab = 'workspace'
         D.codeLog = ''
+        D.codeWorktrees = null
         D.wsPath = '.'
         D.wsFile = ''
         D.wsText = ''
         toast(t('daily.codeOpened'), 'ok')
         void loadWorkspace('.')
+        // 工程即工作区：同步到 Agent 侧并打开会话，左侧列表随之切换到该目录。
+        ensureAgentWorkspace(project.path, true)
         loadSuperpowers(project.id)
         return loadCode()
       }).catch(function (error) {
@@ -2569,7 +3996,12 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       })
     }
 
-    function selectCodeProject (project) {
+    /**
+     * 采用一个工程作为当前工程并加载它的工作区、Git、产物、脚本与 Superpowers 数据。
+     * @param project - 要采用的工程对象。
+     * @param silent - 为 true 时只更新状态并重绘一次（宿主推送触发的自动跟随用）。
+     */
+    function adoptCodeProject (project, silent?) {
       D.codeProject = project
       D.codeLog = ''
       D.codeLogRunId = 0
@@ -2579,6 +4011,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       D.codeAndroid = null
       D.codeGit = null
       D.codeGitDiff = ''
+      D.codeWorktrees = null
       D.codeScripts = null
       D.codeScript = ''
       D.codeReverse = null
@@ -2601,17 +4034,91 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       D.codePlanText = ''
       D.codePlanMode = 'inline'
       D.codeMessage = ''
+      D.codeTab = 'workspace'
       D.wsPath = '.'
       D.wsFile = ''
       D.wsText = ''
       D.wsEntries = null
-      render()
+      if (silent) renderKeepScroll()
+      else render()
       void loadWorkspace('.')
       loadSuperpowers(project.id)
       loadArtifacts(project)
       loadGit(project)
       loadScripts(project)
-      if (D.codeOutputTab === 'reverse') loadCodeReverse()
+      if (D.codeTab === 'reverse') loadCodeReverse()
+    }
+
+    /**
+     * 用户在中栏选中 / 绑定工程：采用该工程，并让 Agent 左侧切到对应工作区并打开会话。
+     * 这是唯一会让「工程 → Agent 工作区」发 ensure-workspace 的用户动作入口。
+     * @param project - 选中的工程。
+     */
+    function selectCodeProject (project) {
+      adoptCodeProject(project)
+      ensureAgentWorkspace(project.path, true)
+    }
+
+    /** 在已加载的工程列表里按路径查找工程；没有匹配时返回 null。 */
+    function findCodeProjectByPath (path) {
+      var list = Array.isArray(D.codeProjects) ? D.codeProjects : []
+      for (var i = 0; i < list.length; i += 1) {
+        if (list[i] && samePath(list[i].path, path)) return list[i]
+      }
+      return null
+    }
+
+    /**
+     * 防止 agent-context 连续下发时的重入：同一时刻只跑一次工程跟随，
+     * 期间新来的请求只记一个待处理标记，结束后按最新 agentContext 再跑一次。
+     */
+    var syncingProjectPath = ''
+    var pendingProjectSync = false
+
+    /**
+     * 按最新 agentContext 尝试采用匹配的工程。
+     * @returns 是否已找到并处理（匹配到工程或已是该工程）。
+     */
+    function attemptSyncProjectToAgentWorkspace () {
+      var latest = agentContext.workspacePath
+      if (!latest || (D.codeProject && samePath(D.codeProject.path, latest))) return true
+      var found = findCodeProjectByPath(latest)
+      if (!found) return false
+      if (D.codeProject && D.codeProject.id === found.id) {
+        // 同一工程对象已采用：只补一次文件树加载（右栏初始可能是空树）。
+        if (D.codeProject.path && !D.wsEntries) void loadWorkspace(D.wsPath || '.')
+        return true
+      }
+      adoptCodeProject(found, true)
+      return true
+    }
+
+    /**
+     * 让中栏、右栏的当前工程跟随左栏 Agent 工作区：
+     * 找到路径匹配的工程就采用它并重载文件树；找不到时保持现状（不清空）。
+     * 工程列表还没加载时先取一次 code/state 再判断；本函数绝不回发 ensure-workspace，避免来回循环。
+     */
+    function syncProjectToAgentWorkspace () {
+      var target = agentContext.workspacePath
+      if (!target) return Promise.resolve()
+      if (D.codeProject && samePath(D.codeProject.path, target)) return Promise.resolve()
+      if (syncingProjectPath) { pendingProjectSync = true; return Promise.resolve() }
+      var hadList = Array.isArray(D.codeProjects)
+      syncingProjectPath = target
+      var first = hadList ? Promise.resolve() : loadCode()
+      return first.then(attemptSyncProjectToAgentWorkspace).then(function (matched) {
+        // 列表可能是旧的（中栏刚新建 / 绑定工程）：未命中时重取一次再判断，仍不命中就保持现状。
+        if (matched || !hadList) return null
+        return loadCode().then(attemptSyncProjectToAgentWorkspace)
+      }).catch(function () {
+        return null
+      }).finally(function () {
+        syncingProjectPath = ''
+        if (pendingProjectSync) {
+          pendingProjectSync = false
+          if (agentContext.workspacePath) void syncProjectToAgentWorkspace()
+        }
+      })
     }
 
     /* ------------------------------------------------ 逆向工程 MCP（REA） */
@@ -2652,10 +4159,10 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       D.codeReverseError = ''
       apiGet('code/reverse/state').then(function (state) {
         D.codeReverse = state && typeof state === 'object' ? state : null
-        if (D.codeOutputTab === 'reverse' || D.codeReverseOpen) renderKeepScroll()
+        if (D.codeTab === 'reverse' || D.codeReverseOpen) renderKeepScroll()
       }).catch(function (error) {
         D.codeReverseError = error && error.message ? error.message : String(error)
-        if (D.codeOutputTab === 'reverse' || D.codeReverseOpen) renderKeepScroll()
+        if (D.codeTab === 'reverse' || D.codeReverseOpen) renderKeepScroll()
       }).finally(function () {
         D.codeReverseLoading = false
       })
@@ -2793,8 +4300,8 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
           : null)
     }
 
-    function removeCodeProject (project) {
-      if (!window.confirm(t('daily.codeRemoveConfirm', { name: project.name }))) return
+    async function removeCodeProject (project) {
+      if (!(await confirmDialog(t('daily.codeRemoveConfirm', { name: project.name }), { confirmLabel: t('common.delete') }))) return
       D.codeBusy = true
       render()
       api('code/project/remove', { id: project.id }).then(function () {
@@ -2837,7 +4344,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       })
     }
 
-    function runCode (kind) {
+    async function runCode (kind) {
       var project = D.codeProject
       if (!project) return
       var custom = kind === 'custom'
@@ -2853,7 +4360,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       }
       // 自定义命令先二次确认；已知脚本与模板预设命令直接启动（服务端同样放行）。
       var needsConfirm = custom && !isKnownCodeCommand(project, command)
-      if (needsConfirm && !window.confirm(t('daily.codeRunConfirm', { command: command }))) return
+      if (needsConfirm && !(await confirmDialog(t('daily.codeRunConfirm', { command: command }), { confirmLabel: t('common.actionRun') }))) return
       D.codeBusy = true
       D.codeMessage = ''
       render()
@@ -2975,14 +4482,6 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       })
     }
 
-    function copyText (value) {
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(value).then(function () { toast(t('daily.codeCopied'), 'ok') }).catch(function () { toast(value, 'ok') })
-      } else {
-        toast(value, 'ok')
-      }
-    }
-
     function artifactUrl (path) {
       return path ? '/api/intelligent-work/daily/code-artifact?path=' + encodeURIComponent(path) : ''
     }
@@ -3065,9 +4564,10 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         D.codeNewPath = ''
         D.codeNewName = ''
         D.codeMenuOpen = false
+        D.codeTab = 'workspace'
         D.wsPath = '.'
         toast(t('daily.codeCreated'), 'ok')
-        if (D.codeProject) void loadWorkspace('.')
+        if (D.codeProject) { void loadWorkspace('.'); ensureAgentWorkspace(D.codeProject.path, true) }
         return loadCode()
       }).catch(function (error) {
         D.codeMessage = error && error.message ? error.message : String(error)
@@ -3091,9 +4591,10 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         D.codeClonePath = ''
         D.codeCloneName = ''
         D.codeMenuOpen = false
+        D.codeTab = 'workspace'
         D.wsPath = '.'
         toast(t('daily.codeCloned'), 'ok')
-        if (D.codeProject) void loadWorkspace('.')
+        if (D.codeProject) { void loadWorkspace('.'); ensureAgentWorkspace(D.codeProject.path, true) }
         return loadCode()
       }).catch(function (error) {
         D.codeMessage = error && error.message ? error.message : String(error)
@@ -3295,11 +4796,11 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
     }
 
     /** 一键装齐编程工具链：按环境缺项逐个安装，任一失败即停并保留已完成的部分。 */
-    function installAllCodeEnv () {
+    async function installAllCodeEnv () {
       var missing = (D.codeEnv || []).filter(function (item) { return item.installable && item.status !== 'ok' })
       if (!missing.length) { toast(t('daily.codeInstallAllNothing'), 'ok'); return }
       var names = missing.map(function (item) { return codeEnvLabel(item.id) }).join('、')
-      if (!window.confirm(t('daily.codeInstallAllConfirm', { names: names }))) return
+      if (!(await confirmDialog(t('daily.codeInstallAllConfirm', { names: names }), { confirmLabel: t('common.actionInstall') }))) return
       D.codeBusy = true
       D.codeMessage = t('daily.codeInstalling', { name: missing[0] ? codeEnvLabel(missing[0].id) : '' })
       render()
@@ -3322,11 +4823,11 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       })
     }
 
-    function installCodeEnv (item) {
+    async function installCodeEnv (item) {
       var label = codeEnvLabel(item.id)
       var installId = item.installable
       if (!installId) return
-      if (!window.confirm(t('daily.codeInstallConfirm', { name: label }))) return
+      if (!(await confirmDialog(t('daily.codeInstallConfirm', { name: label }), { confirmLabel: t('common.actionInstall') }))) return
       D.codeBusy = true
       D.codeMessage = t('daily.codeInstalling', { name: label })
       render()
@@ -3669,8 +5170,8 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
                   }, t('daily.codePlanComplete')),
                   h('button', {
                     class: 'btn small danger', disabled: D.codePlanBusy,
-                    onclick: function () {
-                      if (!window.confirm(t('daily.codePlanRemoveConfirm', { title: plan.title }))) return
+                    onclick: async function () {
+                      if (!(await confirmDialog(t('daily.codePlanRemoveConfirm', { title: plan.title }), { confirmLabel: t('common.delete') }))) return
                       runAction('code/superpowers/plan/remove', { id: plan.id }, function () {
                         D.codePlans = (D.codePlans || []).filter(function (item) { return item.id !== plan.id })
                         if (D.codePlanId === plan.id) D.codePlanId = D.codePlans.length ? D.codePlans[0].id : 0
@@ -3881,6 +5382,56 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
               : (D.codeAndroidLogs ? h('div', { class: 'muted' }, t('daily.codeAndroidLogsEmpty')) : null))) : null)
     }
 
+    function loadWorktrees (project) {
+      if (!project) return
+      apiGet('code/worktrees', { projectId: project.id }).then(function (items) {
+        D.codeWorktrees = items || []
+        render()
+      }).catch(function (error) {
+        D.codeWorktrees = []
+        D.codeMessage = error && error.message ? error.message : String(error)
+        render()
+      })
+    }
+
+    function createWorktree (project) {
+      var name = String(D.worktreeName || '').trim()
+      if (!name) { toast(t('daily.codeWorktreeNameRequired'), 'error'); return }
+      if (D.worktreeLocation === 'custom' && !String(D.worktreeCustomDir || '').trim()) { toast(t('daily.codeWorktreeDirRequired'), 'error'); return }
+      D.codeBusy = true
+      render()
+      api('code/worktree/create', {
+        projectId: project.id,
+        name: name,
+        location: D.worktreeLocation,
+        ...(D.worktreeLocation === 'custom' ? { customDir: String(D.worktreeCustomDir).trim() } : {}),
+      }).then(function () {
+        D.worktreeName = ''
+        toast(t('daily.codeWorktreeCreated'), 'ok')
+        return loadWorktrees(project)
+      }).catch(function (error) {
+        D.codeMessage = error && error.message ? error.message : String(error)
+      }).finally(function () {
+        D.codeBusy = false
+        render()
+      })
+    }
+
+    async function removeWorktree (project, info) {
+      if (!(await confirmDialog(t('daily.codeWorktreeRemoveConfirm', { path: info.path }), { confirmLabel: t('common.delete') }))) return
+      D.codeBusy = true
+      render()
+      api('code/worktree/remove', { projectId: project.id, path: info.path, force: D.worktreeForce }).then(function () {
+        toast(t('daily.codeWorktreeRemoved'), 'ok')
+        return loadWorktrees(project)
+      }).catch(function (error) {
+        D.codeMessage = error && error.message ? error.message : String(error)
+      }).finally(function () {
+        D.codeBusy = false
+        render()
+      })
+    }
+
     function codeGitPanel (project) {
       return h('div', null,
         (D.codeGit && D.codeGit.repo)
@@ -3894,7 +5445,8 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
             h('div', { class: 'toolbar', style: 'margin-top:8px' },
               h('button', { class: 'btn small', disabled: D.codeBusy, onclick: function () { loadGit(project) } }, t('daily.codeGitRefresh')),
               h('button', { class: 'btn small', disabled: D.codeBusy, onclick: function () { loadGitDiff(project) } }, t('daily.codeGitDiff'))),
-            h('pre', { style: 'white-space:pre-wrap;max-height:180px;overflow:auto;font-size:12px;margin-top:6px' }, D.codeGitDiff || t('daily.codeGitDiffEmpty')))
+            h('pre', { style: 'white-space:pre-wrap;max-height:180px;overflow:auto;font-size:12px;margin-top:6px' }, D.codeGitDiff || t('daily.codeGitDiffEmpty')),
+            codeWorktreeSection(project))
           : h('div', null,
             (D.codeGit && D.codeGit.error)
               ? h('div', { class: 'notice error has-actions', role: 'alert' },
@@ -3903,6 +5455,41 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
                   h('button', { class: 'btn small', onclick: function () { loadGit(project) } }, t('common.retry'))))
               : h('div', { class: 'muted' }, t('daily.codeGitNoRepo')),
             h('button', { class: 'btn small primary mt-8', disabled: D.codeBusy, onclick: function () { initGit(project) } }, t('daily.codeGitInit'))))
+    }
+
+    /** Git 工作树：列出已有工作树（主工作树不可删），可新建与删除。 */
+    function codeWorktreeSection (project) {
+      var items = D.codeWorktrees || []
+      return h('div', { class: 'code-worktree-section', style: 'margin-top:12px' },
+        h('div', { class: 'toolbar' },
+          h('h4', { style: 'margin:0' }, t('daily.codeWorktrees')),
+          h('div', { class: 'spacer' }),
+          h('button', { class: 'btn small', disabled: D.codeBusy, onclick: function () { D.codeWorktrees = null; loadWorktrees(project) } }, t('daily.codeGitRefresh'))),
+        D.codeWorktrees === null
+          ? h('div', { class: 'muted' }, t('daily.codeWorktreesHint'))
+          : items.length
+            ? h('div', null, items.map(function (info) {
+              return h('div', { class: 'row-between', style: 'padding:4px 0' },
+                h('div', { style: 'min-width:0' },
+                  h('div', { class: 'code-path', title: info.path }, info.path),
+                  h('div', { class: 'muted' }, (info.main ? t('daily.codeWorktreeMain') : (info.branch || t('daily.codeWorktreeDetached'))) + ' · ' + String(info.head || '').slice(0, 8))),
+                info.main
+                  ? null
+                  : h('button', { class: 'btn small danger', disabled: D.codeBusy, onclick: function () { removeWorktree(project, info) } }, t('common.delete')))
+            }))
+            : h('div', { class: 'muted' }, t('daily.codeWorktreesEmpty')),
+        h('div', { class: 'toolbar', style: 'margin-top:8px' },
+          h('input', { type: 'text', id: 'worktree-name', placeholder: t('daily.codeWorktreeName'), value: D.worktreeName, onchange: function (event) { D.worktreeName = event.target.value } }),
+          h('select', { id: 'worktree-location', 'aria-label': t('daily.codeWorktreeLocation'), onchange: function (event) { D.worktreeLocation = event.target.value; render() } },
+            [['in_repo', t('daily.codeWorktreeInRepo')], ['sibling', t('daily.codeWorktreeSibling')], ['custom', t('daily.codeWorktreeCustom')]].map(function (item) {
+              return h('option', { value: item[0], selected: D.worktreeLocation === item[0] }, item[1])
+            })),
+          D.worktreeLocation === 'custom'
+            ? h('input', { type: 'text', id: 'worktree-dir', placeholder: t('daily.codeWorktreeCustomDir'), value: D.worktreeCustomDir, onchange: function (event) { D.worktreeCustomDir = event.target.value } })
+            : null,
+          h('label', { class: 'check', title: t('daily.codeWorktreeForceHint') },
+            h('input', { type: 'checkbox', checked: D.worktreeForce, onchange: function (event) { D.worktreeForce = event.target.checked } }), t('daily.codeWorktreeForce')),
+          h('button', { class: 'btn small primary', disabled: D.codeBusy, onclick: function () { createWorktree(project) } }, t('daily.codeWorktreeCreate'))))
     }
 
     function codeArtifactsPanel (project) {
@@ -3983,11 +5570,8 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
           onclick: function () { runCode(kind) },
         }, t('daily.codeRun' + kind.charAt(0).toUpperCase() + kind.slice(1)))
       })
-      var device = codeDevicePanel(project)
       var running = (D.codeRuns || []).filter(function (run) { return run.projectId === project.id && run.status === 'running' })
       var git = D.codeGit || null
-      // 参考 Qoder 的 IDE 式布局：上方工程头 + 主操作，中间左侧工作区 / 右侧运行、预览、日志，
-      // 下方脚本、设备、Git、产物、工具链并排成卡片网格，而不是一长列折叠框。
       return h('div', { class: 'code-workbench' },
         h('div', { class: 'panel code-project-head' },
           h('div', { class: 'code-project-top' },
@@ -4004,33 +5588,30 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
               h('button', { class: 'btn small', disabled: D.codeBusy, onclick: function () { openProjectFolder(project) } }, t('daily.codeOpenFolder')),
               h('button', { class: 'btn small', disabled: D.codeBusy, onclick: function () { renameCodeProject(project) } }, t('daily.codeRename')),
               h('button', { class: 'btn small danger', disabled: D.codeBusy, onclick: function () { removeCodeProject(project) } }, t('common.delete')))),
-          primary.length ? h('div', { class: 'toolbar code-primary-actions' }, primary) : null),
-        codeTaskPanel(project),
-        codeSuperpowersPanel(project),
-        h('div', { class: 'panel code-output-card code-reverse-card' },
-          h('div', { class: 'toolbar' },
-            h('button', {
-              class: 'btn small' + (D.codeReverseOpen ? ' primary' : ''),
-              id: 'code-reverse-toggle',
-              'aria-expanded': D.codeReverseOpen ? 'true' : 'false',
-              onclick: function () {
-                D.codeReverseOpen = !D.codeReverseOpen
-                if (D.codeReverseOpen) loadCodeReverse(true)
-                renderKeepScroll()
-              },
-            }, t('daily.codeReverse')),
-            h('span', { class: 'muted' }, t('daily.codeReverseEntryHint'))),
-          D.codeReverseOpen ? codeReversePanel(project) : null),
-        h('div', { class: 'code-split-main' },
-          h('div', { class: 'code-col-tree' }, workspacePanel()),
-          h('div', { class: 'code-col-output' },
-            h('div', { class: 'panel code-output-card' }, codeRunsPanel(project)),
-            h('div', { class: 'panel code-output-card' }, codeScriptsPanel(project)))),
-        h('div', { class: 'code-grid' },
-          device ? h('div', { class: 'panel code-grid-card' }, h('h4', { class: 'code-grid-title' }, t('daily.codeDevices')), device) : null,
-          h('div', { class: 'panel code-grid-card' }, h('h4', { class: 'code-grid-title' }, t('daily.codeGit')), codeGitPanel(project)),
-          h('div', { class: 'panel code-grid-card' }, h('h4', { class: 'code-grid-title' }, t('daily.codeArtifactsSection')), codeArtifactsPanel(project)),
-          h('div', { class: 'panel code-grid-card' }, h('h4', { class: 'code-grid-title' }, t('daily.codeEnv')), codeEnvPanel())))
+          primary.length ? h('div', { class: 'toolbar code-primary-actions' }, primary) : null,
+          codeAlignmentStrip(project)),
+        codeProjectTabs(project))
+    }
+
+    /**
+     * 工程与 Agent 工作区的对齐提示：一致时只显示状态；不一致时给一键切换，
+     * 并始终可以新开一个会话。宿主没回状态前显示「等待同步」。
+     */
+    function codeAlignmentStrip (project) {
+      var aligned = workspaceAligned()
+      var current = agentContext.workspacePath
+      var hint = aligned === true
+        ? t('daily.codeAlignOk')
+        : aligned === false
+          ? t('daily.codeAlignMismatch', { project: project.path, current: current || t('daily.codeAlignNone') })
+          : t('daily.codeAlignUnknown')
+      return h('div', { class: 'code-align' + (aligned === false ? ' warn' : '') },
+        h('span', { class: 'pill ' + (aligned === true ? 'status-completed' : aligned === false ? 'status-warn' : 'muted') },
+          aligned === true ? t('daily.codeAlignAligned') : aligned === false ? t('daily.codeAlignMisaligned') : t('daily.codeAlignPending')),
+        h('span', { class: 'muted code-align-hint', title: hint }, hint),
+        h('span', { class: 'spacer' }),
+        h('button', { class: 'btn small', onclick: switchToAgentWorkspace }, t('daily.codeAlignSwitch')),
+        h('button', { class: 'btn small', onclick: openAgentSession }, t('daily.codeNewSession')))
     }
 
     function codeRunsPanel (project) {
@@ -4135,95 +5716,6 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         })) : h('p', { class: 'muted' }, t('daily.codeEnvMissing')))
     }
 
-    /** 工程入口分块：打开已有 / 新建 / 克隆，各自一块，避免一排控件混在一起。 */
-    function codeHubBlock (title, controls, hint) {
-      return h('section', { class: 'code-hub-block' },
-        h('h4', { class: 'code-hub-title' }, title),
-        hint ? h('p', { class: 'code-hub-hint' }, hint) : null,
-        controls)
-    }
-
-    /**
-     * 未绑定工程时的入口：打开已有 / 新建 / 克隆三块内联表单 + 工程列表。
-     * 入口页直接把表单摊开，比藏在按钮下拉里少一次点击；弹层版本留给三栏工作台复用。
-     */
-    function codeProjectHub () {
-      var projects = D.codeProjects || []
-      var templates = D.codeTemplates || []
-      return h('div', { class: 'panel code-hub' },
-        codeHubBlock(t('daily.codeOpenExisting'),
-          h('div', { class: 'toolbar' },
-            field(t('daily.codePath'), 'code-path', h('input', {
-              type: 'text',
-              id: 'code-path',
-              placeholder: t('daily.codePathPlaceholder'),
-              value: D.codeProjectPath,
-              class: 'grow-input',
-              onchange: function (event) { D.codeProjectPath = event.target.value },
-            })),
-            h('button', { class: 'btn primary', disabled: D.codeBusy, onclick: openCodeProject }, t('daily.codeOpen')),
-            h('button', { class: 'btn', disabled: D.codeBusy, onclick: function () { D.codeProjectPath = ''; loadCode() } }, t('daily.codeRefresh'))),
-          t('daily.codeOpenExistingHint')),
-        templates.length
-          ? codeHubBlock(t('daily.codeNewProjectTitle'),
-            h('div', { class: 'toolbar' },
-              field(t('daily.codeTemplate'), 'code-new-template', h('select', { id: 'code-new-template', onchange: function (event) { D.codeNewTemplate = event.target.value } },
-                templates.map(function (item) {
-                  return h('option', { value: item.id, selected: D.codeNewTemplate === item.id }, item.name)
-                }))),
-              field(t('daily.codeNewPath'), 'code-new-path', h('input', {
-                type: 'text',
-                id: 'code-new-path',
-                placeholder: t('daily.codeNewPath'),
-                value: D.codeNewPath,
-                class: 'grow-input',
-                onchange: function (event) { D.codeNewPath = event.target.value },
-              })),
-              field(t('daily.codeNewName'), 'code-new-name', h('input', {
-                type: 'text',
-                id: 'code-new-name',
-                placeholder: t('daily.codeNewName'),
-                value: D.codeNewName,
-                class: 'grow-input',
-                onchange: function (event) { D.codeNewName = event.target.value },
-              })),
-              h('button', { class: 'btn primary', disabled: D.codeBusy, onclick: createCodeProject }, t('daily.codeCreate'))),
-            t('daily.codeNewHint'))
-          : null,
-        codeHubBlock(t('daily.codeClone'),
-          h('div', { class: 'toolbar' },
-            field(t('daily.codeCloneUrl'), 'code-clone-url', h('input', {
-              type: 'text',
-              id: 'code-clone-url',
-              placeholder: t('daily.codeCloneUrl'),
-              value: D.codeCloneUrl,
-              class: 'grow-input',
-              onchange: function (event) { D.codeCloneUrl = event.target.value },
-            })),
-            field(t('daily.codeClonePath'), 'code-clone-path', h('input', {
-              type: 'text',
-              id: 'code-clone-path',
-              placeholder: t('daily.codeNewPath'),
-              value: D.codeClonePath,
-              class: 'grow-input',
-              onchange: function (event) { D.codeClonePath = event.target.value },
-            })),
-            field(t('daily.codeNewName'), 'code-clone-name', h('input', {
-              type: 'text',
-              id: 'code-clone-name',
-              placeholder: t('daily.codeNewName'),
-              value: D.codeCloneName,
-              class: 'grow-input',
-              onchange: function (event) { D.codeCloneName = event.target.value },
-            })),
-            h('button', { class: 'btn', disabled: D.codeBusy, onclick: cloneCodeProject }, t('daily.codeClone'))),
-          t('daily.codeCloneHint')),
-        h('div', { class: 'code-list-title' }, t('daily.codeProjects')),
-        projects.length
-          ? h('div', { class: 'code-project-list' }, projects.map(codeProjectRow))
-          : h('p', { class: 'muted' }, t('daily.codeNoProjects')))
-    }
-
     /** 工程按钮的下拉菜单：打开已有工程 / 新建工程 / 克隆仓库；点一项打开对应弹层。 */
     function codeProjectMenu () {
       if (!D.codeMenuOpen) return null
@@ -4248,14 +5740,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
     function openCodeProjectModal () {
       kit.showModal(t('daily.codeOpenExisting'),
         h('div', { class: 'code-modal-form' },
-          field(t('daily.codePath'), 'code-path', h('input', {
-            type: 'text',
-            id: 'code-path',
-            placeholder: t('daily.codePathPlaceholder'),
-            value: D.codeProjectPath,
-            class: 'grow-input',
-            onchange: function (event) { D.codeProjectPath = event.target.value },
-          }), { hint: t('daily.codeOpenExistingHint') }),
+          directoryField(t('daily.codePath'), 'code-path', D.codeProjectPath, function (value) { D.codeProjectPath = value }, t('daily.codeOpenExistingHint')),
           field(t('daily.codeNewName'), 'code-project-name', h('input', {
             type: 'text',
             id: 'code-project-name',
@@ -4279,19 +5764,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
             templates.map(function (item) {
               return h('option', { value: item.id, selected: D.codeNewTemplate === item.id }, item.name)
             }))),
-          // 模板目录用 datalist 提示，仍可直接输入任意绝对路径。
-          field(t('daily.codeNewPath'), 'code-new-path', h('input', {
-            type: 'text',
-            id: 'code-new-path',
-            placeholder: t('daily.codeNewPath'),
-            value: D.codeNewPath,
-            class: 'grow-input',
-            list: 'code-new-path-options',
-            onchange: function (event) { D.codeNewPath = event.target.value },
-          })),
-          h('datalist', { id: 'code-new-path-options' }, templates.map(function (item) {
-            return h('option', { value: 'D:/code/' + String(item.id || 'project') })
-          })),
+          directoryField(t('daily.codeNewPath'), 'code-new-path', D.codeNewPath, function (value) { D.codeNewPath = value }),
           field(t('daily.codeNewName'), 'code-new-name', h('input', {
             type: 'text',
             id: 'code-new-name',
@@ -4317,14 +5790,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
             class: 'grow-input',
             onchange: function (event) { D.codeCloneUrl = event.target.value },
           })),
-          field(t('daily.codeClonePath'), 'code-clone-path', h('input', {
-            type: 'text',
-            id: 'code-clone-path',
-            placeholder: t('daily.codeNewPath'),
-            value: D.codeClonePath,
-            class: 'grow-input',
-            onchange: function (event) { D.codeClonePath = event.target.value },
-          })),
+          directoryField(t('daily.codeClonePath'), 'code-clone-path', D.codeClonePath, function (value) { D.codeClonePath = value }),
           field(t('daily.codeNewName'), 'code-clone-name', h('input', {
             type: 'text',
             id: 'code-clone-name',
@@ -4368,97 +5834,213 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       return workspacePanel()
     }
 
-    /** 只渲染工程区（中栏）：工程按钮条 + 输出页签 / 起始说明。 */
+    /** 三栏工作台的中栏：工程按钮条 + 当前工程的页签内容。 */
     function projectOnly () {
+      if (!D.codeProject) return codeHubView()
       return h('div', null,
-        h('div', { class: 'code-topbar' },
-          h('div', { class: 'code-project-anchor' },
-            h('button', {
-              class: 'btn code-project-button',
-              'aria-haspopup': 'menu',
-              'aria-expanded': D.codeMenuOpen ? 'true' : 'false',
-              onclick: function (event) { event.stopPropagation(); D.codeMenuOpen = !D.codeMenuOpen; renderKeepScroll() },
-            }, '▦ ' + (D.codeProject ? D.codeProject.name : t('daily.codeProjectButton')) + ' ▾'),
-            codeProjectMenu()),
-          D.codeProject ? h('button', { class: 'btn small', onclick: function () { D.codeProject = null; D.wsEntries = null; D.wsFile = ''; D.wsText = ''; render() } }, t('daily.codeBackProjects')) : null,
-          h('span', { class: 'spacer' }),
-          h('button', { class: 'btn small', onclick: codeEnvModal }, '⚙ ' + t('daily.codeEnv'))),
-        projectOutput())
+        codeTopbar(),
+        codeProjectTabs(D.codeProject))
     }
 
-    /** 工程区主体：有工程时是输出页签，否则是起始说明。 */
-    /** 工程区主体：有工程时是输出页签，否则留空。 */
-    function projectOutput () {
-      return D.codeProject
-        ? h('div', { class: 'panel code-output-card' }, codeOutputPanel(D.codeProject))
-        : null
+    /** 顶部工具条：工程按钮（下拉）在左，环境监测紧随其右，全部工程在右。 */
+    function codeTopbar () {
+      return h('div', { class: 'code-topbar' },
+        h('div', { class: 'code-project-anchor' },
+          h('button', {
+            class: 'btn code-project-button',
+            'aria-haspopup': 'menu',
+            'aria-expanded': D.codeMenuOpen ? 'true' : 'false',
+            onclick: function (event) {
+              event.stopPropagation()
+              D.codeMenuOpen = !D.codeMenuOpen
+              renderKeepScroll()
+            },
+          }, '▦ ' + (D.codeProject ? D.codeProject.name : t('daily.codeProjectButton')) + ' ▾'),
+          codeProjectMenu()),
+        h('button', { class: 'btn small', onclick: codeEnvModal }, '⚙ ' + t('daily.codeEnv')))
     }
 
     function codePage () {
       var caps = D.codeCapabilities || {}
       return h('div', { class: 'page code-page' },
-        h('section', { class: 'hero' },
-          h('h2', null, t('daily.codeWorkbench')),
-          h('p', null, t('daily.codeDesc')),
-          h('div', { class: 'meta' },
-            h('span', { class: 'pill' }, caps.shell ? t('daily.codeShellOn') : t('daily.codeShellOff')),
-            h('span', { class: 'pill' }, caps.env ? t('daily.codeEnvOn') : t('daily.codeEnvOff')))),
+        h('section', { class: 'hero code-hero' },
+          h('div', { class: 'code-hero-text' },
+            h('h2', null, t('daily.codeWorkbench')),
+            h('p', null, t('daily.codeDesc')),
+            h('div', { class: 'meta' },
+              h('span', { class: 'pill' }, caps.shell ? t('daily.codeShellOn') : t('daily.codeShellOff')),
+              h('span', { class: 'pill' }, caps.env ? t('daily.codeEnvOn') : t('daily.codeEnvOff')))),
+          h('button', { class: 'btn primary code-ai-cta', onclick: openAiCoding }, '✦ ' + t('daily.codeAiCoding'))),
         D.codeMessage ? h('div', { class: 'notice warn code-notice' }, D.codeMessage,
           h('button', { class: 'btn small', onclick: function () { D.codeMessage = ''; render() } }, '×')) : null,
         D.codeBusy ? h('div', { class: 'notice code-busy' }, t('daily.codeWorking')) : null,
+        codeTopbar(),
         D.codeProject ? codeProjectPanel(D.codeProject) : codeHubView())
-    }
-
-    /** 未绑定工程时的编程页：左工作区，右工程入口（打开 / 新建 / 克隆 + 工程列表），下方工具链与 AI 编程。 */
-    function codeHubView () {
-      return h('div', null,
-        h('div', { class: 'code-split-main' },
-          h('div', { class: 'code-col-tree' }, workspacePanel()),
-          h('div', { class: 'code-col-output' }, codeProjectHub())),
-        codeDetails(t('daily.codeEnv'), codeEnvPanel(), true),
-        h('div', { class: 'code-ai-entry' },
-          h('button', { class: 'btn code-ai-button', onclick: openAiCoding },
-            h('strong', null, '✦ ' + t('daily.codeAiCoding')),
-            h('span', { class: 'muted' }, t('daily.codeAiCodingHint')))))
     }
 
     /** 「AI 编程」：在右侧栏打开三栏工作台（对话 | 工程运行 | 工作区），由宿主注册的页签渲染。 */
     function openAiCoding () {
       try {
         lastSessionId = ''
-        window.parent.postMessage({ type: 'awbotdsh-intelligent-work:open-ai-coding' }, window.location.origin)
+        if (!window.parent || window.parent === window) return
+        var path = D.codeProject && D.codeProject.path ? D.codeProject.path : ''
+        window.parent.postMessage({ type: 'awbotdsh-intelligent-work:open-ai-coding', path: path }, window.location.origin)
       } catch (error) {
         // 独立打开面板时没有宿主，忽略。
       }
     }
 
-    /** 工程输出区：运行、预览、日志与设备调试各是一个页签，避免一长列折叠。 */
-    function codeOutputPanel (project) {
-      var tabs = [['runs', t('daily.codeRuns')], ['scripts', t('daily.codeScriptsSection')], ['git', t('daily.codeGit')], ['artifacts', t('daily.codeArtifactsSection')], ['reverse', t('daily.codeReverse')]]
-      if (codeDevicePanel(project)) tabs.splice(1, 0, ['devices', t('daily.codeDevices')])
-      var current = D.codeOutputTab
-      if (!tabs.some(function (tab) { return tab[0] === current })) current = 'runs'
-      var body = current === 'scripts' ? codeScriptsPanel(project)
-        : current === 'git' ? codeGitPanel(project)
-          : current === 'artifacts' ? codeArtifactsPanel(project)
-            : current === 'devices' ? codeDevicePanel(project)
-              : current === 'reverse' ? codeReversePanel(project)
-                : codeRunsPanel(project)
-      return h('div', null,
-        h('div', { class: 'code-tabs', role: 'tablist' },
+    /** 工程主标签：工作区 / 运行 / 设备预览 / AI 助手 / 版本管理 / 产物与打包 / 逆向工程。 */
+    function codeMainTabs (project) {
+      var tabs = [
+        ['workspace', t('daily.codeTabWorkspace')],
+        ['run', t('daily.codeTabRun')],
+      ]
+      if (codeDevicePanel(project)) tabs.push(['devices', t('daily.codeDevices')])
+      tabs.push(['assistant', t('daily.codeTabAssistant')])
+      tabs.push(['git', t('daily.codeGit')])
+      tabs.push(['artifacts', t('daily.codeArtifactsSection')])
+      tabs.push(['reverse', t('daily.codeReverse')])
+      return tabs
+    }
+
+    /** 当前工程的页签栏与内容：一次只显示一个标签，避免多块面板堆成一长列。 */
+    function codeProjectTabs (project) {
+      var tabs = codeMainTabs(project)
+      var current = D.codeTab
+      if (!tabs.some(function (tab) { return tab[0] === current })) current = 'workspace'
+      var body
+      if (current === 'run') {
+        body = h('div', { class: 'code-stack' },
+          h('div', { class: 'panel code-output-card' },
+            h('h4', { class: 'code-card-title' }, t('daily.codeScriptsSection')),
+            codeScriptsPanel(project)),
+          h('div', { class: 'panel code-output-card' },
+            h('h4', { class: 'code-card-title' }, t('daily.codeRuns')),
+            codeRunsPanel(project)))
+      } else if (current === 'devices') {
+        body = h('div', { class: 'panel code-output-card' }, codeDevicePanel(project))
+      } else if (current === 'assistant') {
+        body = h('div', { class: 'code-stack' },
+          codeTaskPanel(project),
+          codeSuperpowersPanel(project))
+      } else if (current === 'git') {
+        body = h('div', { class: 'panel code-output-card' }, codeGitPanel(project))
+      } else if (current === 'artifacts') {
+        body = h('div', { class: 'panel code-output-card' }, codeArtifactsPanel(project))
+      } else if (current === 'reverse') {
+        body = h('div', { class: 'panel code-output-card' }, codeReversePanel(project))
+      } else {
+        body = workspacePanel()
+      }
+      return h('div', { class: 'code-main' },
+        h('div', { class: 'code-main-tabs', role: 'tablist' },
           tabs.map(function (tab) {
             return h('button', {
-              class: 'code-tab' + (tab[0] === current ? ' active' : ''),
+              class: 'code-main-tab' + (tab[0] === current ? ' active' : ''),
               role: 'tab',
               'aria-selected': tab[0] === current ? 'true' : 'false',
-              onclick: function () {
-                D.codeOutputTab = tab[0]
-                if (tab[0] === 'reverse') loadCodeReverse()
-                renderKeepScroll()
-              },
+              onclick: function () { switchCodeTab(tab[0]) },
             }, tab[1])
           })),
-        h('div', { class: 'code-tab-body' }, body))
+        h('div', { class: 'code-main-body' }, body))
+    }
+
+    /** 切换工程主标签：按需补齐该标签的数据。 */
+    function switchCodeTab (tab) {
+      D.codeTab = tab
+      var project = D.codeProject
+      if (project) {
+        if (tab === 'git' && !D.codeGit) loadGit(project)
+        if (tab === 'git' && D.codeWorktrees === null) loadWorktrees(project)
+        else if (tab === 'artifacts' && !D.codeArtifacts) loadArtifacts(project)
+        else if (tab === 'assistant' && !D.codePlans) loadSuperpowers(project.id)
+        else if (tab === 'reverse') loadCodeReverse()
+        else if (tab === 'workspace' && !D.wsEntries) void loadWorkspace(D.wsPath || '.')
+      }
+      renderKeepScroll()
+    }
+
+    /** 未绑定工程：标签页切换三种入口（打开已有 / 新建 / 克隆），下方是本机工程列表。 */
+    function codeHubView () {
+      var projects = D.codeProjects || []
+      var templates = D.codeTemplates || []
+      var tab = D.codeHubTab === 'create' ? 'create' : D.codeHubTab === 'clone' ? 'clone' : 'open'
+      var body
+      if (tab === 'create') {
+        if (!D.codeNewTemplate && templates.length) D.codeNewTemplate = templates[0].id
+        body = h('div', { class: 'code-form' },
+          field(t('daily.codeTemplate'), 'code-new-template', h('select', {
+            id: 'code-new-template',
+            onchange: function (event) { D.codeNewTemplate = event.target.value },
+          }, templates.length
+            ? templates.map(function (item) {
+              return h('option', { value: item.id, selected: D.codeNewTemplate === item.id }, item.name)
+            })
+            : [h('option', { value: '' }, t('daily.codeTemplateEmpty'))])),
+          directoryField(t('daily.codeNewPath'), 'code-new-path', D.codeNewPath, function (value) { D.codeNewPath = value }, t('daily.codeNewHint')),
+          field(t('daily.codeNewName'), 'code-new-name', h('input', {
+            type: 'text',
+            id: 'code-new-name',
+            placeholder: t('daily.codeNewName'),
+            value: D.codeNewName,
+            class: 'grow-input',
+            onchange: function (event) { D.codeNewName = event.target.value },
+          })),
+          h('div', { class: 'toolbar' },
+            h('button', { class: 'btn primary', disabled: D.codeBusy, onclick: createCodeProject }, t('daily.codeCreate'))))
+      } else if (tab === 'clone') {
+        body = h('div', { class: 'code-form' },
+          field(t('daily.codeCloneUrl'), 'code-clone-url', h('input', {
+            type: 'text',
+            id: 'code-clone-url',
+            placeholder: 'https://github.com/owner/repo.git',
+            value: D.codeCloneUrl,
+            class: 'grow-input',
+            onchange: function (event) { D.codeCloneUrl = event.target.value },
+          }), { hint: t('daily.codeCloneHint') }),
+          directoryField(t('daily.codeClonePath'), 'code-clone-path', D.codeClonePath, function (value) { D.codeClonePath = value }),
+          field(t('daily.codeNewName'), 'code-clone-name', h('input', {
+            type: 'text',
+            id: 'code-clone-name',
+            placeholder: t('daily.codeNewName'),
+            value: D.codeCloneName,
+            class: 'grow-input',
+            onchange: function (event) { D.codeCloneName = event.target.value },
+          })),
+          h('div', { class: 'toolbar' },
+            h('button', { class: 'btn primary', disabled: D.codeBusy, onclick: cloneCodeProject }, t('daily.codeClone'))))
+      } else {
+        body = h('div', { class: 'code-form' },
+          directoryField(t('daily.codePath'), 'code-path', D.codeProjectPath, function (value) { D.codeProjectPath = value }, t('daily.codeOpenExistingHint')),
+          h('div', { class: 'toolbar' },
+            h('button', { class: 'btn primary', disabled: D.codeBusy, onclick: openCodeProject }, t('daily.codeOpen')),
+            h('button', { class: 'btn', disabled: D.codeBusy, onclick: function () { D.codeProjectPath = ''; loadCode() } }, t('daily.codeRefresh'))))
+      }
+      return h('div', { class: 'code-hub-layout' },
+        h('div', { class: 'panel code-hub-card' },
+          h('div', { class: 'code-main-tabs code-hub-tabs', role: 'tablist' },
+            [['open', t('daily.codeOpenExisting')], ['create', t('daily.codeNewProjectTitle')], ['clone', t('daily.codeClone')]].map(function (item) {
+              return h('button', {
+                class: 'code-main-tab' + (item[0] === tab ? ' active' : ''),
+                role: 'tab',
+                'aria-selected': item[0] === tab ? 'true' : 'false',
+                onclick: function () { switchCodeHubTab(item[0]) },
+              }, item[1])
+            })),
+          h('div', { class: 'code-main-body' }, body)),
+        h('div', { class: 'panel code-hub-list' },
+          h('div', { class: 'code-list-title' }, t('daily.codeProjects')),
+          projects.length
+            ? h('div', { class: 'code-project-list' }, projects.map(codeProjectRow))
+            : h('p', { class: 'muted' }, t('daily.codeNoProjects'))))
+    }
+
+    /** 切换工程入口标签：新建工程首次进入时拉一次模板。 */
+    function switchCodeHubTab (tab) {
+      D.codeHubTab = tab
+      if (tab === 'create') loadTemplates()
+      renderKeepScroll()
     }
 
     /* ------------------------------------------------ 思维导图 */
@@ -5687,8 +7269,8 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
             h('button', { class: 'btn small', onclick: function () { var a = document.createElement('a'); a.href = '/api/intelligent-work/daily/download?what=mindmap&id=' + encodeURIComponent(item.id) + '&format=xmind'; document.body.appendChild(a); a.click(); a.remove() } }, 'XMind'),
             h('button', {
               class: 'btn small danger',
-              onclick: function () {
-                if (!window.confirm(t('daily.mindmapDeleteConfirm'))) return
+              onclick: async function () {
+                if (!(await confirmDialog(t('daily.mindmapDeleteConfirm'), { confirmLabel: t('common.delete') }))) return
                 api('mindmap/remove', { id: item.id }).then(loadMindmaps).catch(reportError)
               },
             }, t('daily.mindmapDelete'))))
@@ -5821,11 +7403,11 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       }])
     }
 
-    function removeMapSheet () {
+    async function removeMapSheet () {
       if (!D.mapDoc || D.mapDoc.sheets.length <= 1) return
       var sheet = currentSheet()
       if (!sheet) return
-      if (!window.confirm(t('daily.mindmapRemoveSheetConfirm'))) return
+      if (!(await confirmDialog(t('daily.mindmapRemoveSheetConfirm'), { confirmLabel: t('common.delete') }))) return
       D.mapBusy = true
       render()
       api('mindmap/apply', {
@@ -6240,8 +7822,8 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
             h('button', { class: 'btn small', onclick: function () { exportFlow(item.id, 'png') } }, 'PNG'),
             h('button', {
               class: 'btn small danger',
-              onclick: function () {
-                if (!window.confirm(t('daily.flowchartDeleteConfirm'))) return
+              onclick: async function () {
+                if (!(await confirmDialog(t('daily.flowchartDeleteConfirm'), { confirmLabel: t('common.delete') }))) return
                 api('flowchart/remove', { id: item.id }).then(loadFlowcharts).catch(reportError)
               },
             }, t('daily.flowchartDelete'))))
@@ -6271,16 +7853,36 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         h('option', { value: 'approval' }, t('daily.flowchartTemplateApproval')),
         h('option', { value: 'swimlane', selected: templateId === 'swimlane' }, t('daily.flowchartTemplateSwimlane')),
         h('option', { value: 'sequence', selected: templateId === 'sequence' }, t('daily.flowchartTemplateSequence')),
-        h('option', { value: 'system', selected: templateId === 'system' }, t('daily.flowchartTemplateSystem')))
+        h('option', { value: 'system', selected: templateId === 'system' }, t('daily.flowchartTemplateSystem')),
+        h('option', { value: 'layered-arch', selected: templateId === 'layered-arch' }, t('daily.flowchartTemplateLayered')),
+        h('option', { value: 'erp-domains', selected: templateId === 'erp-domains' }, t('daily.flowchartTemplateErp')),
+        h('option', { value: 'approval-swimlane', selected: templateId === 'approval-swimlane' }, t('daily.flowchartTemplateApprovalLanes')),
+        h('option', { value: 'capability-matrix', selected: templateId === 'capability-matrix' }, t('daily.flowchartTemplateMatrix')))
       if (templateId) template.value = templateId
+      // 结构 JSON：填写后按结构化出图（泳道 / 分层 / 矩阵），留空则用上面的模板。
+      var structureInput = h('textarea', { rows: '8', class: 'mono-input', placeholder: '{"kind":"layered","layers":[{"name":"接入层","items":[{"label":"Web"}]}]}' })
       return showModal(t('daily.flowchartNew'), h('div', { class: 'panel' },
         h('label', { class: 'field' }, h('span', null, t('daily.flowchartNewTitle')), titleInput),
         h('label', { class: 'field' }, h('span', null, t('daily.flowchartShape')), template),
+        h('label', { class: 'field full' },
+          h('span', null, t('daily.flowchartStructure')),
+          structureInput,
+          h('div', { class: 'hint' }, t('daily.flowchartStructureHint'))),
       ), [{
         label: t('daily.flowchartNew'),
         kind: 'primary',
         onClick: function (close) {
-          api('flowchart/create', { title: titleInput.value, template: template.value }).then(function (doc) {
+          var raw = String(structureInput.value || '').trim()
+          var action = 'flowchart/create'
+          var body: Record<string, unknown> = { title: titleInput.value, template: template.value }
+          if (raw) {
+            var parsed: any
+            try { parsed = JSON.parse(raw) } catch (error) { toast(t('daily.flowchartStructureInvalid'), 'error'); return }
+            if (!parsed || typeof parsed !== 'object') { toast(t('daily.flowchartStructureInvalid'), 'error'); return }
+            action = 'flowchart/create-structured'
+            body = parsed
+          }
+          api(action, body).then(function (doc) {
             close()
             return openFlowchart(doc.id)
           }).catch(reportError)
@@ -6295,6 +7897,10 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       { id: 'swimlane', name: 'daily.flowchartTemplateSwimlane', desc: 'daily.flowchartTemplateSwimlaneDesc', tag: 'LANES' },
       { id: 'sequence', name: 'daily.flowchartTemplateSequence', desc: 'daily.flowchartTemplateSequenceDesc', tag: 'STEPS' },
       { id: 'system', name: 'daily.flowchartTemplateSystem', desc: 'daily.flowchartTemplateSystemDesc', tag: 'API' },
+      { id: 'layered-arch', name: 'daily.flowchartTemplateLayered', desc: 'daily.flowchartTemplateLayeredDesc', tag: 'LAYER' },
+      { id: 'erp-domains', name: 'daily.flowchartTemplateErp', desc: 'daily.flowchartTemplateErpDesc', tag: 'DOMAIN' },
+      { id: 'approval-swimlane', name: 'daily.flowchartTemplateApprovalLanes', desc: 'daily.flowchartTemplateApprovalLanesDesc', tag: 'ROLE' },
+      { id: 'capability-matrix', name: 'daily.flowchartTemplateMatrix', desc: 'daily.flowchartTemplateMatrixDesc', tag: 'MATRIX' },
       { id: 'blank', name: 'daily.flowchartTemplateBlank', desc: 'daily.flowchartTemplateBlankDesc', tag: 'EMPTY' },
     ]
 
@@ -7430,6 +9036,134 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
     /**
      * 样式面板：选中元素后打开，批量改颜色、字号、文字对齐，并可对多选做对齐/分布。
      */
+    /** 原生图表渲染：把 Archify JSON-IR 交给后端渲染成可交互查看器，并给出打开入口。 */
+    function flowNativePanel () {
+      var TYPES = [
+        ['workflow', '工作流'], ['architecture', '架构图'], ['sequence', '时序图'], ['dataflow', '数据流'],
+        ['lifecycle', '状态机'], ['erd', 'ER 图'], ['class', '类图'], ['tree', '树形图'],
+        ['timeline', '时间线'], ['waterfall', '瀑布图'],
+      ]
+      var type = h('select', { class: 'fc-align' }, TYPES.map(function (item) { return h('option', { value: item[0] }, item[1]) }))
+      var area = h('textarea', { rows: 12, spellcheck: 'false', placeholder: '在此粘贴 Archify JSON-IR 文档（含 meta.title 与 meta.output），或从当前流程图导入。' })
+      var importBtn = h('button', {
+        class: 'btn small',
+        onclick: function () {
+          if (!D.flowDoc) { toast(t('daily.flowchartNoSelection'), 'warn'); return }
+          void apiGet('flowchart/svg', { id: D.flowDoc.id })
+            .then(function (res) {
+              type.value = 'workflow'
+              area.value = JSON.stringify({ schema_version: 2, diagram_type: 'workflow', meta: { title: D.flowDoc.title, output: 'diagram.html' }, svg: res && res.svg ? '(查看器将复用当前流程图布局)' : '' }, null, 2)
+            })
+            .catch(reportError)
+        },
+      }, '从当前流程图导入')
+      var runBtn = h('button', {
+        class: 'btn primary',
+        onclick: function () {
+          var document
+          try { document = JSON.parse(area.value) } catch (error) { toast('JSON 格式不合法', 'warn'); return }
+          runBtn.disabled = true
+          api('flowchart/native-render', { type: type.value, document: document })
+            .then(function (result) {
+              runBtn.disabled = false
+              toast(t('daily.flowchartNativeDone'), 'ok')
+              if (result && result.downloadUrl) showModal('渲染结果', h('div', { class: 'panel' },
+                h('p', null, result.filename + ' · ' + Math.round((result.bytes || 0) / 1024) + ' KB'),
+                h('a', { class: 'btn primary', href: result.downloadUrl, target: '_blank', rel: 'noopener' }, t('daily.flowchartOpenResult'))))
+            })
+            .catch(function (error) { runBtn.disabled = false; reportError(error) })
+        },
+      }, t('daily.flowchartRender'))
+      return showModal(t('daily.flowchartNativeRender'), h('div', { class: 'panel' },
+        h('label', { class: 'field' }, h('span', null, t('daily.flowchartShape')), type),
+        h('label', { class: 'field' }, h('span', null, 'JSON-IR'), area),
+        h('div', { class: 'fc-toolrow' }, importBtn, runBtn)))
+    }
+
+    /** 语义设置：阶段、分组、主路径与所选节点的解释/来源，写回 FlowDoc。 */
+    function flowSemanticPanel () {
+      if (!D.flowDoc) return
+      var doc = D.flowDoc
+      var selected = flowSelection()[0] ? flowNodeOf(doc, flowSelection()[0]) : null
+      var phases = (doc.phases || []).map(function (item) { return item.label + ' [' + item.fromCol + '-' + item.toCol + ']' }).join('，') || '（无）'
+      var groups = (doc.groups || []).map(function (item) { return item.label }).join('，') || '（无）'
+      var mainPath = (doc.mainPath || []).join(' → ') || '（无）'
+      var explanation = h('textarea', { rows: 3, placeholder: '节点解释（1-1200 字），显示在查看器的语义护照中。' }, selected && selected.explanation ? selected.explanation : '')
+      var sources = h('input', { type: 'text', placeholder: '来源证据，用逗号分隔，如 src/a.ts:12, docs/b.md', value: selected && selected.sources ? selected.sources.join(', ') : '' })
+      var saveNode = function () {
+        if (!selected) { toast(t('daily.flowchartNoSelection'), 'warn'); return }
+        var list = sources.value.split(',').map(function (item) { return item.trim() }).filter(Boolean)
+        var patch: any = { explanation: explanation.value.trim() }
+        patch.sources = list.length ? list : null
+        void applyFlowOps([{ op: 'updateNode', id: selected.id, patch: patch }], t('daily.flowchartUpdated'))
+      }
+      var phaseLabel = h('input', { type: 'text', placeholder: '阶段名，如：受理' })
+      var phaseFrom = h('input', { type: 'number', min: '0', max: '5', value: '0', placeholder: '起始列' })
+      var phaseTo = h('input', { type: 'number', min: '0', max: '5', value: '5', placeholder: '结束列' })
+      var addPhase = function () {
+        var label = phaseLabel.value.trim()
+        if (!label) { toast('请填写阶段名', 'warn'); return }
+        var list = (doc.phases || []).slice()
+        list.push({
+          id: 'phase_' + Date.now().toString(36),
+          label: label,
+          fromCol: Math.max(0, Math.min(5, Number(phaseFrom.value) || 0)),
+          toCol: Math.max(0, Math.min(5, Number(phaseTo.value) || 0)),
+        })
+        void applyFlowOps([{ op: 'setPhases', phases: list }], t('daily.flowchartUpdated'))
+      }
+      var groupLabel = h('input', { type: 'text', placeholder: '分组名，如：校验组' })
+      var groupLane = h('input', { type: 'text', placeholder: '泳道 id（可空，默认 main）' })
+      var groupFrom = h('input', { type: 'number', min: '0', max: '5', value: '0' })
+      var groupTo = h('input', { type: 'number', min: '0', max: '5', value: '1' })
+      var addGroup = function () {
+        var label = groupLabel.value.trim()
+        if (!label) { toast('请填写分组名', 'warn'); return }
+        var list = (doc.groups || []).slice()
+        list.push({
+          id: 'group_' + Date.now().toString(36),
+          label: label,
+          lane: groupLane.value.trim() || 'main',
+          fromCol: Math.max(0, Math.min(5, Number(groupFrom.value) || 0)),
+          toCol: Math.max(0, Math.min(5, Number(groupTo.value) || 0)),
+        })
+        void applyFlowOps([{ op: 'setGroups', groups: list }], t('daily.flowchartUpdated'))
+      }
+      var clearSemantics = function () {
+        void applyFlowOps([{ op: 'setPhases', phases: [] }, { op: 'setGroups', groups: [] }, { op: 'setMainPath', ids: [] }], t('daily.flowchartUpdated'))
+      }
+      var derivePath = function () {
+        var ids: string[] = []
+        var current = doc.nodes.filter(function (node) { return !doc.edges.some(function (edge) { return edge.to === node.id }) })[0]
+        var guard = 0
+        while (current && guard < doc.nodes.length) {
+          ids.push(current.id)
+          var next = doc.edges.filter(function (edge) { return edge.from === current.id })[0]
+          current = next ? flowNodeOf(doc, next.to) : null
+          guard += 1
+        }
+        if (ids.length < 2) { toast('没有可推导的主路径', 'warn'); return }
+        void applyFlowOps([{ op: 'setMainPath', ids: ids }], t('daily.flowchartUpdated'))
+      }
+      return showModal(t('daily.flowchartSemantics'), h('div', { class: 'panel' },
+        h('p', { class: 'muted' }, '阶段：' + phases),
+        h('p', { class: 'muted' }, '分组：' + groups),
+        h('p', { class: 'muted' }, '主路径：' + mainPath),
+        h('div', { class: 'fc-toolrow' },
+          h('button', { class: 'btn small', onclick: derivePath }, t('daily.flowchartDerivePath')),
+          h('button', { class: 'btn small danger', onclick: clearSemantics }, t('daily.flowchartClearSemantics'))),
+        h('hr'),
+        h('p', null, '阶段'),
+        h('div', { class: 'fc-toolrow' }, phaseLabel, phaseFrom, phaseTo, h('button', { class: 'btn small', onclick: addPhase }, '添加阶段')),
+        h('p', null, '分组'),
+        h('div', { class: 'fc-toolrow' }, groupLabel, groupLane, groupFrom, groupTo, h('button', { class: 'btn small', onclick: addGroup }, '添加分组')),
+        h('hr'),
+        h('p', null, selected ? '选中节点：' + (selected.text || selected.id) : '未选中节点'),
+        h('label', { class: 'field' }, h('span', null, '解释'), explanation),
+        h('label', { class: 'field' }, h('span', null, '来源'), sources),
+        h('div', { class: 'fc-toolrow' }, h('button', { class: 'btn primary', disabled: !selected, onclick: saveNode }, t('daily.flowchartSaveNode')))))
+    }
+
     function flowStylePanel () {
       var ids = flowSelection()
       if (!ids.length) { toast(t('daily.flowchartNoSelection'), 'warn'); return }
@@ -7475,6 +9209,29 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
             return h('button', { class: 'btn small', onclick: function () { flowAlign(item[0]) } }, t(item[1]))
           })) : null,
       ), [{ label: t('common.close'), kind: 'ghost' }], true)
+    }
+
+    /** 检查导出 SVG 的文字排版并弹窗展示：出框 / 未居中 / 越界 / 行间重叠。 */
+    function checkFlowText () {
+      if (!D.flowDoc || D.flowBusy) return
+      D.flowBusy = true
+      renderKeepScroll()
+      apiGet('flowchart/check-text', { id: D.flowDoc.id }).then(function (report) {
+        var issues = (report && report.issues) || []
+        var stats = (report && report.stats) || {}
+        showModal(t('daily.flowchartCheckText'), h('div', { class: 'panel' },
+          h('p', { class: issues.length ? 'notice warn' : 'notice ok' },
+            issues.length
+              ? t('daily.flowchartCheckTextIssues', { count: issues.length })
+              : t('daily.flowchartCheckTextOk')),
+          h('p', { class: 'muted' }, t('daily.flowchartCheckTextStats', { lines: stats.textLines || 0, inBox: stats.inBox || 0, free: stats.free || 0 })),
+          issues.length ? h('div', { class: 'stack' }, issues.slice(0, 100).map(function (issue) {
+            return h('div', { class: 'muted' }, issue.message)
+          })) : null), [{ label: t('common.close'), kind: 'primary', onClick: function (close) { close() } }])
+      }).catch(reportError).then(function () {
+        D.flowBusy = false
+        renderKeepScroll()
+      })
     }
 
     /** 快捷键帮助：列出的都是代码里真正支持的组合。 */
@@ -7621,6 +9378,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         }),
         h('button', { class: 'btn small', title: t('daily.flowchartZoomIn'), onclick: function () { flowZoomAt(1.2, 0, 0) } }, '+'),
         h('span', { class: 'fc-zoom-value' }, Math.round(D.flowZoom * 100) + '%'),
+        h('button', { class: 'btn small', title: t('daily.flowchartCheckTextHint'), onclick: checkFlowText }, t('daily.flowchartCheckText')),
         h('button', { class: 'btn small', onclick: function () { D.flowZoom = 1; D.flowPanX = 0; D.flowPanY = 0; render() } }, t('daily.flowchartZoomFit')))
       if (D.flowRenameId) {
         canvas.appendChild(h('input', {
@@ -7703,6 +9461,8 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
               h('button', { class: 'btn small', disabled: D.flowBusy || D.flowHistoryIndex >= D.flowHistory.length - 1, onclick: flowRedo }, t('daily.flowchartRedo')),
               h('span', { class: 'fc-divider' }),
               h('button', { class: 'btn small', disabled: D.flowBusy, onclick: function () { void applyFlowOps([{ op: 'autoLayout' }], t('daily.flowchartUpdated')) } }, t('daily.flowchartAutoLayout')),
+              h('button', { class: 'btn small', onclick: flowNativePanel }, t('daily.flowchartNativeRender')),
+              h('button', { class: 'btn small', onclick: flowSemanticPanel }, t('daily.flowchartSemantics')),
               h('button', { class: 'btn small', onclick: flowStylePanel }, t('daily.flowchartStyleBtn')),
               h('button', { class: 'btn small', onclick: flowGroupSelected }, t('daily.flowchartGroup')),
               h('button', { class: 'btn small', onclick: flowUngroupSelected }, t('daily.flowchartUngroup')),
@@ -7770,8 +9530,6 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       var view = viewParam()
       if (view === 'workspace') return h('div', { class: 'page code-page code-embed' }, workspaceOnly())
       if (view === 'project') return h('div', { class: 'page code-page code-embed' }, projectOnly())
-      if (view === 'workspace') return h('div', { class: 'page code-page code-embed' }, workspaceOnly())
-      if (view === 'project') return h('div', { class: 'page code-page code-embed' }, projectOnly())
       if (D.page === 'meeting' && meetingViews) return meetingViews.page()
       // 文档 / 表格 / 演示三件套只由独立编辑器脚本渲染；旧表单页已移除。
       if (D.page === 'word' || D.page === 'word-project') return wordEditor ? wordEditor.page() : editorMissing('word')
@@ -7780,9 +9538,12 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       if (D.page === 'prototype') return prototypeViews ? prototypeViews.page() : h('div', { class: 'notice error' }, t('daily.protoScriptMissing'))
       if (D.page === 'bid-suite') return bidSuitePage()
       if (D.page === 'tables') return tablesPage()
+      if (D.page === 'memos') return memosPage()
+      if (D.page === 'presentations') return presentationsPage()
       if (D.page === 'convert') return convertPage()
       if (D.page === 'pdf') return pdfPage()
       if (D.page === 'bid-project') return bidProjectPage()
+      if (D.page === 'tender-review') return tenderReviewPage()
       if (D.page === 'research') return researchProjectsPage()
       if (D.page === 'research-project') return researchProjectPage()
       if (D.page === 'code') return codePage()
@@ -7829,6 +9590,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         return true
       }
       if (D.page === 'bid-project') { D.project = null; D.suiteTab = 'bid'; go('bid-suite'); return true }
+      if (D.page === 'tender-review') { D.reviewProject = null; D.suiteTab = 'review'; go('bid-suite'); return true }
       if (D.page === 'research-project') { D.researchProject = null; D.researchError = ''; go('research'); return true }
       if (D.page === 'research') { D.researchProjects = null; go('home'); return true }
       if (D.page === 'ppt-project') {
@@ -7848,7 +9610,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       if (D.page === 'mindmap' || D.page === 'flowchart') { D.page = 'home'; render(); return true }
       if (D.page === 'tables' && D.tableId) { D.tableId = 0; D.tableRows = null; render(); return true }
       if (D.page === 'code') { D.page = 'home'; stopCodePoll(); stopWorkspacePoll(); render(); return true }
-      if (D.page === 'bid-suite' || D.page === 'tables' || D.page === 'convert' || D.page === 'pdf' || D.page === 'ppt' || D.page === 'word' || D.page === 'excel' || D.page === 'mindmap') { D.page = 'home'; render(); return true }
+      if (D.page === 'bid-suite' || D.page === 'tables' || D.page === 'memos' || D.page === 'presentations' || D.page === 'convert' || D.page === 'pdf' || D.page === 'ppt' || D.page === 'word' || D.page === 'excel' || D.page === 'mindmap') { D.page = 'home'; render(); return true }
       return false
     }
 
@@ -7962,7 +9724,23 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       })
     }
 
-    return { page: page, go: go, back: back, atHome: function () { return D.page === 'home' }, currentPage: function () { return D.page }, loadMeta: loadMeta, afterRender: afterRender }
+    return {
+      page: page, go: go, back: back, atHome: function () { return D.page === 'home' },
+      currentPage: function () { return D.page }, loadMeta: loadMeta, afterRender: afterRender,
+      /**
+       * 外部入口（全局搜索）按类型打开文档：pdf 走 PDF 页，word / excel / ppt 交给各自的编辑器。
+       * 编辑器脚本缺失时只给出错误提示，不抛错。
+       */
+      openDocument: function (kind, id) {
+        if (kind === 'pdf') { openPdfDoc(id); return }
+        var target = kind === 'excel' ? 'excel' : kind === 'ppt' ? 'ppt' : 'word'
+        var editor = target === 'word' ? wordEditor : target === 'excel' ? excelEditor : pptEditor
+        D.error = ''
+        D.page = target + '-project'
+        if (editor && typeof editor.openById === 'function') editor.openById(id)
+        else { D.error = t('daily.editorMissing', { editor: target }); render() }
+      },
+    }
   }
 
   ;(window as any).AwbotdshInsightDailyViews = { install: install }

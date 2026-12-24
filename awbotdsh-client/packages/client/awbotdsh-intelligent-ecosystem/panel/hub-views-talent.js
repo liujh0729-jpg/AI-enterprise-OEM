@@ -95,6 +95,7 @@
         h('input', {
           type: 'search',
           placeholder: t('conn.searchPlaceholder'),
+          'aria-label': t('hub.talent.search'),
           value: state.keyword,
           style: 'flex:1;min-width:220px',
           onchange: function (event) { state.keyword = event.target.value.trim(); state.page = 1; loadList(core, state) }

@@ -8,7 +8,7 @@
   height: 96rpx;
   border-radius: 48rpx;
   margin-right: 20rpx;
-  background: #eef1f6;
+  background: var(--bg-subtle, #eef1f6);
 }
 
 .avatar-empty {
@@ -16,7 +16,7 @@
   align-items: center;
   justify-content: center;
   font-size: 26rpx;
-  color: #8a8f99;
+  color: var(--text-muted, #8a8f99);
   overflow: hidden;
 }
 
@@ -28,8 +28,8 @@
 .badge {
   padding: 6rpx 16rpx;
   border-radius: 20rpx;
-  background: #eef3ff;
-  color: #3370ff;
+  background: var(--brand-soft, #eef3ff);
+  color: var(--brand, #3370ff);
   font-size: 24rpx;
 }
 
@@ -41,24 +41,24 @@
   margin-top: 16rpx;
   padding: 16rpx;
   border-radius: 12rpx;
-  background: #fff7e8;
-  color: #b26a00;
+  background: var(--warning-soft, #fff7e8);
+  color: var(--warning-text, #b26a00);
   font-size: 24rpx;
   line-height: 1.6;
 }
 
 .notice-warn {
-  background: #fdecec;
-  color: #c62828;
+  background: var(--danger-soft, #fdecec);
+  color: var(--danger, #e5484d);
 }
 
 .stats {
   display: flex;
   margin: 0 24rpx;
   padding: 24rpx 0;
-  background: #fff;
+  background: var(--bg-card, #fff);
   border-radius: 16rpx;
-  box-shadow: 0 2rpx 12rpx rgba(31, 35, 41, 0.04);
+  box-shadow: 0 2rpx 12rpx var(--shadow, rgba(31, 35, 41, 0.04));
 }
 
 .stat {
@@ -78,7 +78,7 @@
   margin-top: 16rpx;
   padding: 20rpx;
   border-radius: 12rpx;
-  background: #f7f9ff;
+  background: var(--brand-soft, #f7f9ff);
 }
 
 .next-time {
@@ -93,7 +93,7 @@
 
 .next-link {
   margin-top: 12rpx;
-  color: #3370ff;
+  color: var(--brand, #3370ff);
   font-size: 26rpx;
 }
 
@@ -114,5 +114,5 @@
   padding: 24rpx 0;
   text-align: center;
   font-size: 26rpx;
-  color: #1f2329;
+  color: var(--text-primary, #1f2329);
 }

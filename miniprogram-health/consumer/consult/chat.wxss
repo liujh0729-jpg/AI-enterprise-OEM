@@ -2,7 +2,7 @@
   display: flex;
   flex-direction: column;
   height: 100vh;
-  background: #f5f6f8;
+  background: var(--bg-page, #f5f6f8);
 }
 
 .msgs {
@@ -28,14 +28,14 @@
 
 .msg-name {
   margin-bottom: 8rpx;
-  color: #8a8f99;
+  color: var(--text-tertiary, #8a8f99);
   font-size: 22rpx;
 }
 
 .bubble {
   max-width: 70%;
   padding: 16rpx 20rpx;
-  background: #fff;
+  background: var(--bg-card, #fff);
   border-radius: 4rpx 20rpx 20rpx 20rpx;
   font-size: 28rpx;
   line-height: 1.6;
@@ -43,8 +43,8 @@
 }
 
 .mine .bubble {
-  background: #1a73e8;
-  color: #fff;
+  background: var(--brand, #1a73e8);
+  color: var(--text-on-brand, #fff);
   border-radius: 20rpx 4rpx 20rpx 20rpx;
 }
 
@@ -55,17 +55,17 @@
 
 .msg-file {
   margin-top: 8rpx;
-  color: #8a8f99;
+  color: var(--text-tertiary, #8a8f99);
   font-size: 24rpx;
 }
 
 .mine .msg-file {
-  color: rgba(255, 255, 255, 0.8);
+  color: var(--text-on-brand-weak, rgba(255, 255, 255, 0.8));
 }
 
 .msg-time {
   margin-top: 8rpx;
-  color: #a6abb3;
+  color: var(--text-placeholder, #a6abb3);
   font-size: 20rpx;
 }
 
@@ -78,8 +78,8 @@
   align-items: center;
   padding: 12rpx 24rpx;
   padding-bottom: calc(12rpx + env(safe-area-inset-bottom));
-  background: #fff;
-  box-shadow: 0 -2rpx 12rpx rgba(31, 35, 41, 0.06);
+  background: var(--bg-card, #fff);
+  box-shadow: 0 -2rpx 12rpx var(--shadow, rgba(31, 35, 41, 0.06));
 }
 
 .msg-input {

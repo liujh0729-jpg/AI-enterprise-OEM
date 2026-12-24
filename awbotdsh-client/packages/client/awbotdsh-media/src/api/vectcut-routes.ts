@@ -2,6 +2,7 @@
  * VectCut 域：AI 剪辑自动化的规划、运行、恢复、取消、预览，草稿与预设动作。
  * 全部落在 `/api/drama/vectcut/*` 上。
  */
+import { stat } from 'node:fs/promises'
 import type { ApiContext } from './http.js'
 
 export function registerVectcutRoutes(api: ApiContext): void {
@@ -48,6 +49,42 @@ export function registerVectcutRoutes(api: ApiContext): void {
   api.postJson('vectcut/automation/open-editor', async (_req, res, _url, body) => { send(res, 200, await service.openVectcutEditor(text(body.editor))) })
   api.postJson('vectcut/automation/cancel', async (_req, res, _url, body) => { send(res, 200, await service.cancelVectcutAutomation(text(body.id))) })
   api.postJson('vectcut/drafts', async (_req, res, _url, body) => { send(res, 200, await service.vectcutDraftAction(body)) })
+  api.postJson('vectcut/editor', async (_req, res, _url, body) => { send(res, 200, await service.vectcutEditorAction(body)) })
+  api.postJson('vectcut/editor/polish', async (_req, res, _url, body) => { send(res, 200, await service.vectcutEditorPolish(body)) })
+  api.postJson('vectcut/editor/agent', async (_req, res, _url, body) => { send(res, 200, await service.vectcutEditorAgent(body)) })
   api.postJson('vectcut/templates', async (_req, res, _url, body) => { send(res, 200, await service.vectcutTemplateAction(body)) })
   api.postJson('vectcut/presets', async (_req, res, _url, body) => { send(res, 200, await service.vectcutPresetAction(body)) })
+  api.postJson('vectcut/nle-export', async (_req, res, _url, body) => { send(res, 200, await service.vectcutNleExport(body)) })
+  // 下载真实导出渲染的成品文件：documentId 与文件名都做白名单校验，防止路径逃逸。
+  api.get('vectcut/editor/export', async (req, res, url) => {
+    const documentId = url.searchParams.get('documentId') || ''
+    const file = url.searchParams.get('file') || ''
+    const target = service.vectcutEditorExportFile(documentId, file)
+    if (target === null) {
+      send(res, 404, { error: '导出文件不存在' })
+      return
+    }
+    const info = await stat(target).catch(() => null)
+    if (info === null || !info.isFile()) {
+      send(res, 404, { error: '导出文件不存在' })
+      return
+    }
+    const name = encodeURIComponent(file)
+    res.setHeader('content-disposition', `attachment; filename*=UTF-8''${name}`)
+    await api.serveStoredFile(req, res, target, 'private, no-store')
+  })
+  // 剪辑器预览用的本地媒体文件：仅接受媒体扩展名的本机绝对路径（宿主所有者可访问）。
+  api.get('vectcut/editor/media', async (req, res, url) => {
+    const target = service.vectcutEditorLocalMedia(url.searchParams.get('path') || '')
+    if (target === null) {
+      send(res, 404, { error: '媒体文件不存在' })
+      return
+    }
+    const info = await stat(target).catch(() => null)
+    if (info === null || !info.isFile()) {
+      send(res, 404, { error: '媒体文件不存在' })
+      return
+    }
+    await api.serveStoredFile(req, res, target, 'private, max-age=60')
+  })
 }

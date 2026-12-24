@@ -14,8 +14,8 @@
   height: 120rpx;
   margin-right: 24rpx;
   border-radius: 50%;
-  background: #eef3ff;
-  color: #3370ff;
+  background: var(--brand-soft, #eef3ff);
+  color: var(--brand, #3370ff);
   text-align: center;
   line-height: 120rpx;
   font-size: 44rpx;
@@ -36,5 +36,5 @@
   height: 200rpx;
   margin: 0 12rpx 12rpx 0;
   border-radius: 12rpx;
-  background: #f0f1f5;
+  background: var(--bg-subtle, #f0f1f5);
 }

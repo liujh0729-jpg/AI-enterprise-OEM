@@ -13,7 +13,7 @@
   height: 120rpx;
   margin-right: 24rpx;
   border-radius: 50%;
-  background: #e5e9f2;
+  background: var(--bg-subtle, #e5e9f2);
 }
 
 .profile-name {
@@ -23,7 +23,7 @@
 
 .profile-meta {
   margin-top: 8rpx;
-  color: #8a8f99;
+  color: var(--text-tertiary, #8a8f99);
   font-size: 24rpx;
 }
 
@@ -35,7 +35,7 @@
 .stat {
   flex: 1;
   text-align: center;
-  border-right: 1rpx solid #f0f1f5;
+  border-right: 1rpx solid var(--border-subtle, #f0f1f5);
 }
 
 .stat:last-child {
@@ -45,12 +45,12 @@
 .stat-value {
   font-size: 34rpx;
   font-weight: 600;
-  color: #1f2329;
+  color: var(--text-primary, #1f2329);
 }
 
 .stat-label {
   margin-top: 6rpx;
-  color: #8a8f99;
+  color: var(--text-tertiary, #8a8f99);
   font-size: 22rpx;
 }
 
@@ -62,8 +62,8 @@
   width: 100%;
   padding: 26rpx 0;
   border-radius: 12rpx;
-  background: #f7f8fa;
-  color: #3d434b;
+  background: var(--bg-input, #f7f8fa);
+  color: var(--text-primary, #3d434b);
   font-size: 26rpx;
   text-align: center;
 }
@@ -79,7 +79,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 20rpx 0;
-  border-bottom: 1rpx solid #f0f1f5;
+  border-bottom: 1rpx solid var(--border-subtle, #f0f1f5);
 }
 
 .grant:last-child {
@@ -90,7 +90,7 @@
   font-size: 34rpx;
   letter-spacing: 4rpx;
   font-weight: 600;
-  color: #1a73e8;
+  color: var(--brand-text, #1a73e8);
 }
 
 .rows {
@@ -102,7 +102,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 26rpx 0;
-  border-bottom: 1rpx solid #f0f1f5;
+  border-bottom: 1rpx solid var(--border-subtle, #f0f1f5);
   font-size: 28rpx;
 }
 
@@ -111,7 +111,7 @@
 }
 
 .row-arrow {
-  color: #c4c8d0;
+  color: var(--text-disabled, #c4c8d0);
   font-size: 34rpx;
 }
 
@@ -122,13 +122,13 @@
 
 .logout {
   padding: 24rpx;
-  color: #d93026;
+  color: var(--danger-text, #e5484d);
   font-size: 28rpx;
 }
 
 .footer-tip {
   margin-top: 16rpx;
-  color: #a6abb3;
+  color: var(--text-placeholder, #a6abb3);
   font-size: 22rpx;
   line-height: 1.6;
 }
@@ -145,13 +145,13 @@
 
 .guest-desc {
   margin: 16rpx 0 32rpx;
-  color: #8a8f99;
+  color: var(--text-tertiary, #8a8f99);
   font-size: 26rpx;
   line-height: 1.6;
 }
 
 .guest-link {
   margin-top: 24rpx;
-  color: #1a73e8;
+  color: var(--brand-text, #1a73e8);
   font-size: 24rpx;
 }

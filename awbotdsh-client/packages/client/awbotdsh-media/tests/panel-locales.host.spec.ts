@@ -82,6 +82,14 @@ describe('drama panel locale runtime', () => {
     expect(en['projects.empty']).not.toContain('drama projects')
   })
 
+  it('3D 模型分类文案中英文成对存在', () => {
+    const { zh, en } = panelLocales()
+    expect(zh['models.category.threeD']).toBe('3D 模型')
+    expect(en['models.category.threeD']).toBe('3D model')
+    expect(zh['models.category.threeD']).not.toBe('')
+    expect(en['models.category.threeD']).not.toBe('')
+  })
+
   it('translates known backend diagnostics and preserves unknown diagnostics verbatim', () => {
     const panel = panelWindow().DramaPanel
     panel.setLocale('en')

@@ -209,34 +209,31 @@ try {
     $results.Add('registered-directory-and-checked-launch')
     $results.Add('launch-failure-retry-and-prompt-dismissal')
 
-    function Assert-RunningRejected([Diagnostics.Process]$Setup) {
-        [void](Wait-Control $Setup $copy.INSTALLER_RUNNING -Dialog)
-        $visible = [InstallerCapture]::VisibleText($Setup.Id)
-        if ($visible.Contains('HarnessInstallerProgress')) { throw 'Running-app rejection started progress UI' }
-        if (Get-ChildItem -LiteralPath $OutputDirectory -Directory -Filter 'Installed App.new-*') { throw 'Running-app rejection staged payload files' }
-        Dismiss $Setup $copy.INSTALLER_RUNNING
-        if (-not $Setup.WaitForExit(10000) -or $Setup.ExitCode -ne 2 -or $app.HasExited) { throw 'Running application was not preserved' }
-    }
-    $process = Start-Process -FilePath $Installer -ArgumentList ('/THEME=dark /D=' + $installPath) -PassThru -WindowStyle Hidden
-    $processes.Add($process)
-    Assert-RunningRejected $process
-    $results.Add('running-app-rejected-before-welcome-and-extraction')
-    Run-Silent ('/S /D=' + $installPath) 2
-    if ($app.HasExited) { throw 'Silent rejection stopped the running application' }
-    if (Get-ChildItem -LiteralPath $OutputDirectory -Directory -Filter 'Installed App.new-*') { throw 'Silent rejection staged payload files' }
-    $results.Add('silent-running-app-rejected-before-extraction')
-    Dismiss $app 'Installer test application is running.'
-    if (-not $app.WaitForExit(10000)) { throw 'Test application did not exit' }
+    $process = Start-Setup dark
+    if (-not $app.WaitForExit(15000)) { throw 'Running application was not closed automatically' }
+    $bounds = [InstallerCapture]::Bounds([InstallerCapture]::Find($process.Id))
+    Click-Control $process $copy.INSTALLER_INSTALL
+    Finish-Setup $process $false dark $bounds
+    if (-not (Test-Path -LiteralPath $appPath)) { throw 'Installation after closing the running application did not finish' }
+    $results.Add('running-app-closed-before-installation')
+
+    $app = Start-Process -FilePath $appPath -PassThru -WindowStyle Hidden
+    $processes.Add($app)
+    [void](Wait-Control $app 'Installer test application is running.' -Dialog)
+    Run-Silent ('/S /D=' + $installPath) 0
+    if (-not $app.WaitForExit(10000)) { throw 'Silent installation did not close the running application' }
+    if (-not (Test-Path -LiteralPath $appPath)) { throw 'Silent installation removed the application' }
+    $results.Add('silent-running-app-closed-before-extraction')
 
     $process = Start-Setup dark
     $app = Start-Process -FilePath $appPath -PassThru -WindowStyle Hidden
     $processes.Add($app)
     [void](Wait-Control $app 'Installer test application is running.' -Dialog)
+    $bounds = [InstallerCapture]::Bounds([InstallerCapture]::Find($process.Id))
     Click-Control $process $copy.INSTALLER_INSTALL
-    Assert-RunningRejected $process
-    Dismiss $app 'Installer test application is running.'
-    if (-not $app.WaitForExit(10000)) { throw 'Test application did not exit' }
-    $results.Add('app-started-on-welcome-rejected-before-extraction')
+    if (-not $app.WaitForExit(15000)) { throw 'Installer did not close the application started on the welcome page' }
+    Finish-Setup $process $false dark $bounds
+    $results.Add('app-started-on-welcome-closed-before-extraction')
 
     $otherPath = Join-Path $OutputDirectory 'Other Installation'
     New-Item -ItemType Directory -Path $otherPath | Out-Null

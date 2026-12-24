@@ -293,19 +293,28 @@ Page({
           return new Promise((resolve) => {
             wx.requestPayment(
               Object.assign({}, created.payParams, {
-                success: () => resolve(created),
+                success: () => resolve({ created: created, paid: true }),
                 fail: () => {
                   wx.showToast({ title: "支付未完成，可在订单中继续", icon: "none" });
-                  resolve(created);
+                  resolve({ created: created, paid: false });
                 },
               }),
             );
           });
         }
-        return created;
+        return { created: created, paid: false };
       })
-      .then((created) => {
-        wx.redirectTo({ url: "/pages/order/detail?id=" + created.orderId });
+      .then((result) => {
+        const created = result.created;
+        const goDetail = () => {
+          wx.redirectTo({ url: "/pages/order/detail?id=" + created.orderId });
+        };
+        if (result.paid) {
+          wx.showToast({ title: "支付成功", icon: "success" });
+          setTimeout(goDetail, 800);
+          return;
+        }
+        goDetail();
       })
       .catch((error) => {
         this.setData({ submitting: false });

@@ -10,7 +10,7 @@ import type { MindMapOp } from './mindmap/types.ts'
 import type { FlowOp } from './flowchart/types.ts'
 import { FLOW_TEMPLATES, isFlowTemplate } from './flowchart/templates.ts'
 import type { PrototypeOp, TextChange } from './prototype/types.ts'
-import { getDesignSkill, getDesignSystem, getDesignTemplate, getPromptTemplate, listCraftRules, listDesignSkills, listDesignSystems, listDesignTemplates, listPromptTemplates } from './prototype/library.ts'
+import { getCraftRule, getDesignSkill, getDesignSystem, getDesignTemplate, getPromptTemplate, listCraftRules, listDesignSkills, listDesignSystems, listDesignTemplates, listPromptTemplates } from './prototype/library.ts'
 import type { DailyService } from './service.ts'
 import type { SortMode } from './pdf/service.ts'
 import type { CodeService } from './code/service.ts'
@@ -76,6 +76,11 @@ function num(value: unknown): number {
 
 function optNum(value: unknown): number | undefined {
   return value === undefined || value === null || value === '' ? undefined : num(value)
+}
+
+/** 页码数组参数：只保留正整数。 */
+function pageListOf(value: unknown): number[] {
+  return Array.isArray(value) ? value.map(item => num(item)).filter(page => page > 0) : []
 }
 
 /**
@@ -163,6 +168,13 @@ export async function dailyAction(service: DailyService, method: 'GET' | 'POST',
     if (action === 'table/cloud/rows') return service.cloud.rows(num(query.get('id')), num(query.get('page')) || 1, num(query.get('pageSize')) || 50)
     if (action === 'bid/projects') return service.bid.list()
     if (action === 'bid/project') return service.bid.get(num(query.get('id')))
+    if (action === 'bid/review/export') return service.bid.exportReview(num(query.get('id')), strOf(query.get('format')) || 'markdown')
+    if (action === 'bid/export') return service.bid.export(num(query.get('id')), strOf(query.get('format')) || 'markdown')
+    if (action === 'tender/reviews') return service.tenderReview.list()
+    if (action === 'tender/review') return service.tenderReview.get(num(query.get('id')))
+    if (action === 'tender/review/diff') return service.tenderReview.diff(num(query.get('id')))
+    if (action === 'tender/review/export') return service.tenderReview.export(num(query.get('id')), strOf(query.get('format')) || 'markdown')
+    if (action === 'tender/subscriptions') return service.tenderSubscriptions.list()
     if (action === 'research/projects') return service.research.list()
     if (action === 'research/project') return service.research.get(num(query.get('id')))
     if (action === 'word/projects') return service.word.list()
@@ -188,6 +200,7 @@ export async function dailyAction(service: DailyService, method: 'GET' | 'POST',
       const exported = await service.flowchart.export(strOf(query.get('id')), 'svg', { background: 'white', interactive: true })
       return { svg: exported.body }
     }
+    if (action === 'flowchart/check-text') return service.flowchart.checkText(strOf(query.get('id')))
     if (action === 'mindmap/svg') {
       const exported = await service.mindmap.export(strOf(query.get('id')), 'svg', {
         ...(strOf(query.get('sheet')) ? { sheetId: strOf(query.get('sheet')) } : {}),
@@ -211,6 +224,7 @@ export async function dailyAction(service: DailyService, method: 'GET' | 'POST',
     }
     if (action === 'prototype/design-system') return getDesignSystem(strOf(query.get('id')))
     if (action === 'prototype/template') return getDesignTemplate(strOf(query.get('id')))
+    if (action === 'prototype/craft-rule') return getCraftRule(strOf(query.get('id')))
     if (action === 'prototype/skill') return getDesignSkill(strOf(query.get('id')))
     if (action === 'prototype/prompt-template') return getPromptTemplate(strOf(query.get('id')))
     if (action === 'code/state') return service.code.state()
@@ -258,9 +272,88 @@ export async function dailyAction(service: DailyService, method: 'GET' | 'POST',
       })
     }
     if (action === 'memos/state') return service.memos.list()
+    if (action === 'novel/plan') {
+      return service.novel({
+        action: 'plan',
+        gene: {
+          emotion: strOf(query.get('emotion')), genre: strOf(query.get('genre')), lead: strOf(query.get('lead')),
+          twist: strOf(query.get('twist')), conflict: strOf(query.get('conflict')), targetWords: num(query.get('targetWords')),
+        },
+      })
+    }
+    if (action === 'novel/bible') return service.novel({ action: 'bible', title: strOf(query.get('title')) })
+    if (action === 'novel/volume') {
+      return service.novel({
+        action: 'volume', volume: num(query.get('volume')) || 1,
+        from: num(query.get('from')) || 1, to: num(query.get('to')) || 10,
+      })
+    }
+    if (action === 'novel/check') {
+      const markdown = strOf(query.get('markdown'))
+      return service.novel({ action: 'check', markdown, preset: strOf(query.get('preset')) })
+    }
+    if (action === 'office/gongwen') return service.gongwenLayout(num(query.get('id')))
+    if (action === 'office/sensitive-preview') return service.sensitivePreview(strOf(query.get('text')))
+    if (action === 'office/summary-plan') {
+      return service.summaryPlan({
+        text: strOf(query.get('text')),
+        ...(strOf(query.get('format')) ? { format: strOf(query.get('format')) as never } : {}),
+        ...(num(query.get('length')) ? { length: num(query.get('length')) } : {}),
+        ...(strOf(query.get('language')) ? { language: strOf(query.get('language')) } : {}),
+        ...(strOf(query.get('focus')) ? { focus: strOf(query.get('focus')) } : {}),
+      })
+    }
     throw new Error('接口不存在')
   }
+  // 写作工具箱以 word/ 前缀提交：转发到同一个服务方法，避免面板与路由命名不一致。
+  if (action.startsWith('word/')) {
+    const rest = action.slice('word/'.length)
+    if (rest === 'summarize') {
+      return service.summarize({
+        text: strOf(body.text),
+        ...(strOf(body.format) ? { format: strOf(body.format) as never } : {}),
+        ...(num(body.length) ? { length: num(body.length) } : {}),
+        ...(strOf(body.language) ? { language: strOf(body.language) } : {}),
+        ...(strOf(body.focus) ? { focus: strOf(body.focus) } : {}),
+      }, body.parserSelection as never)
+    }
+    if (rest === 'text-cleanup') return service.cleanOfficeText(strOf(body.text), bodyOf(body.options))
+    if (rest === 'key-points') return service.officeKeyPoints(strOf(body.text), num(body.limit) || 10)
+    if (rest === 'sensitive-preview') return service.sensitivePreview(strOf(body.text))
+    if (rest === 'article/review') return service.reviewArticleDraft(strOf(body.title), strOf(body.body))
+    if (rest === 'article/prompt') return service.articleWritingPrompt(strOf(body.topic), strOf(body.angle))
+    if (rest === 'legal/draft') {
+      return service.lawsuit({
+        action: 'draft', details: bodyOf(body.details), cause: strOf(body.cause),
+        templateId: strOf(body.templateId), description: strOf(body.description),
+      })
+    }
+    if (rest === 'academic/figure') return service.academicFigure(bodyOf(body.figure ?? body) as never)
+    if (rest === 'novel') {
+      const novelAction = body.action === 'import' || body.action === 'prompt' || body.action === 'review' || body.action === 'bible' || body.action === 'volume'
+        ? body.action
+        : 'check'
+      return service.novel({
+        action: novelAction,
+        gene: bodyOf(body.gene), chapter: num(body.chapter), outline: strOf(body.outline), previousTail: strOf(body.previousTail),
+        markdown: strOf(body.markdown), title: strOf(body.title), wordId: num(body.wordId), preset: strOf(body.preset),
+        volume: num(body.volume), from: num(body.from), to: num(body.to),
+      })
+    }
+  }
   if (action === 'tender/search') return service.tenderSearch(body)
+  if (action === 'tender/match') return service.matchRows(body)
+  if (action === 'tender/profile/infer') return service.inferCompanyProfile(body)
+  if (action === 'tender/company/overview') return service.awardOverview(body)
+  if (action === 'tender/subscription/save') return service.tenderSubscriptions.save(body)
+  if (action === 'tender/subscription/remove') return service.tenderSubscriptions.remove(num(body.id))
+  if (action === 'tender/subscription/run') return service.tenderSubscriptions.run(num(body.id))
+  if (action === 'tender/subscription/schedule') return service.tenderSubscriptions.schedule(num(body.id))
+  if (action === 'tender/review/create') return service.tenderReview.create(body)
+  if (action === 'tender/review/import') return service.tenderReview.importFromUrl(body)
+  if (action === 'tender/review/update') return service.tenderReview.update(num(body.id), body)
+  if (action === 'tender/review/remove') return service.tenderReview.remove(num(body.id))
+  if (action === 'tender/review/analyze') return service.tenderReview.analyze(num(body.id))
   if (action === 'tender/source/save') return service.addTenderSource(body)
   if (action === 'tender/source/remove') return service.removeTenderSource(strOf(body.key))
   if (action === 'tender/source/enabled') return service.setTenderSources(body)
@@ -303,6 +396,7 @@ export async function dailyAction(service: DailyService, method: 'GET' | 'POST',
   if (action === 'bid/outline/save') return service.bid.saveOutline(num(body.id), body)
   if (action === 'bid/section/generate') return service.bid.generateSection(num(body.id), strOf(body.sectionId), { prompt: body.prompt })
   if (action === 'bid/generate-all') return service.bid.generateAll(num(body.id))
+  if (action === 'bid/review') return service.bid.review(num(body.id))
   if (action === 'research/project/create') return service.research.create(body)
   if (action === 'research/project/update') return service.research.update(num(body.id), body)
   if (action === 'research/project/remove') return service.research.remove(num(body.id))
@@ -326,6 +420,16 @@ export async function dailyAction(service: DailyService, method: 'GET' | 'POST',
   if (action === 'word/block/update') return service.word.updateBlock(num(body.id), strOf(body.blockId), body)
   if (action === 'word/blocks/replace') return service.word.replaceBlocks(num(body.id), { blocks: body.blocks })
   if (action === 'word/block/remove') return service.word.removeBlock(num(body.id), strOf(body.blockId))
+  if (action === 'word/footnote/add') {
+    return service.word.addFootnote(num(body.id), { text: body.text, index: body.index, author: body.author })
+  }
+  if (action === 'word/bookmark/add') {
+    return service.word.addBookmark(num(body.id), { name: body.name, target: body.target, text: body.text, index: body.index })
+  }
+  if (action === 'word/fields') return service.word.fieldsOf(num(body.id))
+  if (action === 'word/footnote/update') return service.word.updateFootnote(num(body.id), strOf(body.footnoteId), body.text)
+  if (action === 'word/footnote/remove') return service.word.removeFootnote(num(body.id), strOf(body.footnoteId))
+  if (action === 'word/bookmark/rename') return service.word.renameBookmark(num(body.id), strOf(body.name), strOf(body.next))
   if (action === 'word/block/move') return service.word.moveBlock(num(body.id), strOf(body.blockId), body.direction === 'up' ? 'up' : 'down')
   if (action === 'word/block/merge') return service.word.mergeBlock(num(body.id), strOf(body.blockId))
   if (action === 'word/block/split') return service.word.splitBlock(num(body.id), strOf(body.blockId), body.offset)
@@ -420,6 +524,16 @@ export async function dailyAction(service: DailyService, method: 'GET' | 'POST',
   if (action === 'word/wechat-config/save') return service.saveWechatConfig(body)
   if (action === 'word/wechat-config/test') return service.testWechatConfig()
   if (action === 'ppt/project/create') return service.ppt.create(body)
+  if (action === 'ppt/style/import') {
+    const base64 = strOf(body.base64)
+    if (!base64) throw new Error('导入风格需要 base64 编码的 .pptx 内容')
+    return service.ppt.importStyleFromPptx({
+      bytes: new Uint8Array(Buffer.from(base64, 'base64')),
+      name: body.name,
+      ...(typeof body.filename === 'string' ? { filename: body.filename } : {}),
+    })
+  }
+  if (action === 'ppt/style/remove') return service.ppt.removeStyle(strOf(body.id))
   if (action === 'ppt/project/update') return service.ppt.update(num(body.id), body)
   if (action === 'ppt/project/remove') return service.ppt.remove(num(body.id))
   if (action === 'ppt/apply') return service.ppt.applyInstruction(num(body.id), {
@@ -479,6 +593,9 @@ export async function dailyAction(service: DailyService, method: 'GET' | 'POST',
   if (action === 'excel/project/conditional-format/clear') return service.excel.clearConditionalFormats(num(body.id), { sheet: body.sheet, range: body.range })
   if (action === 'excel/project/check') return service.excel.check(num(body.id))
   if (action === 'excel/audit') return service.auditExcel(num(body.id))
+  if (action === 'excel/defined-name') {
+    return service.excel.setDefinedName(num(body.id), strOf(body.name), strOf(body.ref))
+  }
   if (action === 'excel/project/validation') return service.excel.setDataValidation(num(body.id), body)
   if (action === 'excel/project/validation/clear') return service.excel.clearDataValidations(num(body.id), { sheet: body.sheet, range: body.range })
   if (action === 'excel/project/filter') return service.excel.setFilter(num(body.id), { sheet: body.sheet, range: body.range, rules: body.rules, hasHeader: body.hasHeader })
@@ -516,6 +633,40 @@ export async function dailyAction(service: DailyService, method: 'GET' | 'POST',
   if (action === 'flowchart/create') {
     const template = strOf(body.template)
     return service.flowchart.create(strOf(body.title), isFlowTemplate(template) ? template : 'basic')
+  }
+  if (action === 'flowchart/create-structured') {
+    const kind = strOf(body.kind)
+    const title = strOf(body.title) || '架构图'
+    const groupsOf = (value: unknown): Array<{ name: string; items: Array<{ label: string; detail?: string; id?: string }>; color?: string }> =>
+      Array.isArray(value) ? value.flatMap(group => {
+        if (!group || typeof group !== 'object') return []
+        const raw = group as Record<string, unknown>
+        const items = (Array.isArray(raw.items) ? raw.items : []).flatMap(item => {
+          if (typeof item === 'string') return [{ label: item }]
+          if (!item || typeof item !== 'object') return []
+          const cell = item as Record<string, unknown>
+          const label = strOf(cell.label) || strOf(cell.name)
+          return label ? [{ label, ...(strOf(cell.detail) ? { detail: strOf(cell.detail) } : {}), ...(strOf(cell.id) ? { id: strOf(cell.id) } : {}) }] : []
+        })
+        return [{ name: strOf(raw.name) || '分组', items, ...(strOf(raw.color) ? { color: strOf(raw.color) } : {}) }]
+      }) : []
+    const links = (Array.isArray(body.links) ? body.links : []).flatMap(link => {
+      if (!link || typeof link !== 'object') return []
+      const raw = link as Record<string, unknown>
+      return strOf(raw.from) && strOf(raw.to) ? [{ from: strOf(raw.from), to: strOf(raw.to), ...(strOf(raw.label) ? { label: strOf(raw.label) } : {}) }] : []
+    })
+    if (kind === 'matrix') {
+      return service.flowchart.createStructured({
+        kind: 'matrix', title,
+        columns: Array.isArray(body.columns) ? body.columns.flatMap(item => typeof item === 'string' ? [item] : []) : [],
+        rows: Array.isArray(body.rows) ? body.rows.flatMap(row => row && typeof row === 'object'
+          ? [{ name: strOf((row as Record<string, unknown>).name), cells: Array.isArray((row as Record<string, unknown>).cells) ? ((row as Record<string, unknown>).cells as unknown[]).flatMap(cell => typeof cell === 'string' ? [cell] : []) : [] }]
+          : []) : [],
+      })
+    }
+    if (kind === 'layered') return service.flowchart.createStructured({ kind: 'layered', title, layers: groupsOf(body.layers), links })
+    if (kind === 'swimlane') return service.flowchart.createStructured({ kind: 'swimlane', title, lanes: groupsOf(body.lanes), links })
+    throw new Error('kind 必须是 swimlane、layered 或 matrix')
   }
   if (action === 'flowchart/templates') return FLOW_TEMPLATES
   if (action === 'flowchart/native-render') return service.flowchart.renderNative(strOf(body.type), body.document)
@@ -760,6 +911,21 @@ export async function dailyAction(service: DailyService, method: 'GET' | 'POST',
   }
   if (action === 'pdf/flatten') return service.pdf.flatten(num(body.id))
   if (action === 'pdf/remove-annotations') return service.pdf.removeAnnotations(num(body.id))
+  if (action === 'pdf/annotate') {
+    const list = Array.isArray(body.annotations) ? body.annotations : []
+    return service.pdf.annotate(num(body.id), list.map(item => bodyOf(item)) as never)
+  }
+  if (action === 'pdf/sign') {
+    return service.pdf.sign(num(body.id), {
+      image: strOf(body.image), page: num(body.page), x: num(body.x), y: num(body.y),
+      width: num(body.width), height: num(body.height), signer: strOf(body.signer), reason: strOf(body.reason),
+    })
+  }
+  if (action === 'office/gongwen/apply') return service.applyGongwen(num(body.id))
+  if (action === 'pdf/restyle-form') {
+    const fontSize = num(body.fontSize)
+    return service.pdf.restyleForm(num(body.id), fontSize ? { fontSize } : {})
+  }
   if (action === 'pdf/clean') return service.pdf.clean(num(body.id))
   if (action === 'pdf/repair') return service.pdf.repair(num(body.id))
   if (action === 'pdf/remove-blank-pages') return service.pdf.removeBlankPages(num(body.id))
@@ -776,15 +942,15 @@ export async function dailyAction(service: DailyService, method: 'GET' | 'POST',
     })
   }
   if (action === 'pdf/split-ranges') return service.pdf.splitRanges(num(body.id), strOf(body.ranges))
-  if (action === 'pdf/to-markdown') return service.pdf.toMarkdown(num(body.id))
+  if (action === 'pdf/to-markdown') return service.pdf.toMarkdown(num(body.id), pageListOf(body.pages))
   if (action === 'pdf/insert-pages') {
     const pages = Array.isArray(body.pages) ? body.pages.map(item => num(item)).filter(page => page > 0) : []
     return service.pdf.insertPages(num(body.id), num(body.otherId), { at: num(body.at), pages })
   }
   if (action === 'pdf/split-by-text') return service.pdf.splitByText(num(body.id), strOf(body.marker))
   if (action === 'pdf/to-table') return service.pdf.toTable(num(body.id))
-  if (action === 'pdf/to-tsv') return service.pdf.toTsv(num(body.id))
-  if (action === 'pdf/to-jsonl') return service.pdf.toJsonl(num(body.id))
+  if (action === 'pdf/to-tsv') return service.pdf.toTsv(num(body.id), pageListOf(body.pages))
+  if (action === 'pdf/to-jsonl') return service.pdf.toJsonl(num(body.id), pageListOf(body.pages))
   if (action === 'pdf/split-by-bookmarks') return service.pdf.splitByBookmarks(num(body.id))
   if (action === 'pdf/attachments') return service.pdf.attachments(num(body.id))
   if (action === 'pdf/fields') return service.pdf.fields(num(body.id))
@@ -792,6 +958,11 @@ export async function dailyAction(service: DailyService, method: 'GET' | 'POST',
     return service.pdf.ocr(num(body.id), {
       pages: Array.isArray(body.pages) ? body.pages.map(num).filter(page => page > 0) : [],
       ...(strOf(body.language) ? { language: strOf(body.language) } : {}),
+    })
+  }
+  if (action === 'pdf/edit-text') {
+    return service.pdf.editText(num(body.id), strOf(body.find), strOf(body.replace), {
+      pages: Array.isArray(body.pages) ? body.pages.map(num).filter(page => page > 0) : [],
     })
   }
   if (action === 'pdf/fill-form') {
@@ -806,6 +977,41 @@ export async function dailyAction(service: DailyService, method: 'GET' | 'POST',
   if (action === 'word/merge') return service.word.appendDocument(num(body.id), num(body.otherId))
   if (action === 'excel/merge') return service.excel.appendWorkbook(num(body.id), num(body.otherId))
   if (action === 'ppt/merge') return service.ppt.appendDeck(num(body.id), num(body.otherId))
+  if (action === 'novel/run') {
+    return service.novel({
+      action: body.action === 'import' ? 'import' : body.action === 'prompt' ? 'prompt' : body.action === 'review' ? 'review' : 'check',
+      gene: bodyOf(body.gene), chapter: num(body.chapter), outline: strOf(body.outline), previousTail: strOf(body.previousTail),
+      markdown: strOf(body.markdown), title: strOf(body.title), wordId: num(body.wordId), preset: strOf(body.preset),
+    })
+  }
+  if (action === 'article/review') return service.reviewArticleDraft(strOf(body.title), strOf(body.body))
+  if (action === 'article/prompt') return service.articleWritingPrompt(strOf(body.topic), strOf(body.angle))
+  if (action === 'article/generate') return service.generateArticle(strOf(body.topic), strOf(body.angle), body.parserSelection as never)
+  if (action === 'legal/templates') return service.lawsuit({ action: 'templates' })
+  if (action === 'legal/draft') {
+    return service.lawsuit({
+      action: 'draft', details: bodyOf(body.details), cause: strOf(body.cause),
+      templateId: strOf(body.templateId), description: strOf(body.description),
+    })
+  }
+  if (action === 'academic/figure') return service.academicFigure(bodyOf(body) as never)
+  if (action === 'office/cross-summary') {
+    const maxDocs = num(body.maxDocs)
+    return service.crossDocumentSummary({
+      query: strOf(body.query) || strOf(body.q),
+      kinds: body.kinds,
+      ...(maxDocs ? { maxDocs } : {}),
+    }, body.parserSelection as never)
+  }
+  if (action === 'office/summarize') {
+    return service.summarize({
+      text: strOf(body.text),
+      ...(strOf(body.format) ? { format: strOf(body.format) as never } : {}),
+      ...(num(body.length) ? { length: num(body.length) } : {}),
+      ...(strOf(body.language) ? { language: strOf(body.language) } : {}),
+      ...(strOf(body.focus) ? { focus: strOf(body.focus) } : {}),
+    }, body.parserSelection as never)
+  }
   if (action === 'memos/create') return service.memos.create(body)
   if (action === 'convert/file') {
     return service.convert.convert({
@@ -828,6 +1034,10 @@ export async function dailyAction(service: DailyService, method: 'GET' | 'POST',
   if (action === 'memos/reaction') return service.memos.toggleReaction(num(body.id), body.emoji)
   if (action === 'code/wechat/open') return service.code.wechatOpen(num(body.projectId))
   if (action === 'code/wechat/look') return service.code.wechatLook(num(body.projectId), strOf(body.page) || undefined)
+  if (action === 'code/wechat/probe') {
+    if (!Array.isArray(body.plan)) throw new Error('探测计划无效：plan 必须是数组')
+    return service.code.wechatProbe(num(body.projectId), body.plan as never)
+  }
   if (action === 'code/android/look') return service.code.androidLook(num(body.projectId), strOf(body.serial) || undefined)
   if (action === 'code/android/open') return service.code.androidOpen(num(body.projectId), strOf(body.apkPath) || undefined)
   if (action === 'code/android/tap') return service.code.androidTap(num(body.projectId), Number(body.x), Number(body.y))
@@ -857,6 +1067,17 @@ export async function dailyAction(service: DailyService, method: 'GET' | 'POST',
   }
   if (action === 'code/ios/scroll') {
     return service.code.iosScroll(strOf(body.direction) === 'down' ? 'down' : 'up')
+  }
+  if (action === 'code/self-heal') {
+    const actionName = strOf(body.action)
+    const input = {
+      module: strOf(body.module),
+      error: strOf(body.error),
+      detail: strOf(body.detail),
+      projectId: num(body.projectId),
+    }
+    if (actionName === 'diagnose') return service.code.selfHeal.diagnose(input)
+    return service.code.selfHeal.report(input)
   }
   throw new Error('接口不存在')
 }

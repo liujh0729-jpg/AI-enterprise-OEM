@@ -85,7 +85,7 @@ Page({
         api
           .cancelAfterSale(id)
           .then(() => {
-            wx.showToast({ title: "已撤销", icon: "success" });
+            wx.showToast({ title: "已撤销", icon: "none" });
             this.load(true);
           })
           .catch((error) => wx.showToast({ title: (error && error.message) || "撤销失败", icon: "none" }));

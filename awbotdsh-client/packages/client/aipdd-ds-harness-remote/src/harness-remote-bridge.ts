@@ -1419,10 +1419,7 @@ async function findSessionAttachmentReference(
     const result = await gateway.dispatch('session/history', { args: { request: { sessionId, maxMessages: 200 } } }, signal)
     const reference = extractAttachmentReference(result, attachmentId)
     if (reference !== undefined) return reference
-  } catch (error) {
-    // Older Hosts without session/history: the caller keeps the payload it had.
-    if (!signal.aborted) console.warn('ds-harness-remote: session attachment reference lookup failed:', error)
-  }
+  } catch {}
 
   return undefined
 }

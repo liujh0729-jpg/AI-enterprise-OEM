@@ -40,6 +40,7 @@ Page({
     loading: false,
     hasMore: true,
     error: "",
+    paying: false,
   },
 
   onLoad(query) {
@@ -141,11 +142,14 @@ Page({
   },
 
   payOrder(event) {
+    if (this.data.paying) return;
     const id = Number(event.currentTarget.dataset.id);
+    this.setData({ paying: true });
     api
       .payParams(id)
       .then((data) => {
         if (!data || !data.payParams) {
+          this.setData({ paying: false });
           wx.showToast({ title: "该订单无需在线支付", icon: "none" });
           this.load(true);
           return;
@@ -153,14 +157,27 @@ Page({
         wx.requestPayment(
           Object.assign({}, data.payParams, {
             success: () => {
+              this.setData({ paying: false });
               wx.showToast({ title: "支付成功", icon: "success" });
               this.load(true);
             },
-            fail: () => wx.showToast({ title: "支付未完成", icon: "none" }),
+            fail: (err) => {
+              this.setData({ paying: false });
+              const raw = (err && err.errMsg) || "";
+              // 用户主动取消不算失败；微信原文只用于判断，不回显给用户。
+              const cancelled = raw.indexOf("cancel") >= 0;
+              wx.showToast({
+                title: cancelled ? "已取消支付" : "支付未完成，请重试",
+                icon: "none",
+              });
+            },
           }),
         );
       })
-      .catch((error) => auth.showError(error));
+      .catch((error) => {
+        this.setData({ paying: false });
+        auth.showError(error);
+      });
   },
 
   cancelOrder(event) {

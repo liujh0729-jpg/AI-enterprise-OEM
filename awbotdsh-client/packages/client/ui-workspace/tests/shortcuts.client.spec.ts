@@ -166,8 +166,10 @@ describe('workspace shortcut ownership', () => {
     expect(b.registry.dispatch(key('KeyO'), context, consume).status).toBe('blocked')
     expect(b.controls.state.getSnapshot().addRequested).toBe(false)
     b.controls.directoryBusy(false)
+    // A composition without a directory-flow occupant still opens the add flow:
+    // adding a workspace is a core action and must stay available in every version.
     b.directory.set(false)
-    expect(b.registry.dispatch(key('KeyO'), context, consume).status).toBe('blocked')
+    expect(b.registry.dispatch(key('KeyO'), context, consume).status).toBe('handled')
   })
 
   it('captures rename and archive targets while the main Session changes', async () => {

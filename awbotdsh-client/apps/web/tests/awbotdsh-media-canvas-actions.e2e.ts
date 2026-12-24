@@ -31,8 +31,8 @@ const DIST_INDEX = fileURLToPath(new URL('../dist/index.html', import.meta.url))
 
 const NODE_IDS = ['upload', 'style', 'screenplay', 'script', 'storyboard', 'image', 'video', 'audio', 'compose'] as const
 const NODE_TITLES = ['小说/素材', '风格', '剧本', '分镜', '分镜板', '图片', '视频', '配音', '合成']
-const HOME_CARDS = ['AI图像创作', '音视频工具', '影视画布', 'AI 剪映自动化', '3D 导演台', 'ComfyUI']
-const HOME_ACTIONS = ['open-image-editor', 'open-tools', 'open-canvas', 'open-vectcut-ai', 'open-pro3d', 'open-comfyui']
+const HOME_CARDS = ['AI图像创作', '音视频工具', '影视画布', 'AI 剪映自动化', '3D', 'ComfyUI', '3D 服装设计']
+const HOME_ACTIONS = ['open-image-editor', 'open-tools', 'open-canvas', 'open-vectcut-ai', 'open-pro3d', 'open-comfyui', 'open-garment']
 
 const available = existsSync(DIST_INDEX) && (executablePath !== undefined || existsSync(chromium.executablePath()))
 
@@ -185,7 +185,7 @@ describe.skipIf(!available)('web e2e: 创作画布交互', () => {
     return bodies
   }
 
-  it('经外壳打开创作工作台：首页 9 卡片文案、顺序与入口动作', async () => {
+  it('经外壳打开创作工作台：首页 7 卡片文案、顺序与入口动作', async () => {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, locale: ZH_BROWSER_LOCALE })
     const tripwire = watchConsole(page)
     await page.addInitScript(() => { localStorage.setItem('awbotdsh.welcome.seen.v1', '1') })
@@ -196,7 +196,7 @@ describe.skipIf(!available)('web e2e: 创作画布交互', () => {
       const frame = page.frameLocator('iframe[title="创作工作台"]')
       await frame.getByRole('heading', { name: '影视画布', exact: true }).waitFor({ timeout: 30_000 })
       const titles = await frame.locator('.feature-card h3').allTextContents()
-      // 两个板块共 9 张卡片：图像与音视频 6 张，自媒体运营 3 张。
+      // 两个板块共 7 张卡片：图像与音视频 6 张，专业服务 1 张（3D 服装设计）。
       expect(titles.slice(0, HOME_CARDS.length)).toEqual(HOME_CARDS)
       const actions = await frame.locator('.feature-card').evaluateAll(cards =>
         cards.map(card => card.querySelector('[data-act]')?.getAttribute('data-act') ?? ''))

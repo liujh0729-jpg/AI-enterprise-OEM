@@ -1,6 +1,6 @@
 .address {
   padding: 20rpx 0;
-  border-bottom: 1rpx solid #f0f1f5;
+  border-bottom: 1rpx solid var(--border-subtle, #f0f1f5);
 }
 
 .address:last-child {
@@ -31,7 +31,7 @@
 }
 
 .danger {
-  color: #f5413d;
+  color: var(--danger-text, #e5484d);
 }
 
 .bar-button {

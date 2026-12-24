@@ -9,7 +9,7 @@
 
 .status {
   font-size: 26rpx;
-  color: #3370ff;
+  color: var(--brand, #3370ff);
 }
 
 .row-line {
@@ -24,7 +24,7 @@
 .amount {
   font-size: 32rpx;
   font-weight: 600;
-  color: #1f2329;
+  color: var(--text-primary, #1f2329);
 }
 
 .block-title {
@@ -35,7 +35,7 @@
 .block-text {
   margin-top: 12rpx;
   padding: 16rpx;
-  background: #f7f8fa;
+  background: var(--bg-input, #f7f8fa);
   border-radius: 12rpx;
   line-height: 1.6;
   white-space: pre-wrap;
@@ -52,7 +52,7 @@
   height: 160rpx;
   margin: 0 16rpx 16rpx 0;
   border-radius: 12rpx;
-  background: #f0f1f5;
+  background: var(--bg-subtle, #f0f1f5);
 }
 
 .footer {
@@ -60,9 +60,9 @@
 }
 
 .button-plain {
-  background: #fff;
-  color: #d4380d;
-  border: 2rpx solid #f0c4b4;
+  background: var(--bg-card, #fff);
+  color: var(--danger, #e5484d);
+  border: 2rpx solid var(--border-danger, #f0c4b4);
   border-radius: 12rpx;
   font-size: 30rpx;
 }

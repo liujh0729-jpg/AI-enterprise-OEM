@@ -103,6 +103,39 @@ describe('capability catalog aggregation', () => {
     expect(imageGroup?.modelIds).toEqual(['volc|seedream-4.0'])
   })
 
+  it('classifies a 3D generation model into the threeD category, group and picker', async () => {
+    const ctx = fakeContext({
+      models: {
+        host: [{ id: 'hy3d-2.1', name: 'Hunyuan3D 2.1' }],
+      },
+    })
+    const catalog = await buildModelCatalog(ctx)
+
+    const model = catalog.models.find(entry => entry.modelId === 'hy3d-2.1')
+    expect(model).toMatchObject({
+      id: 'host|hy3d-2.1',
+      provider: 'host',
+      channel: 'host',
+      name: 'Hunyuan3D 2.1',
+      source: 'host',
+      capabilities: ['threeD'],
+      capabilityBasis: ['model-id'],
+    })
+
+    const group = catalog.categories.find(category => category.kind === 'threeD')
+    expect(group).toEqual({ kind: 'threeD', label: '3D 模型', modelIds: ['host|hy3d-2.1'] })
+    expect(catalog.categories.map(category => category.kind)).toContain('threeD')
+    expect(catalog.pickers.threeD).toEqual([expect.objectContaining({
+      id: 'hy3d-2.1',
+      name: 'host / Hunyuan3D 2.1',
+      provider: 'host',
+      channel: 'host',
+      basis: 'model-id',
+    })])
+    // 3D 模型是媒体模型，不进入聊天/文案模型列表。
+    expect(catalog.textModels.some(option => option.id === 'host|hy3d-2.1')).toBe(false)
+  })
+
   it('uses only declared input modalities for a model id it cannot classify', async () => {
     const ctx = fakeContext({
       models: {
@@ -183,6 +216,38 @@ describe('catalog defaults', () => {
     for (const option of catalog.resolutionOptions.video) {
       expect(Object.keys(option).sort()).toEqual(['id', 'label', 'source'])
     }
+  })
+
+  it('publishes the threeD category default as global and lets model3dModel override creation', async () => {
+    const ctx = fakeContext({
+      models: { host: [{ id: 'hy3d-2.1' }, { id: 'tripo-v2' }] },
+      modelDefaults: { threeD: { provider: '', model: 'hy3d-2.1' } },
+      platformDefaults: { threeD: 'platform-3d' },
+    })
+
+    const inherited = await buildModelCatalog(ctx, defaultSettings())
+    // 创作字段为空（继承）时，模型默认服务里的 3D 分类默认进入 global，来源是 model-defaults。
+    expect(inherited.modelDefaults.global.threeD).toEqual({
+      model: 'hy3d-2.1',
+      provider: '',
+      value: 'hy3d-2.1',
+      source: 'model-defaults',
+      inheritable: true,
+    })
+    expect(inherited.modelDefaults.creation.threeD).toBe('')
+    expect(resolveDirectoryModel(inherited, 'threeD').choice).toEqual({ model: 'hy3d-2.1', source: 'global' })
+
+    // 创作设置 model3dModel 优先于分类默认与平台默认。
+    const own = await buildModelCatalog(ctx, { ...defaultSettings(), model3dModel: 'tripo-v2' })
+    expect(own.modelDefaults.creation.threeD).toBe('tripo-v2')
+    expect(own.modelDefaults.global.threeD.source).toBe('model-defaults')
+    expect(resolveDirectoryModel(own, 'threeD').choice).toEqual({ model: 'tripo-v2', source: 'creation' })
+
+    // 分类默认是 threeD 唯一的全局来源（平台默认只覆盖 text/vision/image/video/audio）；
+    // 缺省时 global 为空且不可继承，解析时明确报缺 3D 模型错误，不回退目录首项。
+    const none = await buildModelCatalog(fakeContext({ models: { host: [{ id: 'hy3d-2.1' }] } }), defaultSettings())
+    expect(none.modelDefaults.global.threeD).toEqual({ model: '', provider: '', value: '', source: '', inheritable: false })
+    expect(() => resolveDirectoryModel(none, 'threeD')).toThrow(/3D 模型/u)
   })
 
   it('resolves a call: explicit → creation → global (category default before platform)', async () => {

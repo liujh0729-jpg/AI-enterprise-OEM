@@ -2,7 +2,7 @@
   display: flex;
   align-items: center;
   padding-bottom: 16rpx;
-  border-bottom: 1rpx solid #f0f1f5;
+  border-bottom: 1rpx solid var(--border-subtle, #f0f1f5);
 }
 
 .shop-logo {
@@ -10,7 +10,7 @@
   height: 88rpx;
   margin-right: 20rpx;
   border-radius: 16rpx;
-  background: #f0f1f5;
+  background: var(--bg-subtle, #f0f1f5);
 }
 
 .shop-body {
@@ -38,7 +38,7 @@
 
 .agreement {
   padding: 16rpx 0;
-  border-bottom: 1rpx solid #f0f1f5;
+  border-bottom: 1rpx solid var(--border-subtle, #f0f1f5);
 }
 
 .agreement:last-child {
@@ -55,9 +55,9 @@
   display: block;
   margin-top: 12rpx;
   padding: 16rpx;
-  background: #f7f8fa;
+  background: var(--bg-input, #f7f8fa);
   border-radius: 12rpx;
-  color: #5c6068;
+  color: var(--text-secondary, #5c6068);
   font-size: 26rpx;
   line-height: 1.7;
   white-space: pre-wrap;
@@ -65,7 +65,7 @@
 }
 
 .arrow {
-  color: #1a73e8;
+  color: var(--brand-text, #1a73e8);
   font-size: 26rpx;
   white-space: nowrap;
 }

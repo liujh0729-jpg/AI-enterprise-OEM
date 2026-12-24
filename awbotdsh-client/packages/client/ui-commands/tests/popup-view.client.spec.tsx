@@ -72,7 +72,7 @@ async function mountOpen(overrides: Partial<PopupSpec<string>> = {}, consumeResu
     popup.open('theme', spec(overrides), 'ctx-A', SEGMENT)
     await Promise.resolve()
   })
-  return { popup, view, consume, focusComposer, search: screen.getByRole('textbox', { name: '筛选选项' }) }
+  return { popup, view, consume, focusComposer, search: screen.getByRole('combobox', { name: '筛选选项' }) }
 }
 
 function rowLabels(): string[] {
@@ -80,6 +80,36 @@ function rowLabels(): string[] {
 }
 
 describe('PopupSelectView', () => {
+  it('wires the search combobox to the listbox, active option, and status regions', async () => {
+    const { search } = await mountOpen()
+    const listbox = screen.getByRole('listbox', { name: '/theme 匹配项' })
+    expect(search.getAttribute('role')).toBe('combobox')
+    expect(search.getAttribute('aria-expanded')).toBe('true')
+    expect(search.getAttribute('aria-controls')).toBe(listbox.id)
+    const options = screen.getAllByRole('option')
+    expect(new Set(options.map(option => option.id)).size).toBe(options.length)
+    // Open parks the highlight on the current-value row (Light, index 1).
+    expect(search.getAttribute('aria-activedescendant')).toBe(options[1]!.id)
+    expect(options[1]!.getAttribute('aria-selected')).toBe('true')
+    act(() => { fireEvent.keyDown(search, { key: 'ArrowDown' }) })
+    const moved = screen.getAllByRole('option')
+    expect(search.getAttribute('aria-activedescendant')).toBe(moved[2]!.id)
+    expect(moved[2]!.getAttribute('aria-selected')).toBe('true')
+    expect(moved[1]!.getAttribute('aria-selected')).toBe('false')
+  })
+
+  it('announces loading and empty states through status regions', async () => {
+    const popup = new PopupSelectController<string>({ consume: () => true, focusComposer: () => {} })
+    render(<PopupSelectView popup={popup} t={t} />)
+    await act(async () => { popup.open('theme', spec({ options: () => new Promise(() => {}) }), 'ctx-A', SEGMENT) })
+    expect(screen.getByRole('status').textContent).toBe('正在加载选项…')
+    await act(async () => {
+      popup.open('empty', spec({ options: () => Promise.resolve([]) }), 'ctx-A', SEGMENT)
+      await Promise.resolve()
+    })
+    expect(screen.getByRole('status').textContent).toBe('无选项')
+  })
+
   it('renders provider groups and selects the same fuzzy-ranked row the user sees', async () => {
     const alpha = { name: 'alpha', label: 'Alpha provider' }
     const beta = { name: 'beta', label: 'Beta provider' }
@@ -137,7 +167,7 @@ describe('PopupSelectView', () => {
       popup.open('theme', spec(), 'ctx-A', SEGMENT)
       await Promise.resolve()
     })
-    const search = screen.getByRole('textbox', { name: '筛选选项' })
+    const search = screen.getByRole('combobox', { name: '筛选选项' })
     expect(document.activeElement).toBe(search)
     expect(rowLabels()).toEqual(['Dark', 'Light', 'Sepia'])
   })
@@ -173,7 +203,7 @@ describe('PopupSelectView', () => {
       popup.open('theme', spec(), 'ctx-A', SEGMENT)
       await Promise.resolve()
     })
-    expect(document.activeElement === screen.getByRole('textbox', { name: '筛选选项' })).toBe(automatic)
+    expect(document.activeElement === screen.getByRole('combobox', { name: '筛选选项' })).toBe(automatic)
   })
 
   it('renders an optional option badge as a superscript marker', async () => {
@@ -235,7 +265,7 @@ describe('PopupSelectView', () => {
     const popup = new PopupSelectController<string>({ consume: () => true, focusComposer: () => {} })
     render(<PopupSelectView popup={popup} t={t} />)
     await act(async () => { popup.open('theme', spec({ options: () => new Promise(() => {}) }), 'ctx-A', SEGMENT) })
-    const search = screen.getByRole('textbox', { name: '筛选选项' })
+    const search = screen.getByRole('combobox', { name: '筛选选项' })
     // Nothing is settleable yet, so the keystroke is not swallowed.
     expect(fireEvent.keyDown(search, { key: 'Tab' })).toBe(true)
     expect(document.activeElement).toBe(search)
@@ -249,7 +279,7 @@ describe('PopupSelectView', () => {
       popup.open('theme', spec({ options: () => Promise.reject(new Error('directory down')) }), 'ctx-A', SEGMENT)
       await Promise.resolve()
     })
-    const search = screen.getByRole('textbox', { name: '筛选选项' })
+    const search = screen.getByRole('combobox', { name: '筛选选项' })
     expect(fireEvent.keyDown(search, { key: 'Tab' })).toBe(true)
     expect(screen.getByRole('button', { name: '重试' })).toBeTruthy()
   })
@@ -334,7 +364,7 @@ describe('PopupSelectView', () => {
     const onSelect = vi.fn(() => new Promise<void>((resolve) => { release = resolve }))
     const { search, consume } = await mountOpen({ onSelect })
     await act(async () => { fireEvent.keyDown(search, { key: 'Enter' }) })
-    expect(screen.queryByText('正在应用…')).not.toBeNull()
+    expect(screen.getByRole('status').textContent).toBe('正在应用…')
     expect((search as HTMLInputElement).readOnly).toBe(true)
     await act(async () => {
       fireEvent.keyDown(search, { key: 'Enter' })

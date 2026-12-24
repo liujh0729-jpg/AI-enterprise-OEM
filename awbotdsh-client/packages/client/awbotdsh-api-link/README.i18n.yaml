@@ -2,57 +2,60 @@
 # section, a hash of its English and Chinese blocks outside code blocks and generated regions.
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/awbotdsh-api-link/README.md
-/api-and-platform-connection:
-  en: bd62c8bd0523323e
-  zh: 725c6b43e8b4a64c
-/api-and-platform-connection/summary:
-  en: b4cbbb30297f5dd9
-  zh: 3af3179b0ba6b330
-/api-and-platform-connection/features:
-  en: 018b22c7ed5d1f57
-  zh: ea2bfb8f42a26873
-/api-and-platform-connection/ai-process-surface:
+/local-compute-api-plaza-and-multimodal-model-gateway:
+  en: 99e7a5bc9e835240
+  zh: 21c1b015451c3135
+/local-compute-api-plaza-and-multimodal-model-gateway/summary:
+  en: 33327b713dd4a075
+  zh: 280cddb8bc488fbd
+/local-compute-api-plaza-and-multimodal-model-gateway/features:
+  en: bb5356d5f38384ba
+  zh: 9e95992a53704a5b
+/local-compute-api-plaza-and-multimodal-model-gateway/ai-process-surface:
   en: e955081e1a7d7220
   zh: 3841ea243b89b0be
-/api-and-platform-connection/ai-process-surface/round-trip:
+/local-compute-api-plaza-and-multimodal-model-gateway/ai-process-surface/round-trip:
   en: ffcef1f772f9bbc0
   zh: e21bceb51d19aec6
-/api-and-platform-connection/ai-process-surface/page-conventions:
+/local-compute-api-plaza-and-multimodal-model-gateway/ai-process-surface/page-conventions:
   en: 164ed2a53b5a74a3
   zh: 7462d0b1120dea5f
-/api-and-platform-connection/browser-and-rpa:
-  en: ded347a93fc8df1b
-  zh: 1c21447a535a6e03
-/api-and-platform-connection/license:
+/local-compute-api-plaza-and-multimodal-model-gateway/browser-and-rpa:
+  en: f34a2006fde02fa8
+  zh: a5e1feaf3e9838a7
+/local-compute-api-plaza-and-multimodal-model-gateway/local-compute:
+  en: d1f36d7de0b95756
+  zh: 3ea6dae99adee850
+/local-compute-api-plaza-and-multimodal-model-gateway/license:
   en: 9a0f1f7265169627
   zh: b81a7b7646514326
-/api-and-platform-connection/model-experience:
+/local-compute-api-plaza-and-multimodal-model-gateway/model-experience:
   en: 215e7ba838619b7b
   zh: 215e7ba838619b7b
-/api-and-platform-connection/model-experience/ai-process-tools:
+/local-compute-api-plaza-and-multimodal-model-gateway/model-experience/ai-process-tools:
   en: baa3f3da01e09f9a
   zh: fb4c486c4d54b8aa
-/api-and-platform-connection/model-experience/ai-process-tools/what-the-model-sees:
+/local-compute-api-plaza-and-multimodal-model-gateway/model-experience/ai-process-tools/what-the-model-sees:
   en: 3ac5995fde3e12df
   zh: 013334d2febe79ee
-/api-and-platform-connection/model-experience/ai-process-tools/token-effect:
+/local-compute-api-plaza-and-multimodal-model-gateway/model-experience/ai-process-tools/token-effect:
   en: af0f40eb9b292783
   zh: b94a14cd39e7ede2
-/api-and-platform-connection/model-experience/ai-process-tools/kv-cache-effect:
+/local-compute-api-plaza-and-multimodal-model-gateway/model-experience/ai-process-tools/kv-cache-effect:
   en: 5cffa5b0bbbd9f47
   zh: 7f115c6f95945274
-/api-and-platform-connection/model-experience/browser-and-rpa-tools:
+/local-compute-api-plaza-and-multimodal-model-gateway/model-experience/browser-and-rpa-tools:
   en: 4c81c6d1772d367a
   zh: a8f11dbf5af5924a
-/api-and-platform-connection/model-experience/browser-and-rpa-tools/what-the-model-sees:
+/local-compute-api-plaza-and-multimodal-model-gateway/model-experience/browser-and-rpa-tools/what-the-model-sees:
   en: 60cab3da4153d689
   zh: 4b8d091e1c7b1737
-/api-and-platform-connection/model-experience/browser-and-rpa-tools/token-effect:
+/local-compute-api-plaza-and-multimodal-model-gateway/model-experience/browser-and-rpa-tools/token-effect:
   en: a0174eb0c0c39cf4
   zh: 69f32e48831ca154
-/api-and-platform-connection/model-experience/browser-and-rpa-tools/kv-cache-effect:
+/local-compute-api-plaza-and-multimodal-model-gateway/model-experience/browser-and-rpa-tools/kv-cache-effect:
   en: 5cffa5b0bbbd9f47
   zh: 7f115c6f95945274
-/api-and-platform-connection/known-limitations-and-deferred-work:
-  en: 5fe516d54bb967e3
-  zh: a95bd3e99d096a2a
+/local-compute-api-plaza-and-multimodal-model-gateway/known-limitations-and-deferred-work:
+  en: 696a6e573a00345e
+  zh: 50fcc4fcb9e8cc8b

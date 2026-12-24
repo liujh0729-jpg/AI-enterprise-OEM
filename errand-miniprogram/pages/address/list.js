@@ -64,7 +64,9 @@ Page({
     const id = Number(event.currentTarget.dataset.id);
     wx.showModal({
       title: "删除地址",
-      content: "确定删除这条地址吗？",
+      content: "删除后不可恢复，确定删除这条地址吗？",
+      confirmText: "删除",
+      confirmColor: "#e5484d",
       success: (result) => {
         if (!result.confirm) return;
         api

@@ -4,7 +4,8 @@
  * GET  `stage-list?id=`、`stage?id=&stageId=`、`stage-blender`
  * POST `stage-create {projectId,title?}`、`stage-save {document}`、`stage-delete {projectId,stageId,confirm}`、
  *      `stage-export {projectId,stageId,shotId?,mime,base64,frames?,fps?,codec?}`、
- *      `stage-import-blend {projectId,path,blenderBin?}`
+ *      `stage-import-blend {projectId,path,blenderBin?}`、
+ *      `stage-generate3d {projectId,stageId,imageBase64,mime?,prompt?,model?}`
  */
 import type { ApiContext } from './http.js'
 
@@ -35,6 +36,14 @@ export function registerStageRoutes(api: ApiContext): void {
     ...(typeof body.frames === 'number' ? { frames: body.frames } : {}),
     ...(typeof body.fps === 'number' ? { fps: body.fps } : {}),
     ...(text(body.codec) ? { codec: text(body.codec) } : {}),
+  })) })
+  api.postJson('stage-generate3d', async (_req, res, _url, body) => { send(res, 200, await service.stageGenerate3d({
+    projectId: text(body.projectId),
+    stageId: text(body.stageId),
+    imageBase64: text(body.imageBase64),
+    ...(text(body.mime) ? { mime: text(body.mime) } : {}),
+    ...(text(body.prompt) ? { prompt: text(body.prompt) } : {}),
+    ...(text(body.model) ? { model: text(body.model) } : {}),
   })) })
   api.postJson('stage-import-blend', async (_req, res, _url, body) => { send(res, 200, await service.importBlend(
     text(body.projectId),

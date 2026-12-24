@@ -62,6 +62,8 @@ export interface DesktopUpdateState {
   readonly message?: string
   /** Main-owned diagnostics without subprocess output or credentials; hidden until expanded. */
   readonly technicalDetails?: string
+  /** Release-note text published with this update; shown as a bounded summary. */
+  readonly releaseNotes?: string
   readonly percent?: number
   readonly failedOperation?: 'check' | 'download' | 'install' | 'configuration'
   /** Main-owned preparation cause; UI wording is selected by the active locale. */

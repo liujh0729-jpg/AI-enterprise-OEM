@@ -95,7 +95,7 @@ export function AppCenter({ face }: AppCenterProps): ReactNode {
   return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
     h('div', { className: 'adm-row' },
       h('div', { style: { flex: 1, minWidth: 0 } },
-        h('div', { style: { fontSize: 14, fontWeight: 600 } }, '应用中心'),
+        h('div', { style: { fontSize: 14, fontWeight: 500 } }, '应用中心'),
         h('div', { className: 'adm-desc' }, '应用搜索与应用市场合并：浏览或搜索外部应用目录，与 OEM 平台应用中心同源。')),
       h('button', { type: 'button', className: 'adm-btn', disabled: loading, onClick: () => { load() } }, loading ? '刷新中…' : '刷新')),
     h('div', { className: 'adm-row' },

@@ -98,7 +98,7 @@ Page({
       return;
     }
     const params = this.data.payParams || {};
-    // signType 由后端下发：端上不回落默认值，缺字段直接说明缺什么。
+    // signType 由后端下发：端上不回落默认值，缺字段直接拒绝；字段名只留在 error.errMsg，不展示给用户。
     const missing = [];
     if (!params.timeStamp) missing.push("timeStamp");
     if (!params.nonceStr) missing.push("nonceStr");
@@ -106,10 +106,9 @@ Page({
     if (!params.signType) missing.push("signType");
     if (!params.paySign) missing.push("paySign");
     if (missing.length) {
-      wx.showToast({
-        title: "支付参数不完整（缺少 " + missing.join("、") + "），请返回订单页重新发起支付",
-        icon: "none",
-      });
+      const error = new Error("支付参数不完整，请返回订单页重新发起支付");
+      error.errMsg = "支付参数不完整（缺少 " + missing.join("、") + "）";
+      auth.showError(error, "支付失败");
       return;
     }
     this.setData({ paying: true });
@@ -153,29 +152,36 @@ Page({
             return;
           }
           if (attempts >= 5) {
-            this.setData({ checking: false });
-            wx.showModal({
-              title: "支付结果确认中",
-              content: "微信已扣款，卡密通常几秒内生成。可稍后在「我的订单」或查单页查看。",
-              confirmText: "去查单",
-              cancelText: "稍后",
-              success: (res) => {
-                if (res.confirm) this.goCard();
-              },
-            });
+            this.showPendingModal();
             return;
           }
           setTimeout(tick, 2000);
         })
         .catch(() => {
           if (attempts >= 5) {
-            this.setData({ checking: false });
+            this.showPendingModal(
+              "暂时无法确认支付结果。如微信已扣款，卡密通常几秒内生成，可稍后在「我的订单」或查单页查看。",
+            );
             return;
           }
           setTimeout(tick, 2000);
         });
     };
     setTimeout(tick, 1200);
+  },
+
+  /** 轮询未拿到结果时的兜底弹窗：给出查单入口，避免静默结束。 */
+  showPendingModal(content) {
+    this.setData({ checking: false });
+    wx.showModal({
+      title: "支付结果确认中",
+      content: content || "微信已扣款，卡密通常几秒内生成。可稍后在「我的订单」或查单页查看。",
+      confirmText: "去查单",
+      cancelText: "稍后",
+      success: (res) => {
+        if (res.confirm) this.goCard();
+      },
+    });
   },
 
   goCard() {

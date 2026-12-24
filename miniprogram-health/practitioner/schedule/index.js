@@ -57,7 +57,7 @@ Page({
         api
           .staffBlockSlot({ slotId: id, blocked, reason: blocked ? "医护停诊" : "" })
           .then(() => {
-            wx.showToast({ title: blocked ? "已停诊" : "已恢复" });
+            wx.showToast({ title: blocked ? "已停诊" : "已恢复", icon: "none" });
             this.load();
           })
           .catch((error) => staff.handleError(error, "操作失败"));

@@ -1,6 +1,6 @@
 .search-action {
   margin-left: 20rpx;
-  color: #1a73e8;
+  color: var(--brand-text, #1a73e8);
   font-size: 28rpx;
   white-space: nowrap;
 }
@@ -27,11 +27,11 @@
 .hot {
   margin: 8rpx 12rpx 8rpx 0;
   padding: 8rpx 20rpx;
-  background: #f7f8fa;
-  border: 1rpx solid #f0f1f5;
+  background: var(--bg-input, #f7f8fa);
+  border: 1rpx solid var(--border-subtle, #f0f1f5);
   border-radius: 24rpx;
   font-size: 26rpx;
-  color: #5c6068;
+  color: var(--text-secondary, #5c6068);
 }
 
 .row-item {
@@ -39,7 +39,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 16rpx 0;
-  border-bottom: 1rpx solid #f0f1f5;
+  border-bottom: 1rpx solid var(--border-subtle, #f0f1f5);
 }
 
 .row-item:last-child {
@@ -61,13 +61,13 @@
 }
 
 .arrow {
-  color: #a6abb3;
+  color: var(--text-placeholder, #a6abb3);
   font-size: 32rpx;
 }
 
 .section-empty {
   padding: 24rpx;
   text-align: center;
-  color: #8a8f99;
+  color: var(--text-tertiary, #8a8f99);
   font-size: 24rpx;
 }

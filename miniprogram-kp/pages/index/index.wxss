@@ -8,8 +8,8 @@
   height: 72rpx;
   padding: 0 24rpx;
   border-radius: 999rpx;
-  background: #fff;
-  box-shadow: 0 2rpx 12rpx rgba(31, 35, 41, 0.04);
+  background: var(--bg-card, #ffffff);
+  box-shadow: var(--shadow-card, 0 2rpx 12rpx rgba(31, 35, 41, 0.04));
 }
 
 .search-icon {
@@ -22,7 +22,7 @@
 }
 
 .search-ph {
-  color: #8a8f99;
+  color: var(--text-tertiary, #8a8f99);
   font-size: 26rpx;
 }
 
@@ -66,7 +66,7 @@
   flex-shrink: 0;
   font-size: 22rpx;
   color: var(--primary);
-  background: rgba(51, 112, 255, 0.1);
+  background: var(--brand-soft, rgba(51, 112, 255, 0.1));
   border-radius: 999rpx;
   padding: 2rpx 16rpx;
   margin-right: 16rpx;
@@ -102,7 +102,7 @@
 }
 
 .vip-name {
-  color: var(--vip);
+  color: var(--vip, #f19e38);
 }
 
 .section-block {
@@ -151,7 +151,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #b6bac2;
+  color: var(--text-placeholder, #b6bac2);
   font-size: 24rpx;
 }
 

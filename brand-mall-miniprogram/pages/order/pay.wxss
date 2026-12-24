@@ -5,7 +5,7 @@
 }
 
 .head {
-  background: #fff;
+  background: var(--bg-card, #fff);
   border-radius: 20rpx;
   padding: 56rpx 24rpx;
   text-align: center;
@@ -15,17 +15,17 @@
 .amount {
   font-size: 72rpx;
   font-weight: 700;
-  color: #fa3534;
+  color: var(--brand, #fa3534);
 }
 
 .tip {
   margin-top: 12rpx;
   font-size: 24rpx;
-  color: #7b8089;
+  color: var(--text-muted, #7b8089);
 }
 
 .card {
-  background: #fff;
+  background: var(--bg-card, #fff);
   border-radius: 20rpx;
   padding: 24rpx;
   box-sizing: border-box;
@@ -46,7 +46,7 @@
   width: 68rpx;
   height: 68rpx;
   border-radius: 16rpx;
-  background: #22c06e;
+  background: var(--success-solid, #22c06e);
   color: #fff;
   text-align: center;
   line-height: 68rpx;
@@ -55,7 +55,7 @@
 }
 
 .method-icon.offline {
-  background: #ff9900;
+  background: var(--warning-solid, #ff9900);
 }
 
 .method-text {
@@ -66,7 +66,7 @@
   width: 40rpx;
   height: 40rpx;
   border-radius: 50%;
-  border: 1rpx solid #d0d3d9;
+  border: 1rpx solid var(--border-strong, #d0d3d9);
   text-align: center;
   line-height: 40rpx;
   color: #fff;
@@ -74,16 +74,16 @@
 }
 
 .radio.on {
-  background: #fa3534;
-  border-color: #fa3534;
+  background: var(--brand-solid, #fa3534);
+  border-color: var(--brand, #fa3534);
 }
 
 .offline-box {
   margin-top: 20rpx;
   padding: 20rpx;
   border-radius: 12rpx;
-  background: #fff7e6;
-  color: #8a6d1b;
+  background: var(--warning-bg, #fff7e6);
+  color: var(--warning-text, #8a6d1b);
   font-size: 24rpx;
   line-height: 36rpx;
 }
@@ -103,11 +103,11 @@
   line-height: 68rpx;
   text-align: center;
   border-radius: 999rpx;
-  border: 1rpx solid #d0d3d9;
-  color: #4d5159;
+  border: 1rpx solid var(--border-strong, #d0d3d9);
+  color: var(--text-secondary, #4d5159);
   font-size: 26rpx;
   margin-right: 16rpx;
-  background: #fff;
+  background: var(--bg-card, #fff);
 }
 
 .btn-plain:last-child {
@@ -115,7 +115,7 @@
 }
 
 .muted {
-  color: #8a8f99;
+  color: var(--text-muted, #8a8f99);
   font-size: 22rpx;
 }
 
@@ -123,8 +123,8 @@
   margin-top: 24rpx;
   padding: 20rpx;
   border-radius: 12rpx;
-  background: #fff1f0;
-  color: #f53f3f;
+  background: var(--danger-bg, #fff1f0);
+  color: var(--danger, #f53f3f);
   font-size: 24rpx;
 }
 
@@ -141,8 +141,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 20rpx;
-  background: #fff;
-  border-top: 1rpx solid #eaecef;
+  background: var(--bg-card, #fff);
+  border-top: 1rpx solid var(--border, #eaecef);
   padding: 16rpx 24rpx;
   box-sizing: border-box;
   z-index: 20;
@@ -159,13 +159,13 @@
 
 .bar-plain {
   flex: 1;
-  border: 1rpx solid #d0d3d9;
-  color: #4d5159;
+  border: 1rpx solid var(--border-strong, #d0d3d9);
+  color: var(--text-secondary, #4d5159);
 }
 
 .bar-main {
   flex: 2;
-  background: #fa3534;
+  background: var(--brand-solid, #fa3534);
   color: #fff;
 }
 

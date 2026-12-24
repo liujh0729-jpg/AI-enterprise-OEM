@@ -306,7 +306,7 @@ export function insightAdminTools (deps: InsightAdminDeps): ToolDefinition[] {
         scope: {
           type: 'string' as const,
           enum: ['hotspot', 'trend'],
-          description: '工具归属：hotspot=全域内容热点分析，trend=流行趋势分析；省略按 hotspot。',
+          description: '工具归属：hotspot=全域内容热点分析，trend=时尚趋势分析；省略按 hotspot。',
         },
         id: {
           // 对象 id 与情报收藏 id 都可能是数字或字符串：两种都收，动作内部再收口。

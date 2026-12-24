@@ -80,9 +80,110 @@ export const PPT_STYLES: readonly PptStyle[] = [
     fonts: { heading: 'Arial', body: 'Microsoft YaHei' },
     character: '一页多图多栏，图表配来源行，标题即结论，重点数字放大。',
   },
+  {
+    id: 'midnight-business',
+    name: '午夜商务',
+    desc: '深蓝底、冰蓝辅色、白色标题，适合汇报与金融',
+    colors: { primary: '#1E2761', secondary: '#CADCFC', background: '#0F1535', text: '#FFFFFF', accent: '#7FA7FF' },
+    fonts: { heading: 'Microsoft YaHei', body: 'Microsoft YaHei' },
+    character: '深蓝基调，白色大标题，冰蓝作数据强调；克制的细线与大量留白。',
+  },
+  {
+    id: 'tech-space',
+    name: '科技深空',
+    desc: '近黑画布、深灰面板、亮蓝强调',
+    colors: { primary: '#58A6FF', secondary: '#8B949E', background: '#0D1117', text: '#F0F6FC', accent: '#3FB950' },
+    fonts: { heading: 'Segoe UI', body: 'Segoe UI' },
+    character: '深空底色、面板分层、蓝色强调；代码与数据用等宽字体。',
+  },
+  {
+    id: 'coral-vitality',
+    name: '珊瑚活力',
+    desc: '珊瑚红 + 金黄 + 深蓝，适合创意与营销',
+    colors: { primary: '#F96167', secondary: '#F9E795', background: '#FFF9F0', text: '#2F3C7E', accent: '#2F3C7E' },
+    fonts: { heading: 'Microsoft YaHei', body: 'Microsoft YaHei' },
+    character: '暖色底、珊瑚红标题、金黄点缀；图形活泼但文字保持深蓝高对比。',
+  },
+  {
+    id: 'ocean-calm',
+    name: '海洋渐变',
+    desc: '深蓝到青蓝渐变，适合医疗与健康',
+    colors: { primary: '#065A82', secondary: '#1C7293', background: '#F2F8FB', text: '#21295C', accent: '#00A6A6' },
+    fonts: { heading: 'Microsoft YaHei', body: 'Microsoft YaHei' },
+    character: '海洋蓝渐变作背景块，白底卡片承载内容，青绿只标关键数据。',
+  },
+  {
+    id: 'charcoal-minimal',
+    name: '炭灰极简',
+    desc: '炭灰 + 米白 + 黑，克制的高级感',
+    colors: { primary: '#36454F', secondary: '#8A8F94', background: '#F7F7F5', text: '#212121', accent: '#212121' },
+    fonts: { heading: 'Georgia', body: 'Microsoft YaHei' },
+    character: '近乎无色的版面，靠字重、字号与留白建立层级；强调仅用黑色。',
+  },
+  {
+    id: 'sage-calm',
+    name: '鼠尾草静',
+    desc: '鼠尾草绿、桉树绿、石板灰，适合健康与生活',
+    colors: { primary: '#84B59F', secondary: '#69A297', background: '#F6F8F6', text: '#1F2D2A', accent: '#50808E' },
+    fonts: { heading: 'Microsoft YaHei', body: 'Microsoft YaHei' },
+    character: '低饱和绿色分层，圆角卡片，石板灰作正文；安静、留白充足。',
+  },
+  {
+    id: 'mbe-illustration',
+    name: 'MBE 插画',
+    desc: '纯白底、黑色描边、明黄/亮紫/正红',
+    colors: { primary: '#FFD600', secondary: '#9C27B0', background: '#FFFFFF', text: '#111111', accent: '#F44336' },
+    fonts: { heading: 'Microsoft YaHei', body: 'Microsoft YaHei' },
+    character: '白底粗黑描边、圆润几何色块、明黄为主色；适合校园与年轻向内容。',
+  },
 ]
 
-export function pptStyleOf(id: unknown): PptStyle {
-  const found = PPT_STYLES.find(style => style.id === id)
+export function pptStyleOf(id: unknown, custom: readonly PptStyle[] = []): PptStyle {
+  const found = [...custom, ...PPT_STYLES].find(style => style.id === id)
   return found ?? PPT_STYLES[0] as PptStyle
+}
+
+/** 自定义风格的 id 前缀：内置风格永远不带这个前缀。 */
+export const CUSTOM_STYLE_PREFIX = 'custom-'
+
+const HEX_COLOR = /^#[0-9a-fA-F]{6}$/
+
+function hex(raw: unknown, fallback: string): string {
+  return typeof raw === 'string' && HEX_COLOR.test(raw.trim()) ? raw.trim().toUpperCase() : fallback
+}
+
+function fontName(raw: unknown, fallback: string): string {
+  return typeof raw === 'string' && raw.trim() ? raw.trim().slice(0, 80) : fallback
+}
+
+/**
+ * 归一化一条自定义风格：id 必须以 custom- 开头，颜色必须是 #RRGGBB，缺省取默认风格补全。
+ * @param raw - 未知输入。
+ * @returns 合法风格，或 null。
+ */
+export function customStyleOf(raw: unknown): PptStyle | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const row = raw as Record<string, unknown>
+  const id = typeof row.id === 'string' ? row.id.trim().toLowerCase() : ''
+  if (!/^custom-[a-z0-9-]{1,60}$/.test(id)) return null
+  const base = PPT_STYLES[0] as PptStyle
+  const colors = row.colors && typeof row.colors === 'object' && !Array.isArray(row.colors) ? row.colors as Record<string, unknown> : {}
+  const fonts = row.fonts && typeof row.fonts === 'object' && !Array.isArray(row.fonts) ? row.fonts as Record<string, unknown> : {}
+  return {
+    id,
+    name: (typeof row.name === 'string' && row.name.trim() ? row.name.trim() : '自定义风格').slice(0, 80),
+    desc: (typeof row.desc === 'string' ? row.desc.trim() : '').slice(0, 200),
+    colors: {
+      primary: hex(colors.primary, base.colors.primary),
+      secondary: hex(colors.secondary, base.colors.secondary),
+      background: hex(colors.background, base.colors.background),
+      text: hex(colors.text, base.colors.text),
+      accent: hex(colors.accent, base.colors.accent),
+    },
+    fonts: {
+      heading: fontName(fonts.heading, base.fonts.heading),
+      body: fontName(fonts.body, base.fonts.body),
+    },
+    character: (typeof row.character === 'string' ? row.character.trim() : '').slice(0, 500),
+  }
 }

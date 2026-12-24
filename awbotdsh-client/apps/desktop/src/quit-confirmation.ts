@@ -5,7 +5,7 @@ import type { DesktopQuitInspection } from './host-process.ts'
 import type { DesktopLocale, DesktopMessages } from './locale.ts'
 
 /** Locale key of the explanation shown before quitting, or none when quitting interrupts nothing. */
-export type DesktopQuitPrompt = Extract<keyof DesktopMessages, 'quitActiveTasks' | 'quitScheduledTasks' | 'quitActiveAndScheduledTasks'> | undefined
+export type DesktopQuitPrompt = Extract<keyof DesktopMessages, 'quitActiveTasks' | 'quitScheduledTasks' | 'quitActiveAndScheduledTasks' | 'quitUnknownTasks'> | undefined
 
 /**
  * Choose the confirmation copy for one inspection result.
@@ -13,7 +13,7 @@ export type DesktopQuitPrompt = Extract<keyof DesktopMessages, 'quitActiveTasks'
  * @returns the explanation key; an unknown state warns about running tasks rather than quitting silently.
  */
 export function resolveDesktopQuitPrompt(inspection: DesktopQuitInspection | 'unknown'): DesktopQuitPrompt {
-  if (inspection === 'unknown') return 'quitActiveTasks'
+  if (inspection === 'unknown') return 'quitUnknownTasks'
   if (inspection.activeTasks && inspection.scheduledTasks) return 'quitActiveAndScheduledTasks'
   if (inspection.activeTasks) return 'quitActiveTasks'
   if (inspection.scheduledTasks) return 'quitScheduledTasks'
@@ -78,6 +78,7 @@ export class DesktopQuitConfirmation {
     const windows = (this.options.platform ?? process.platform) === 'win32'
     // Button order follows each platform: macOS lays buttons out right-to-left from index 0, so
     // "Quit" sits right of "Cancel"; the Windows task dialog keeps array order, "Quit" left of "Cancel".
+    // Cancel is the default on every platform so an accidental Enter never quits.
     const result = await this.options.show({
       type: windows ? 'none' : 'warning',
       ...(windows && this.options.icon !== undefined ? { icon: this.options.icon } : {}),
@@ -85,7 +86,7 @@ export class DesktopQuitConfirmation {
       message: messages.quitTitle,
       detail: messages[prompt],
       buttons: [messages.quit, messages.cancel],
-      defaultId: 0,
+      defaultId: 1,
       cancelId: 1,
       noLink: true,
     })

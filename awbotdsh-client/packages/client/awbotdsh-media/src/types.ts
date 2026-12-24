@@ -391,6 +391,8 @@ export interface DramaSettings {
   embeddingDimension: number
   /** Super-resolution model chosen by the user; empty means no default. */
   enhanceModel: string
+  /** 3D 生成模型（图片 → 3D）默认；空串表示继承「设置 → 模型 → 3D 模型」的分类默认。 */
+  model3dModel: string
   aspectRatio: string
   /**
    * 视频分辨率默认（720p / 1080p），一键生产与未在节点里选分辨率的生成都用这个显式值。

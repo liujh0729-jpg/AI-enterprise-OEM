@@ -433,6 +433,8 @@ import { ServiceDeskController } from '../service-desk/service-desk.controller';
 import { ServiceDeskGuard } from '../service-desk/service-desk.guard';
 import { FeedbackService } from '../feedback/feedback.service';
 import { FeedbackController } from '../feedback/feedback.controller';
+import { AppIssuesService } from '../feedback/app-issues.service';
+import { AppIssuesController } from '../feedback/app-issues.controller';
 import { LivecodeService } from '../livecode/livecode.service';
 import { LivecodeController } from '../livecode/livecode.controller';
 import { OverseasNavController } from '../overseas-nav/overseas-nav.controller';
@@ -3084,6 +3086,9 @@ export function createServices() {
   );
   const requireAdmin = (user: CurrentUser) =>
     identityService.requireAdmin(user);
+  // AWBotDSH 问题反馈：报错上报（任意登录账号）+ 后台列表（平台管理员）。
+  const appIssuesService = new AppIssuesService(prismaService, requireAdmin);
+  const appIssuesController = new AppIssuesController(appIssuesService);
   // 知识库服务（主题 → 知识体系 → 文件条目）：管理员发布，登录用户与插件下载。
   const kbServiceService = new KbServiceService(
     prismaService,
@@ -4690,6 +4695,7 @@ export function createServices() {
       orgStaffController,
       serviceDeskController,
       feedbackController,
+      appIssuesController,
       livecodeController,
       overseasNavController,
       industryController,

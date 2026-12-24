@@ -1231,6 +1231,19 @@ export class MailStore {
       .sort((left, right) => Date.parse(right.receivedAt) - Date.parse(left.receivedAt))
   }
 
+  /** 按账号 + 去重键取下一条本地保存记录，用于读取或删除对应文件。 */
+  localMail(accountId: string, key: string): MailLocalEntry | undefined {
+    return this.mailState.localMails.find(row => row.accountId === accountId && row.key === key)
+  }
+
+  /** 从索引里移除一条本地保存记录并返回它；文件由调用方删除。 */
+  removeLocalMail(accountId: string, key: string): MailLocalEntry | undefined {
+    const entry = this.localMail(accountId, key)
+    if (entry === undefined) return undefined
+    this.set({ ...this.mailState, localMails: this.mailState.localMails.filter(row => row !== entry) })
+    return entry
+  }
+
   contacts(): MailContact[] {
     return [...this.mailState.contacts].sort((left, right) =>
       right.count - left.count || Date.parse(right.lastSeenAt) - Date.parse(left.lastSeenAt))

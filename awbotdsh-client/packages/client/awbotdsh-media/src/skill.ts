@@ -2,13 +2,17 @@ export const VIDEO_SKILL_NAME = 'video-code-studio'
 export const VIDEO_SKILL_DESCRIPTION = '全景 AI 视频导演、提示词反推与 662 技能路由库：纯代码生成动画/宣传片/科普/短视频/MV，逆向拆解参考视频并反推提示词，按分类/星数/安全评级检索开源视频技能。'
 export const VIDEO_SKILL_WHEN = '用户要做代码视频、动效或 MV，要逆向拆解参考视频、反推文生图/图生视频提示词，或要从大量开源视频技能里选型时使用。'
 
+export const PROMPT_SKILL_NAME = 'prompt-master'
+export const PROMPT_SKILL_DESCRIPTION = '图片与视频提示词创作：文生图/图生图/文生视频/图生视频、图片与视频反编译、平台语法适配（MJ/SD/Flux/DALL-E/千问/豆包/即梦/可灵等）、安全校验与教学模式。'
+export const PROMPT_SKILL_WHEN = '用户要写或改图片/视频生成提示词、要把参考图或视频反推成提示词、要适配某个平台的提示词语法，或要学习提示词写法时使用。'
+
 export const REVERSE_SKILL_NAME = 'reav-video-reverse'
 export const REVERSE_SKILL_DESCRIPTION = '用测量证据逆向分析视频的创作手法：切点、镜头长度、节奏、语速、节拍、响度与画面完成度，按 measured/seen/inferred/unknown 标注并可盲审，最后产出可回验的原创配方。'
 export const REVERSE_SKILL_WHEN = '用户要分析参考视频为什么好看、要做带时间码的拉片拆解、要按参考片风格写可验证的原创配方或剪辑计划时使用。'
 
 export const DRAMA_SKILL_NAME = 'aipdd-drama'
-export const DRAMA_SKILL_DESCRIPTION = 'AWBotDSH 创作工作流：小说 → 设定集 → 分集 → 故事 → 剧本/分镜 → 人物与场景 → 提示词 → 导出。'
-export const DRAMA_SKILL_WHEN = '用户要把小说、故事或点子做成影视/漫剧，需要分集、剧本、分镜或项目进度时使用。'
+export const DRAMA_SKILL_DESCRIPTION = 'AWBotDSH 创作工作流：小说 → 设定集 → 分集 → 故事 → 剧本/分镜 → 人物与场景 → 提示词 → 导出；含 3D 导演台（Stage）、内置引擎的 3D 服装设计与图片生成 3D。'
+export const DRAMA_SKILL_WHEN = '用户要把小说、故事或点子做成影视/漫剧，需要分集、剧本、分镜或项目进度，或要做 3D 服装设计 / 3D 导演台 / 图片生成 3D 时使用。'
 
 export const DRAMA_SKILL_CONTENT = String.raw`# AWBotDSH 创作（Agent 主入口）
 
@@ -17,6 +21,7 @@ export const DRAMA_SKILL_CONTENT = String.raw`# AWBotDSH 创作（Agent 主入�
 ## 能力边界
 
 - 文本：走 DSH 模型网关（ctx.llm）。
+- 图片生成 3D：走 DSH 模型网关（ctx.llm）的「3D 模型」分类；未配置模型时提示「设置 → 模型 → 各分类默认模型 → 3D 模型」，不猜模型。
 - 图片 / 视频 / 语音：走 AWBotDSH AIPDD 多模态插件（dsh-awbotdsh-aipdd）网关。
 - 所有图片、视频、配音、字幕、成片都下载/写入本地项目目录；项目里只存本地相对路径。
 - 媒体接口需要 AIPDD_API_KEY；没有配置时先提示用户到「通用设置 → API 聚合设置」（或 设置 → 模型 → AIPDD）配置，不要伪造产物。
@@ -76,11 +81,11 @@ drama_media(kind=enhance)：成片画质增强，需要已有 finalFile。默认
 - 删除项目必须显式确认。
 - 汇报时说清阶段：空项目、设定集、分集、剧本、图片、视频、配音、成片/仅清单。
 
-## 3D导演台（Stage）
+## 3D（Stage）
 
-3D导演台是白模预演：搭场景、摆带骨骼的人物、设机位和关键帧，渲染出运镜参考视频，再交给 AI 视频生成。文档保存在项目目录 stage/<stageId>.json，一个文档最多 30 个镜头。
+3D 是基础设施：搭场景、摆带骨骼的人物、设机位和关键帧，渲染出运镜参考视频，生成结果可被画布、图像创作等使用，并交给 AI 视频生成。文档保存在项目目录 stage/<stageId>.json，一个文档最多 30 个镜头。
 
-工具 creation_stage（别名 aipdd_drama_stage）：
+工具 creation_stage：
 - list：列项目的导演台；get 传 stageId 读完整文档。
 - create {projectId, title?}：新建（一个默认镜头）。
 - save {document}：保存整份文档；服务端会规范化并写 schemaVersion，客户端传值不被信任。
@@ -88,6 +93,7 @@ drama_media(kind=enhance)：成片画质增强，需要已有 finalFile。默认
 - addActor {actorType: humanoid|primitive}：往活动镜头加白模人物或几何体。
 - cameraKey {frame}：按活动镜头当前相机记录一帧相机关键帧。
 - setTimeline {fps, durationSeconds}：修改时间轴；缩短到容不下最后关键帧会被拒绝并返回所需时长。
+- generate3d {projectId, stageId, imageBase64, mime?, prompt?, garmentModel?}：上传图片经 DSH 模型网关的「3D 模型」分类生成 GLB，作为 kind=model 的 actor 加入当前镜头；未配置 3D 模型时返回可操作错误（设置 → 模型 → 各分类默认模型 → 3D 模型）。
 
 文档结构（DSL 要点）：
 - shots[]：每个镜头有 timeline{fps(24/25/30), durationSeconds(1-60), loopPlayback}、camera{position, rotation, focalLength(18-120), aspectRatio}、lighting、actors[]、cameraTrack[]、actorTracks{}。
@@ -95,5 +101,24 @@ drama_media(kind=enhance)：成片画质增强，需要已有 finalFile。默认
 - 人形 actor 带 pose{clip, phase, continuousMotion, rigRoot, joints}；角色关键帧保存完整姿态快照，同动作状态的连续关键帧构成动作段，循环动作在段内按相位连续推进。
 - 坐标为米，y 向上，人物脚底在 y=0。
 
-导出的白模视频会登记为项目白模素材，可在「影视画布 → 白模素材」节点预览，并作为后续视频生成的参考。
+导出的白模视频会登记为项目白模素材，可在「影视画布 → 白模素材」节点预览，并作为画布、图像创作与后续视频生成的素材使用。
+
+## 3D 服装设计（Garment）
+
+3D 服装设计是「专业服务」下的内置能力（无需安装外部 Style3D 或 UE）：插件自身提供版型模板、缝合、面料、多体型 3D 试衣、PBD 布料模拟与导出（GLB / GLTF / OBJ / STL / DXF / 版型 JSON / 3D 快照 / 预览视频）。产物写入项目 garment/ 目录，可供「影视画布 → 3D 服装素材」节点、AI图像创作和视频生成使用。文档保存在项目目录 garment/<garmentId>.json。
+
+工具 creation_garment：
+- env：读取内置引擎状态（版型引擎 / 3D 试衣视口 / 布料模拟，始终就绪）。
+- templates：列出内置版型模板（dress / tee / shirt / trousers / skirt）。
+- list / get {garmentId}：列出/读取项目款式。
+- create {projectId, title?, templateId?}：新建款式（省略 templateId 用连衣裙模板，自带可直接试衣的版片）。
+- save {document}：保存整份款式文档（含 pieces / sewings / fabrics / avatarPreset / arrangement / simulate）；delete {garmentId, confirm:true}：删除款式与产物目录。
+- simulate {projectId, garmentId, frames?}：在宿主端跑 PBD 布料模拟，返回帧数、版片数与顶点数。
+- export {projectId, garmentId, format, frames?}：glb / gltf / obj / stl / dxf / patternJson；snapshot / previewVideo 由 3D 工作台渲染后上传。产物登记到款式文档的 artifacts。
+- catalog3d：列出图片生成 3D 可用的模型（DSH 模型网关的「3D 模型」分类默认 + 候选）。
+- generate3d {projectId, garmentId?, imageBase64, mime?, prompt?, garmentModel?}：上传图片经 DSH 模型网关的「3D 模型」生成 GLB；传 garmentId 登记到该款式的参考模型与产物，不传则按连衣裙模板新建款式。未配置 3D 模型时把可操作错误原样告诉用户（设置 → 模型 → 各分类默认模型 → 3D 模型）。
+
+3D 工作台（首页「专业服务 → 3D 服装设计 → 打开 3D 服装设计」）提供实时 3D 试衣视口、版型 / 面料 / 模拟 / 导出 / 产物页签，以及「图片生成 3D」（参考模型叠加 / 按图片新建款式两种模式）。
+
+3D 导演台（creation_stage）也支持 generate3d：上传图片经同一 3D 分类模型生成 GLB 并作为模型 actor 加入当前镜头。
 `

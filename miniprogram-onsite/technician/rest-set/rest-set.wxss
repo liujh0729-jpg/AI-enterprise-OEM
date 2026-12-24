@@ -2,12 +2,12 @@
   display: flex;
   align-items: center;
   padding: 20rpx 0;
-  border-bottom: 1rpx solid #eef0f3;
+  border-bottom: 1rpx solid var(--divider, #eef0f3);
 }
 
 .label {
   width: 180rpx;
-  color: #4e5969;
+  color: var(--text-secondary, #4e5969);
   font-size: 27rpx;
   flex-shrink: 0;
 }
@@ -18,7 +18,7 @@
 }
 
 .picker-value {
-  color: #3370ff;
+  color: var(--brand, #3370ff);
   font-size: 27rpx;
 }
 
@@ -29,7 +29,7 @@
 
 .error {
   margin-top: 18rpx;
-  color: #f53f3f;
+  color: var(--danger, #e5484d);
   font-size: 25rpx;
   line-height: 1.6;
 }
@@ -44,7 +44,7 @@
   justify-content: space-between;
   margin-top: 16rpx;
   padding: 16rpx 0;
-  border-bottom: 1rpx solid #eef0f3;
+  border-bottom: 1rpx solid var(--divider, #eef0f3);
 }
 
 .rest-main {
@@ -62,7 +62,7 @@
 }
 
 .delete {
-  color: #f53f3f;
+  color: var(--danger, #e5484d);
   font-size: 26rpx;
   padding-left: 24rpx;
 }

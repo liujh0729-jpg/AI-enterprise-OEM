@@ -1,5 +1,5 @@
 {
   "navigationBarTitleText": "我的作品",
   "enablePullDownRefresh": true,
-  "backgroundColor": "#f5f6f8"
+  "backgroundColor": "@bgColor"
 }

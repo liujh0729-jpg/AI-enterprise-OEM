@@ -11,7 +11,7 @@ import { PLATFORM_LABELS as CONTRACT_PLATFORM_LABELS } from './contracts.generat
 export const SCOPES: readonly InsightScope[] = ['hotspot', 'trend']
 export const SCOPE_LABELS: Record<InsightScope, string> = {
   hotspot: '全域内容热点分析',
-  trend: '流行趋势分析',
+  trend: '时尚趋势分析',
 }
 
 export const PURPOSES: readonly InsightPurpose[] = [

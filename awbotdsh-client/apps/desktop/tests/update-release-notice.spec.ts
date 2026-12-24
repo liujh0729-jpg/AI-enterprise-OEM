@@ -38,8 +38,9 @@ function requestUrl(input: Parameters<typeof fetch>[0]): string {
   return input instanceof URL ? input.href : input.url
 }
 
-function releaseBody(names: readonly string[]): string {
+function releaseBody(names: readonly string[], notes?: string): string {
   return JSON.stringify({ tag_name: 'v1.8.0', html_url: pageUrl,
+    ...(notes === undefined ? {} : { body: notes }),
     assets: names.map(name => ({ name, size: 4_096, browser_download_url: assetUrl(name) })) })
 }
 
@@ -47,6 +48,7 @@ function releaseBody(names: readonly string[]): string {
 async function fixture(names: readonly string[], options: {
   readonly fetchImpl?: typeof fetch
   readonly markerDirectory?: string
+  readonly notes?: string
 } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'desktop-release-notice-'))
   onTestFinished(() => rm(root, { recursive: true, force: true }))
@@ -69,7 +71,7 @@ async function fixture(names: readonly string[], options: {
     now: () => clock,
     fetchImpl: options.fetchImpl ?? (async (input) => {
       requests.push(requestUrl(input))
-      return new Response(releaseBody(names), { status: 200, headers: { 'content-type': 'application/json' } })
+      return new Response(releaseBody(names, options.notes), { status: 200, headers: { 'content-type': 'application/json' } })
     }),
     show: async (dialogOptions) => {
       prompts.push(dialogOptions)
@@ -134,7 +136,7 @@ it('lists every newer component and acts on the chosen button', async () => {
   await f.notice.checkManual()
   expect(f.requests).toEqual([apiUrl])
   expect(f.prompts[0]).toMatchObject({ message: 'New versions are available to download',
-    detail: 'AWBotDSH: 0.2.2-rc.5 → 0.3.0\nEnterprise browser plugin: 1.6.0 → 1.7.0',
+    detail: 'AWBotDSH: 0.2.2-rc.5 → 0.3.0\nEnterprise browser plugin: 1.6.0 → 1.7.0\n\nRelease notes are not included in this update.',
     buttons: ['Download update', 'Copy download link', 'Open release page', 'Later'], defaultId: 0, cancelId: 3 })
   f.answerWith(0)
   await f.notice.checkManual()
@@ -152,7 +154,8 @@ it('offers copying and the release page when only an extension is newer', async 
   const f = await fixture(['AWBotDSH-0.2.3-win-x64.exe', 'aipdd-enterprise-v1.2.0.zip'])
   await f.withExtension('aipdd-enterprise', '1.0.0')
   await f.notice.checkManual()
-  expect(f.prompts[0]).toMatchObject({ detail: 'Enterprise browser plugin: 1.0.0 → 1.2.0',
+  expect(f.prompts[0]).toMatchObject({
+    detail: 'Enterprise browser plugin: 1.0.0 → 1.2.0\n\nRelease notes are not included in this update.',
     buttons: ['Copy download link', 'Open release page', 'Later'], cancelId: 2 })
   f.answerWith(0)
   await f.notice.checkManual()
@@ -165,6 +168,24 @@ it('ignores an extension whose manifest cannot be read', async () => {
   await f.withExtension('aipdd-enterprise', undefined)
   await f.notice.checkManual()
   expect(f.prompts[0]).toMatchObject({ message: 'You’re up to date!' })
+})
+
+it('shows the published release-note summary alongside the release page link', async () => {
+  const f = await fixture(['AWBotDSH-0.3.0-win-x64.exe'], { notes: '  Fixed startup crashes.\r\nImproved download recovery.' })
+  f.answerWith(2)
+  await f.notice.checkManual()
+  expect(f.prompts[0]).toMatchObject({
+    detail: 'AWBotDSH: 0.2.3 → 0.3.0\n\nWhat’s new\nFixed startup crashes.\nImproved download recovery.',
+    buttons: ['Download update', 'Copy download link', 'Open release page', 'Later'],
+  })
+  expect(f.opened).toEqual([pageUrl])
+})
+
+it('truncates a long release-note summary and includes it in the update notification', async () => {
+  const f = await fixture(['AWBotDSH-0.4.0-win-x64.exe'], { notes: 'x'.repeat(700) })
+  await f.notice.checkAutomatic()
+  expect(native.notices[0]?.options).toEqual({ title: 'AWBotDSH Update',
+    body: `New version available: 0.4.0\n${'x'.repeat(600)}…`, silent: true })
 })
 
 it('reminds once per published client version and then waits out the interval', async () => {

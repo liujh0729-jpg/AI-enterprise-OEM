@@ -6,7 +6,7 @@
 .order-no {
   margin-top: 12rpx;
   font-size: 22rpx;
-  color: #8a8f99;
+  color: var(--text-muted, #8a8f99);
 }
 
 .order-bottom {
@@ -17,5 +17,5 @@
 .order-amount {
   font-size: 30rpx;
   font-weight: 600;
-  color: #e5484d;
+  color: var(--danger-text, #e5484d);
 }

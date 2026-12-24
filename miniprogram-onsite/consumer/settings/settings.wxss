@@ -1,5 +1,5 @@
 .warn-card {
-  border: 2rpx solid #ffe0b2;
+  border: 2rpx solid var(--border-warning, #ffe0b2);
 }
 
 .note {
@@ -16,7 +16,7 @@
   margin-left: 24rpx;
   text-align: right;
   word-break: break-all;
-  color: #1f2329;
+  color: var(--text-primary, #1f2329);
 }
 
 .text-input {
@@ -24,7 +24,7 @@
   margin-top: 16rpx;
   padding: 16rpx;
   box-sizing: border-box;
-  background: #f7f8fa;
+  background: var(--bg-input, #f7f8fa);
   border-radius: 12rpx;
   font-size: 28rpx;
 }
@@ -44,15 +44,15 @@
 }
 
 .button-plain {
-  background: #fff;
-  color: #5c6068;
-  border: 2rpx solid #dcdfe6;
+  background: var(--bg-card, #fff);
+  color: var(--text-secondary, #5c6068);
+  border: 2rpx solid var(--border, #dcdfe6);
   border-radius: 12rpx;
   font-size: 30rpx;
 }
 
 .link {
-  color: #3370ff;
+  color: var(--brand, #3370ff);
   font-size: 26rpx;
 }
 
@@ -60,5 +60,5 @@
   margin-top: 12rpx;
   line-height: 1.7;
   font-size: 26rpx;
-  color: #5c6068;
+  color: var(--text-secondary, #5c6068);
 }

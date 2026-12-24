@@ -91,12 +91,14 @@ afterEach(() => {
 describe('设备绑定卡片的退出登录', () => {
   it('已登录时显示退出入口，确认后调用宿主路由并广播刷新', async () => {
     const { calls, fetchMock } = stubBoundFetch()
-    vi.stubGlobal('confirm', vi.fn(() => true))
     const dispatched: string[] = []
     const original = window.dispatchEvent.bind(window)
     window.dispatchEvent = (event: Event) => { dispatched.push(event.type); return original(event) }
     render(h(await panel()))
     fireEvent.click(await screen.findByRole('button', { name: '退出登录' }))
+    const dialog = await screen.findByRole('dialog', { name: '退出登录？' })
+    expect(within(dialog).getByText(/清除已同步的模型渠道/)).toBeTruthy()
+    fireEvent.click(within(dialog).getByRole('button', { name: '退出登录' }))
     await waitFor(() => { expect(calls).toContain('logout') })
     expect(fetchMock).toHaveBeenCalledWith('/api/platform/link/logout', expect.objectContaining({ method: 'POST' }))
     expect(dispatched).toContain('awbotdsh-link-changed')
@@ -106,9 +108,11 @@ describe('设备绑定卡片的退出登录', () => {
 
   it('取消二次确认时不发起退出请求', async () => {
     const { calls } = stubBoundFetch()
-    vi.stubGlobal('confirm', vi.fn(() => false))
     render(h(await panel()))
     fireEvent.click(await screen.findByRole('button', { name: '退出登录' }))
+    const dialog = await screen.findByRole('dialog', { name: '退出登录？' })
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
     expect(calls).not.toContain('logout')
     expect(screen.getByRole('button', { name: '退出登录' })).toBeTruthy()
   })
@@ -128,9 +132,10 @@ describe('设备绑定卡片的退出登录', () => {
       if (action === 'claim') phase = 'rebound'
       return jsonOf(phase === 'bound' ? BOUND : phase === 'unbound' ? UNBOUND : REBOUND)
     }))
-    vi.stubGlobal('confirm', vi.fn(() => true))
     render(h(await panel()))
     fireEvent.click(await screen.findByRole('button', { name: '退出登录' }))
+    const dialog = await screen.findByRole('dialog', { name: '退出登录？' })
+    fireEvent.click(within(dialog).getByRole('button', { name: '退出登录' }))
     await waitFor(() => { expect(screen.getByText('尚未绑定')).toBeTruthy() })
     fireEvent.change(screen.getByPlaceholderText('https://your-platform.example.com'), { target: { value: 'https://platform.test' } })
     fireEvent.change(screen.getByPlaceholderText(/XXXX-XXXX/), { target: { value: 'AB12-CD34' } })
@@ -194,9 +199,11 @@ describe('手机与主机卡片（独立于设备绑定）', () => {
       if (action === 'status') return jsonOf(BOUND)
       return jsonOf({ list: [] })
     }))
-    vi.stubGlobal('confirm', vi.fn(() => true))
     render(h(await panel()))
     fireEvent.click(await screen.findByRole('button', { name: '删除' }))
+    const dialog = await screen.findByRole('dialog', { name: '删除平台手机？' })
+    expect(within(dialog).getByText(/我的手机/)).toBeTruthy()
+    fireEvent.click(within(dialog).getByRole('button', { name: '删除' }))
     await waitFor(() => { expect(calls).toContain('phone-delete') })
     await waitFor(() => { expect(screen.getByText(/平台账号下还没有手机/)).toBeTruthy() })
   })

@@ -49,7 +49,8 @@ afterEach(() => { for (const item of coordinators.splice(0)) item.dispose() })
 
 function fixture(channel: 'nightly' | 'stable' = 'nightly', version = '1.1.0-alpha.1', discard?: (updater: AppUpdater) => Promise<void>) {
   const events = new EventEmitter()
-  const checkForUpdates = vi.fn(async () => ({
+  const checkForUpdates = vi.fn(async (): Promise<{ isUpdateAvailable: boolean;
+  updateInfo: { version: string; releaseNotes?: string | Array<{ version: string; note: string | null }> } }> => ({
     isUpdateAvailable: true,
     updateInfo: { version: '1.1.0-rc.2' },
   }))
@@ -351,6 +352,23 @@ it('waits for a cancelled download before checking the new channel and ignores l
   expect(f.coordinator.state).toEqual({ phase: 'available', version: '1.2.0' })
   expect(f.downloadResult).not.toHaveBeenCalled()
   expect(f.updater.allowDowngrade).toBe(false)
+})
+
+it('carries feed release notes into the available state as bounded text', async () => {
+  const f = fixture()
+  f.checkForUpdates.mockResolvedValueOnce({ isUpdateAvailable: true,
+    updateInfo: { version: '1.2.0', releaseNotes: '  Fixed startup.\r\nImproved recovery.  ' } })
+  expect(await f.coordinator.check()).toEqual({ phase: 'available', version: '1.2.0',
+    releaseNotes: 'Fixed startup.\nImproved recovery.' })
+  const g = fixture()
+  g.checkForUpdates.mockResolvedValueOnce({ isUpdateAvailable: true,
+    updateInfo: { version: '1.2.0', releaseNotes: [
+      { version: '1.2.0', note: 'Fixed startup.' },
+      { version: '1.1.0', note: null },
+      { version: '1.0.0', note: 'Initial release.' },
+    ] } })
+  expect(await g.coordinator.check()).toEqual({ phase: 'available', version: '1.2.0',
+    releaseNotes: '1.2.0\nFixed startup.\n\n1.0.0\nInitial release.' })
 })
 
 it('rejects a channel switch during installation preparation without persisting it', async () => {

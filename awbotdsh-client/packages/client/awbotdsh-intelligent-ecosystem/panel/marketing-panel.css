@@ -240,6 +240,102 @@ table.tbl { width: 100%; border-collapse: collapse; min-width: 680px; }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: end; }
 .ai-model { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--mk-muted); }
 .ai-model select { height: 32px; max-width: 220px; border: 1px solid var(--mk-border); background: var(--mk-field); color: var(--mk-text); border-radius: var(--mk-radius-control); padding: 0 8px; font-size: 12px; }
+
+/* 新媒体矩阵运营外壳：左侧导航、子分组标题、面包屑、全局 AI 模型条。
+ * marketing-app.js 在节点上写了内联样式（宽度、间距、字级、透明度），
+ * 需要覆盖内联值的属性才用 !important，其余一律走 --mk-* 主题变量。 */
+.hub-page { padding-top: 20px; }
+.hub-shell { min-width: 0; }
+.hub-shell > div { min-width: 0; }
+
+/* 左侧导航：条目多，自身纵向滚动，不撑高页面也不挤占右侧主内容。 */
+.hub-nav {
+  position: sticky;
+  top: 16px;
+  max-height: calc(100vh - 32px);
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding-right: 4px;
+  scrollbar-width: thin;
+}
+.hub-nav > div { min-width: 0; }
+/* 导航按钮：文字单行截断（完整名称已在 title 属性），保持 32px 高度节奏。 */
+.hub-nav .btn {
+  min-height: 32px;
+  padding: 4px 10px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.hub-nav .btn > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hub-nav .btn > .muted { flex: 0 0 auto; margin-left: 6px; font-size: 11px; }
+/* 子分组标题：只是视觉分隔，小号 muted、不可点击、不参与压缩。 */
+.hub-nav-subheader {
+  padding: 10px 8px 4px !important;
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  letter-spacing: .02em !important;
+  opacity: 1 !important;
+  line-height: 1.3;
+  color: var(--mk-muted);
+  text-transform: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 0 0 auto;
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+  pointer-events: none;
+}
+.hub-nav-subheader + .btn { margin-top: 2px; }
+
+/* 面包屑：轻量提示 分组 › 视图 › 平台，窄屏单行截断。 */
+.hub-breadcrumb {
+  display: block;
+  margin: 8px 0 12px;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--mk-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 全局 AI 模型条：紧凑一行、不抢主内容；select 与按钮同高（32px）。 */
+.hub-ai-model {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 8px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--mk-muted);
+}
+.hub-ai-model > span { min-width: 0; }
+.hub-ai-model select {
+  height: 32px;
+  min-width: 0;
+  max-width: 260px;
+  padding: 0 8px;
+  border: 1px solid var(--mk-border);
+  background: var(--mk-field);
+  color: var(--mk-text);
+  border-radius: var(--mk-radius-control);
+  font-size: 12px;
+}
+.hub-ai-model select:hover { border-color: var(--mk-border-strong); }
+.hub-ai-model select:focus { border-color: var(--mk-accent); }
+.hub-ai-model .muted { font-size: 12px; line-height: 1.4; white-space: normal; }
+
+.hub-view { min-width: 0; }
 .form-actions { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 8px; }
 .form-actions .btn { width: auto; }
 .field { display: grid; gap: 4px; }
@@ -322,8 +418,50 @@ select option { background: var(--mk-field); color: var(--mk-text); }
 }
 
 
+/* 中窄屏：导航收窄，把宽度让给主内容。 */
+@media (max-width: 900px) {
+  .hub-shell { gap: 12px !important; }
+  .hub-nav {
+    min-width: 168px !important;
+    max-width: 168px !important;
+    flex: 0 0 168px !important;
+  }
+}
+
+/* 窄屏（含右栏 500-600px）：导航改为横向滚动的分组条，主内容占满整行不被挤压。 */
+@media (max-width: 780px) {
+  .hub-page { padding: 16px 14px 48px; }
+  .hub-shell { flex-direction: column; align-items: stretch !important; gap: 12px !important; }
+  .hub-nav {
+    position: static !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: none !important;
+    flex: 0 0 auto !important;
+    display: flex;
+    flex-direction: row;
+    align-items: flex-start;
+    gap: 10px;
+    max-height: none;
+    overflow-x: auto;
+    overflow-y: visible;
+    padding: 0 0 6px;
+    -webkit-overflow-scrolling: touch;
+  }
+  .hub-nav > div {
+    flex: 0 0 152px;
+    width: 152px;
+    margin-bottom: 0 !important;
+  }
+  .hub-nav .btn { min-height: 30px; padding: 4px 8px; font-size: 12px; }
+  .hub-nav-subheader { padding: 8px 8px 2px !important; }
+  .hub-ai-model { align-items: flex-start; }
+  .hub-ai-model select { flex: 1 1 160px; max-width: 100%; }
+  .hub-breadcrumb { margin: 6px 0 8px; }
+}
+
 /* keyboard focus */
-.btn:focus-visible, .tab:focus-visible, .card:focus-visible {
+.btn:focus-visible, .tab:focus-visible, .card:focus-visible, .hub-ai-model select:focus-visible {
   outline: 2px solid var(--mk-accent);
   outline-offset: 2px;
 }

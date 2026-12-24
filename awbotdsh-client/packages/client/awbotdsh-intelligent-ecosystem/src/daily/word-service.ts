@@ -1514,6 +1514,73 @@ export class WordService {
     })
   }
 
+  /** 域的清单：脚注（按正文出现顺序编号）与书签/交叉引用，供域管理器列出、定位与删除。 */
+  fieldsOf(id: number): { footnotes: Array<{ footnoteId: string; number: number; text: string; author?: string; blockId: string; index: number }>; bookmarks: Array<{ name: string; target?: string; text?: string; blockId: string; index: number }> } {
+    const doc = this.get(id)
+    const numbers = new Map<string, number>()
+    const footnotes: Array<{ footnoteId: string; number: number; text: string; author?: string; blockId: string; index: number }> = []
+    const bookmarks: Array<{ name: string; target?: string; text?: string; blockId: string; index: number }> = []
+    doc.blocks.forEach((block, index) => {
+      if (block.type === 'footnote-ref') {
+        const footnote = doc.footnotes?.find(item => item.id === block.footnoteId)
+        const number = numbers.get(block.footnoteId) ?? numbers.size + 1
+        numbers.set(block.footnoteId, number)
+        footnotes.push({
+          footnoteId: block.footnoteId, number, text: footnote?.text ?? '', blockId: block.id, index,
+          ...(footnote?.author ? { author: footnote.author } : {}),
+        })
+      } else if (block.type === 'bookmark') {
+        bookmarks.push({
+          name: block.name, blockId: block.id, index,
+          ...(block.target ? { target: block.target } : {}),
+          ...(block.text ? { text: block.text } : {}),
+        })
+      }
+    })
+    return { footnotes, bookmarks }
+  }
+
+  /** 修改脚注正文（按脚注 id）。 */
+  updateFootnote(id: number, footnoteId: string, text: unknown): Promise<WordDoc> {
+    const body = stripXmlInvalid(textOf(text, 5000)).trim()
+    if (!body) throw new Error('脚注正文不能为空')
+    return this.withHistory(id, (doc) => {
+      const footnote = doc.footnotes?.find(item => item.id === footnoteId)
+      if (!footnote) throw new Error(`脚注 ${footnoteId} 不存在`)
+      footnote.text = body
+      return doc
+    })
+  }
+
+  /** 删除指定脚注：脚注正文与正文里的引用块一起删。 */
+  removeFootnote(id: number, footnoteId: string): Promise<WordDoc> {
+    return this.withHistory(id, (doc) => {
+      if (!doc.footnotes?.some(item => item.id === footnoteId)) throw new Error(`脚注 ${footnoteId} 不存在`)
+      doc.footnotes = doc.footnotes.filter(item => item.id !== footnoteId)
+      if (!doc.footnotes.length) delete doc.footnotes
+      doc.blocks = doc.blocks.filter(block => !(block.type === 'footnote-ref' && block.footnoteId === footnoteId))
+      if (!doc.blocks.length) doc.blocks.push(...blankBlocks())
+      return doc
+    })
+  }
+
+  /** 重命名书签：同时更新所有引用它的交叉引用块。 */
+  renameBookmark(id: number, name: string, next: string): Promise<WordDoc> {
+    const target = next.trim().slice(0, 40)
+    if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(target)) throw new Error('书签名必须以字母开头，只能包含字母、数字与下划线（最长 40）')
+    return this.withHistory(id, (doc) => {
+      const defined = doc.blocks.some(block => block.type === 'bookmark' && block.name === name && !block.target)
+      if (!defined) throw new Error(`书签「${name}」不存在`)
+      if (target !== name && doc.blocks.some(block => block.type === 'bookmark' && block.name === target)) throw new Error(`书签「${target}」已存在`)
+      for (const block of doc.blocks) {
+        if (block.type !== 'bookmark') continue
+        if (!block.target && block.name === name) block.name = target
+        else if (block.target === name) block.target = target
+      }
+      return doc
+    })
+  }
+
   remove(id: number): Promise<{ id: number; deleted: true }> {
     return this.db.mutate((db) => {
       const index = db.docs.findIndex(doc => doc.id === id)
@@ -1931,11 +1998,16 @@ export class WordService {
   }
 
   /** 删除一块；文档至少保留一个块（删空后补一个空段落）。 */
+  /** 删除一块：脚注引用块同时删掉对应脚注正文。 */
   removeBlock(id: number, blockId: string): Promise<WordDoc> {
     return this.withHistory(id, (doc) => {
       const index = doc.blocks.findIndex(block => block.id === blockId)
       if (index < 0) throw new Error(`块 ${blockId} 不存在`)
-      doc.blocks.splice(index, 1)
+      const [removed] = doc.blocks.splice(index, 1)
+      if (removed?.type === 'footnote-ref' && doc.footnotes) {
+        doc.footnotes = doc.footnotes.filter(footnote => footnote.id !== removed.footnoteId)
+        if (!doc.footnotes.length) delete doc.footnotes
+      }
       if (!doc.blocks.length) doc.blocks.push(...blankBlocks())
       return doc
     })

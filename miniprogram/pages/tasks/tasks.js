@@ -16,6 +16,7 @@ Page({
     total: 0,
     loading: false,
     finished: false,
+    error: "",
   },
 
   onShow() {
@@ -39,8 +40,12 @@ Page({
   },
 
   reload() {
-    this.setData({ list: [], page: 1, finished: false });
+    this.setData({ list: [], page: 1, finished: false, error: "" });
     return this.loadPage(1);
+  },
+
+  retry() {
+    this.reload();
   },
 
   loadPage(page) {
@@ -66,11 +71,14 @@ Page({
           total: (data && data.total) || 0,
           loading: false,
           finished: list.length >= ((data && data.total) || 0),
+          error: "",
         });
       })
       .catch((error) => {
-        this.setData({ loading: false });
-        auth.showError(error);
+        this.setData({
+          loading: false,
+          error: (error && error.message) || "任务加载失败，请稍后重试",
+        });
       });
   },
 

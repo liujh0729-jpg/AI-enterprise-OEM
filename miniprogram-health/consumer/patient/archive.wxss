@@ -19,8 +19,8 @@
   margin-right: 16rpx;
   padding: 16rpx 0;
   border-radius: 12rpx;
-  background: #eef3ff;
-  color: #1a73e8;
+  background: var(--brand-soft, #eef3ff);
+  color: var(--brand-text, #1a73e8);
   font-size: 26rpx;
   text-align: center;
 }
@@ -47,7 +47,7 @@
 
 .group-title {
   margin-bottom: 8rpx;
-  color: #5c6068;
+  color: var(--text-secondary, #5c6068);
   font-size: 26rpx;
   font-weight: 600;
 }
@@ -56,7 +56,7 @@
   padding: 16rpx;
   margin-bottom: 12rpx;
   border-radius: 12rpx;
-  background: #f7f8fa;
+  background: var(--bg-input, #f7f8fa);
 }
 
 .record-head {
@@ -74,7 +74,7 @@
   display: flex;
   align-items: center;
   padding: 16rpx 0;
-  border-bottom: 1rpx solid #f0f1f5;
+  border-bottom: 1rpx solid var(--border-subtle, #f0f1f5);
 }
 
 .line:last-child {
@@ -88,14 +88,14 @@
 
 .metric-inline {
   margin-left: 16rpx;
-  color: #1a73e8;
+  color: var(--brand-text, #1a73e8);
   font-size: 34rpx;
   font-weight: 600;
 }
 
 .metric-unit {
   margin-left: 4rpx;
-  color: #8a8f99;
+  color: var(--text-tertiary, #8a8f99);
   font-size: 22rpx;
 }
 
@@ -110,7 +110,7 @@
   right: 0;
   top: 0;
   bottom: 0;
-  background: rgba(0, 0, 0, 0.4);
+  background: var(--mask, rgba(0, 0, 0, 0.4));
   z-index: 20;
 }
 
@@ -124,7 +124,7 @@
   overflow-y: auto;
   padding: 24rpx 24rpx calc(24rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
-  background: #fff;
+  background: var(--bg-card, #fff);
   border-radius: 24rpx 24rpx 0 0;
 }
 

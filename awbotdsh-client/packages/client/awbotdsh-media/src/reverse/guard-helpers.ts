@@ -26,6 +26,17 @@ export interface PromptFinding {
   readonly detail: string
   /** 建议的改法。 */
   readonly fix: string
+  /** 命中的关键词（供界面高亮）；不是关键词命中时为空数组。 */
+  readonly words: readonly string[]
+}
+
+/** 每种规则的一句话标题（中英双语，界面直接显示）。 */
+export const PROMPT_RULE_TITLES: Readonly<Record<PromptFinding['rule'], { readonly zh: string; readonly en: string }>> = {
+  'abstract-acting': { zh: '抽象表演词', en: 'Abstract acting words' },
+  'packaging-in-prompt': { zh: '包装层混入提示词', en: 'Packaging inside the prompt' },
+  'repeated-static-detail': { zh: '首帧已给仍重复静态描述', en: 'Repeats static detail of the first frame' },
+  'adaptation-conflict': { zh: '换主体后动作不成立', en: 'Action does not fit the swapped subject' },
+  empty: { zh: '提示词为空', en: 'Empty prompt' },
 }
 
 /** 检查参数。 */
@@ -54,7 +65,7 @@ export function checkPrompt (prompt: string, options: PromptCheckOptions): Promp
   const findings: PromptFinding[] = []
   const text = prompt.trim()
   if (text === '') {
-    findings.push({ rule: 'empty', detail: '提示词为空', fix: '先写清楚主体、动作、环境与镜头，再运行检查' })
+    findings.push({ rule: 'empty', detail: '提示词为空', fix: '先写清楚主体、动作、环境与镜头，再运行检查', words: [] })
     return findings
   }
   const abstract = hits(text, ABSTRACT_ACTING)
@@ -62,6 +73,7 @@ export function checkPrompt (prompt: string, options: PromptCheckOptions): Promp
     findings.push({
       rule: 'abstract-acting',
       detail: `抽象表演词：${abstract.join('、')}`,
+      words: abstract,
       fix: '改写成肉眼可见的微表情与肢体动作，例如「嘴角轻微上扬、眼尾挤出笑纹、右手缓慢抬起拂过衣领」，不随意放大动作幅度',
     })
   }
@@ -70,6 +82,7 @@ export function checkPrompt (prompt: string, options: PromptCheckOptions): Promp
     findings.push({
       rule: 'packaging-in-prompt',
       detail: `包装层内容：${packaging.join('、')}`,
+      words: packaging,
       fix: '字幕、花字、贴纸、角标不要写进生成提示词：模型只生成干净底层画面，包装层在后期按时间轴叠加',
     })
   }
@@ -79,6 +92,7 @@ export function checkPrompt (prompt: string, options: PromptCheckOptions): Promp
       findings.push({
         rule: 'repeated-static-detail',
         detail: `首帧已提供，仍在重复静态描述：${staticDetail.join('、')}`,
+        words: staticDetail,
         fix: '删掉重复的静态背景与服装描述，聚焦主体运动轨迹、镜头运镜、可见微表情变化、物理反馈与同期声音',
       })
     }
@@ -88,6 +102,7 @@ export function checkPrompt (prompt: string, options: PromptCheckOptions): Promp
       findings.push({
         rule: 'adaptation-conflict',
         detail: `第 ${adaptation.at ?? '?'} 秒的替换「${adaptation.source}」没有写改后的动作`,
+        words: [],
         fix: '逐镜校验新主体有没有这个部件、当前状态允不允许、材质重量对不对，不成立就改写动作',
       })
     }

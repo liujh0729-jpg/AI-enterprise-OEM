@@ -14,12 +14,16 @@ pnpm --filter @aipdd/dsh-awbotdsh-media smoke   # 见 §8，无密钥时媒体�
 
 ## 1. 首页入口卡片
 
-首页只有一个板块。**图像与音视频** 6 张卡（AI图像创作 → 音视频工具 → 影视画布 → AI 剪映自动化 → 3D导演台 → ComfyUI，ComfyUI 依赖本机服务与可选安装，固定为最后一张）；原「自媒体运营」三张卡已下线并并入智慧生态插件的 AI Word 编辑器。
+首页分为两个板块。**图像与音视频** 6 张卡（AI图像创作 → 音视频工具 → 影视画布 → AI 剪映自动化 → 3D → ComfyUI，ComfyUI 依赖本机服务与可选安装，固定为最后一张）；**专业服务** 1 张卡（3D 服装设计：内置版型 / 试衣 / 布料模拟 / 导出引擎，入口页含项目选择、能力清单、内置引擎状态与打开按钮）。3D 是基础设施，生成结果可供画布、AI图像创作等使用；原「自媒体运营」三张卡已下线并并入智慧生态插件的 AI Word 编辑器。
 
 | # | 验收项 | 期望 | 证据 |
 | --- | --- | --- | --- |
-| 1.1 | 一个板块 | 首页只有 `#app .card-group` 一区，标题为「图像与音视频」；有说明文字、非空卡片网格，`h3` 带 id 且 section 的 `aria-labelledby` 指向它 | `panel/app.js` `renderHome()`；`panel/locales.js` `home.section*`；`tests/panel-home.client.spec.ts` |
+| 1.1 | 两个板块 | 首页有 `#app .card-group` 两区，标题依次为「图像与音视频」「专业服务」；每区有说明文字、非空卡片网格，`h3` 带 id 且 section 的 `aria-labelledby` 指向它 | `panel/app.js` `renderHome()`；`panel/locales.js` `home.section*`；`tests/panel-home.client.spec.ts` |
 | 1.2 | 图像与音视频卡片与顺序 | 固定 6 张，动作依次 `open-image-editor` → `open-tools` → `open-canvas` → `open-vectcut-ai` → `open-pro3d` → `open-comfyui`；两次渲染顺序一致 | 同上 |
+| 1.2a | 专业服务 → 3D 服装设计卡片 | 「专业服务」板块 1 张卡「3D 服装设计」，动作 `open-garment`；入口页有项目选择、能力清单、内置引擎状态与「打开 3D 服装设计」按钮，且没有「在画布中查看项目」按钮 | `tests/panel-garment.client.spec.ts`；`panel/app.js` `renderGarment()` |
+| 1.2b | 3D 服装设计工作台（内置引擎） | 新建款式自带版型模板；试衣页有 3D 视口、体型预设、摆位、视角与实时模拟；3D 视图工具条可切换单 / 双 / 四视图布局、显示开关（网格 / 地面 / 坐标轴）、每视口独立视角 + 放大 / 缩小 / 重置按钮；舞台物件可放置内置物体（人台基座 / 立方体 / 球体 / 圆柱体 / 圆锥体 / 平面）并导入 GLB / GLTF / FBX 模型；人体可切换抽象人结构模型 / 真人模型；版型页可增删改版片；面料页可切换/编辑面料；模拟页可调参数并宿主端解算；导出页可导出 GLB/GLTF/OBJ/STL/DXF/版型 JSON/快照/视频 | `tests/garment-desk.client.spec.ts`、`tests/garment-scene.client.spec.ts`、`tests/garment-avatar.client.spec.ts`、`tests/garment-props.client.spec.ts`、`tests/garment-engine.host.spec.ts`、`tests/garment-service.host.spec.ts` |
+| 1.2c | 图片生成 3D（导演台 + 服装） | 两处工作台都可上传图片并选择 3D 模型生成 GLB；未配置模型时给出「设置 → 模型 → 各分类默认模型 → 3D 模型」指引；服装端支持参考模型叠加与按图片新建款式两种模式 | `tests/model3d.host.spec.ts`、`tests/director-generate3d.client.spec.ts`、`tests/garment-desk.client.spec.ts`、`tests/garment-service.host.spec.ts` |
+| 1.2d | 3D 导演台视口操控、多视图与放置导入 | 每个 3D 视口带视角工具条（正/后/左/右/顶/底视角预设、放大/缩小/重置、网格/画框开关、操作提示）；视图布局可切换单视图/双视图/四视图，各视口独立相机；「放置」工具条可添加人形与立方体/球体/圆柱体/圆锥体/平面并导入 GLB/GLTF/FBX 模型 | `tests/director-view-tools.client.spec.ts`、`tests/director-viewport.client.spec.ts`、`tests/director-desk.client.spec.ts` |
 | 1.3 | 自媒体运营三张卡已移除 | 首页不再出现「多平台内容分发 / 公众号长文创作 / 社媒多平台帖文」，文案中无 `selfmedia.*` 与 `open-selfmedia` | `tests/panel-home.client.spec.ts` |
 | 1.4 | AI图像创作卡片 | 点「打开」向宿主发 `awbotdsh-media:open-image-editor`（同源）；编辑器以全屏 workbench 打开 | `tests/image-editor-card.client.spec.ts`；`src/client/index.ts` `openImageEditor` |
 | 1.5 | 旧深链兼容 | 旧 action `open-image-tools` 仍转发为 `open-tools` + `category=image`，不报错、不残留卡片 | `tests/image-editor-card.client.spec.ts` |
@@ -53,9 +57,9 @@ pnpm --filter @aipdd/dsh-awbotdsh-media smoke   # 见 §8，无密钥时媒体�
 - 模型显式：面板读宿主图像模型目录并显示渠道，没有显式默认时提示去「设置 → 模型」，不静默取首项；提交/轮询/取消复用编辑器 `ai.ts`。`tests/image-editor-ai.client.spec.ts`、`tests/image-editor-ai-model.client.spec.ts`。
 - 与工具箱同源：5 个 kind 仍由工具箱执行（`src/toolbox/spec.ts`），编辑器只镜像能力表，不新增执行路径；蒙版类输入的宿主侧回归见 `tests/toolbox-image-edit-mask.host.spec.ts`。
 
-## 4. 画布 23 节点
+## 4. 画布 25 节点
 
-- 结构：9 个内置主链节点（`upload`/`style`/`screenplay`/`script`/`storyboard`/`image`/`video`/`audio`/`compose`）+ 14 个插件节点（`panel/nodes/*.js` 共 14 个文件），**合计 23**。
+- 结构：9 个内置主链节点（`upload`/`style`/`screenplay`/`script`/`storyboard`/`image`/`video`/`audio`/`compose`）+ 16 个插件节点（`panel/nodes/*.js` 共 16 个文件），**合计 25**。
 - 内置顺序不可变、扩展只追加；非法 id 拒绝、重复注册以最后为准；清单只列安全单层 `.js`，`panel/nodes-index.js` 串行插入，单个脚本失败只告警、内置 9 节点照常工作。
 - 节点动作统一 `node:<id>:<verb>`，异常降级不抛到页面；配置只经 `DP.storeNodeConfig` 落盘。仍未清：`shot-split` / `shot` / `smart-edit` 会写 `DP.state.projectTab | positions | view`，见 ARCHITECTURE_AUDIT §3.6。
 - 证据：`tests/node-registry.client.spec.ts`（内置 9 顺序 + `beat-context` 追加、ID 白名单、动作分派、清单加载）；`tests/node-frame.host.spec.ts`（`/drama/nodes/manifest`、脚本路由、Beat 上下文、节点产物 `node-assets/<nodeId>/`）；`tests/node-configs.host.spec.ts`（配置单写者与 `node-configs.json`）。
@@ -63,7 +67,7 @@ pnpm --filter @aipdd/dsh-awbotdsh-media smoke   # 见 §8，无密钥时媒体�
 ## 5. 契约与任务状态（v1）
 
 - `/api/creation/v1` 已开放只读资源（`/projects`、`/projects/{id}`、`/{id}/canvas`、`/{id}/assets`、`/models`、`/jobs/{id}`、`/jobs/{id}/events` SSE）与写命令（`POST /projects`、`PATCH|DELETE /projects/{id}`、`PUT /{id}/canvas`、`PUT /{id}/canvas/configs`、`POST /{id}/generation-runs`、`POST /{id}/artifacts/{artifactId}/bind`、`POST /jobs/{id}/cancel|resume`）；未开放的路径见 [CONTRACT.md](CONTRACT.md) §1.4。
-- 写命令规则：`DELETE /projects/{id}` 缺显式确认 → 409 `CONFLICT`（`details.reason = "confirmation_required"`）；`bind` 要求 `groupId`/`episode`/`beat`/`slot` 齐全且 slot 只认 `firstFrame`/`video`/`audio`；`resume` 未实现，已知任务恒 409 + `details.implemented = false`。
+- 写命令规则：`DELETE /projects/{id}` 缺显式确认 → 409 `CONFLICT`（`details.reason = "confirmation_required"`）；`bind` 要求 `groupId`/`episode`/`beat`/`slot` 齐全且 slot 只认 `firstFrame`/`video`/`audio`；`resume` 按 Step 检查点只重跑失败且可重试的 Step，无可恢复 Step 时 409 `CONFLICT` + `details.reason`（`no_resumable_steps` / `job_running` / `job_cancelled` / `checkpoint_missing` / `operation_not_resumable`）且 `details.implemented = true`。
 - 统一包络：成功 `{ data }`；失败 `{ error: { code, message, requestId, retryable } }`；列表游标分页；错误文本不含本机绝对路径。
 - Artifact 无状态：写入即终态、不覆盖，重生成 → 新 `ArtifactVersion`，同槽位 → `ArtifactGroup`，主选 → `Binding`；无 provenance 不得入组或绑定。
 - Job 状态机：`queued → running → succeeded|failed|cancelled`（`queued` 可直接 `cancelled`），终态不可回退，非法迁移抛错；事件先落盘再 SSE，`Last-Event-ID` 可重放。
@@ -82,7 +86,7 @@ pnpm --filter @aipdd/dsh-awbotdsh-media smoke   # 见 §8，无密钥时媒体�
 | 6.5 | 从最近生成创建预设 | 预设库只列已完成（done）且带 projectId 的自动化记录，按该项目提取占位符；记录无项目、旧 create 缺项目 id 时给可操作中文错误；「从项目提取」下拉已移除 | `tests/vectcut-builtin-presets.host.spec.ts`（预设动作：从自动化记录创建）；`tests/panel-vectcut.client.spec.ts`（无记录时的提示与创建入口） |
 | 6.6 | 生成结果区动作 | 结果区提供安装到剪映、打开剪映/CapCut、保存为我的模板、保存为预设、重新规划 | `tests/panel-vectcut.client.spec.ts`（生成结果区保存为模板/预设） |
 | 6.7 | 全局设置三分区与设置归位 | 设置页左侧只有 创作 / 模型 / 资产；剪辑草稿目录、项目目录与素材同步都并入「影视生产设置」（id 仍为 `production` 的「AI 剪映自动化」与「目录与同步」小节）；AI 剪映自动化工作区内不再有独立设置按钮 | `tests/settings-models.client.spec.ts`；`tests/panel-vectcut.client.spec.ts` |
-| 6.7a | 分类默认键与继承链 | 模型页 10 个页签（含「其它」仅展示、不持久化）；默认分类键为 text/vision/image/video/audio/asr/music/repair/embedding/enhance，`modelDefaults` 含 repair、不含 other；继承顺序 显式 → 创作默认 → 全局默认，全局层里 `awbotdshModelDefaults` 分类默认先于平台默认；服务未接入时按无默认处理；空串表示继承，「恢复继承」只清创作字段 | `tests/model-defaults.host.spec.ts`；`tests/model-catalog.host.spec.ts`；`tests/settings-model-inherit.client.spec.ts`；`tests/settings-models.client.spec.ts` |
+| 6.7a | 分类默认键与继承链 | 模型页 11 个页签（含「3D 模型」与「其它」，「其它」仅展示、不持久化）；默认分类键为 text/vision/image/video/audio/asr/music/repair/embedding/enhance/threeD（`model3dModel`），`modelDefaults` 含 repair、threeD、不含 other；继承顺序 显式 → 创作默认 → 全局默认，全局层里 `awbotdshModelDefaults` 分类默认先于平台默认；服务未接入时按无默认处理；空串表示继承，「恢复继承」只清创作字段 | `tests/model-defaults.host.spec.ts`；`tests/model-catalog.host.spec.ts`；`tests/settings-model-inherit.client.spec.ts`；`tests/settings-models.client.spec.ts` |
 | 6.7b | 分镜修复的全局继承 | 修复步骤取创作 `repairSelection`，否则全局 repair 默认（先于平台默认），最后回落主文本模型 | `tests/model-defaults.host.spec.ts` |
 | 6.8 | 模板案例短片 | 12 个精选模板卡片带 4 秒静音循环短片；短片为 VectCut 模板清单 `previewVideoUrl` 的演示视频转码后随包存放（`assets/template-previews/<id>.mp4`），运行时只读本地接口，不联网；只有精选 id 能取到文件，未知/自建 id 返回 404 | `tests/vectcut-templates.host.spec.ts`（精选有路径、未知 id 为 null）；`tests/panel-vectcut.client.spec.ts`（精选卡含 video，自建卡不含） |
 | 6.9 | 预设套用可用 | 点预设卡「套用」后，套用表单出现在预设库顶部；提交调用 `apply_draft` 并带 presetId | `tests/panel-vectcut.client.spec.ts`（点套用出现表单、表单位于网格前、提交参数） |
@@ -104,17 +108,18 @@ pnpm --filter @aipdd/dsh-awbotdsh-media smoke   # 见 §8，无密钥时媒体�
 
 本包**没有 Playwright / 浏览器 e2e**。「e2e」在这里只指以下三档，缺一档必须写明：
 
-1. **真实 composition 冒烟**：`scripts/smoke.mjs`，用一个 mock `ctx` 启动插件本体，跑 建项目 → 解析 → 分集 → 故事 → 剧本 → 分镜 → 导出，再起本机 HTTP 服务打 `/drama` 与 `/api/drama/*`；模型、媒体网关是 fake，不消耗真实额度。
+1. **真实 composition 冒烟**：`scripts/smoke.mjs`，用一个 mock `ctx` 启动插件本体，跑 建项目 → 解析 → 分集 → 故事 → 剧本 → 分镜 → 导出，再跑 3D 服装设计内置引擎（`creation_garment` 的 `env` / `templates` / `create` / `simulate` / `export`，以及未配置 3D 模型时 `generate3d` 的可操作错误），再起本机 HTTP 服务打 `/drama` 与 `/api/drama/*`；模型、媒体网关是 fake，不消耗真实额度。
 2. **跨层旅程**：`tests/*.host.spec.ts`（服务 + 路由 + 文件存储）与 `tests/*.client.spec.ts`（jsdom 里的面板/编辑器），按关键旅程覆盖；新功能的「e2e 口径」指这一档，加上被改动路径的宿主侧与客户端两侧 spec 同时存在。
 3. **真机端到端**：剪映/CapCut 安装草稿、ComfyUI 连接与运行、Blender 检测、真实 AIPDD/火山出图出片，**不自动化**，由人工按 [vectcut-automation-environment.md](vectcut-automation-environment.md) 验收。
 
-现状（2026-12-14）：第 1 档已解除阻塞。`scripts/smoke.mjs` 不再引用已删除的 `drama_backend`，改用 `creation_*` 别名跑建项目 → 解析 → 分集 → 故事 → 剧本 → 分镜 → 导出，并新增 `/api/creation/v1` 读取与 `confirm`/`bind`/`resume` 规则断言；实跑 `node scripts/smoke.mjs` 通过（exit 0，输出 `tools=84 routes=17`，无密钥时 `media=skipped(no-aipdd-key)`）。因此 23 节点、AI图像创作与 v1 路由的 e2e 口径达到第 1 档；第 3 档真机旅程仍不自动化。
+现状（2026-12-23）：`scripts/smoke.mjs` 不再引用已删除的 `drama_backend`，改用 `creation_*` 别名跑建项目 → 解析 → 分集 → 故事 → 剧本 → 分镜 → 导出，并新增 `/api/creation/v1` 读取与 `confirm`/`bind`/`resume` 规则断言，以及不依赖外部模型的 3D 服装设计内置引擎断言（`creation_garment` 的 `env` 就绪、5 套版型模板、`create`、`simulate`、`export` glb/dxf、`catalog3d` 与未配置 3D 模型时 `generate3d` 返回 `ok:false` 且错误包含「设置 → 模型」）；实跑 `node scripts/smoke.mjs` 通过（exit 0，输出 `tools=211 routes=31`，无密钥时 `media=skipped(no-aipdd-key)`）。因此 25 节点、AI图像创作、3D 服装内置引擎与 v1 路由的 e2e 口径达到第 1 档；第 3 档真机旅程仍不自动化。
 
 ## 9. 未验证项
 
-- 未实跑：`check`、`bundle`（`lib/` 由更早的构建产物提供，本次未重跑）、`vitest`；仅实跑了 `node scripts/smoke.mjs`（通过）。
+- 2026-12-23：文档与冒烟收尾时实跑 `pnpm run bundle`（通过）、`node scripts/smoke.mjs`（通过，exit 0，`tools=211 routes=31`，`media=skipped(no-aipdd-key)`）、`vitest run tests/panel-locales.host.spec.ts tests/locale-metadata.host.spec.ts`（2 个文件 / 8 个测试通过）、`tsc -b tsconfig.host.json tsconfig.client.json`（通过）、`tsx scripts/run-oxlint.ts src/skill.ts`（0 warnings / 0 errors）与根仓库 `node scripts/check-architecture.mjs`（通过）；`pnpm --filter @aipdd/dsh-awbotdsh-media check` 未单独实跑。
 - `scripts/smoke.mjs` 与已删除 `drama_backend` 的漂移已修（见 §8）；媒体阶段在无 AIPDD 密钥时明确跳过，不构成媒体链路证据。
 - §3 AI 真实出图、剪映/CapCut 与 ComfyUI 真机旅程均无自动化证据。
 - §6 的模板库/预设库/草稿库改造：面板与宿主侧单测由改造方执行并通过；本次只改文档与 e2e 断言，未重跑 vitest，`apps/web/tests/awbotdsh-media-components.e2e.ts` 的新流程（模板库 → 创建模板 → 表单）未在真实浏览器执行。
 - Job 事件目前是 `jobs/events/<jobId>.jsonl`，架构 §5.4 要求的 SQLite 尚未落地。
-- 本次文档更新未重跑 vitest 或 smoke；§1 与 §7 列出的证据是仓库中已有的测试文件，不代表本轮重新执行过。
+- 图片生成 3D 的真实模型调用（如 Hy3D / Hunyuan3D / Tripo / Meshy）需要用户在「设置 → 模型 → 各分类默认模型 → 3D 模型」配置可用模型，冒烟只断言未配置时的可操作错误，不发起真实生成调用。
+- 3D 服装设计的 WebGL 实时视口与 WebCodecs 视频编码取决于浏览器能力，未在真实桌面客户端 GPU 环境做端到端人工验收。

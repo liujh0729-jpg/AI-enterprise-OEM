@@ -11,7 +11,7 @@
 }
 
 .visitor-card {
-  background: #fff;
+  background: var(--bg-card, #ffffff);
   border-radius: 16rpx;
   padding: 20rpx 24rpx;
   margin-bottom: 24rpx;
@@ -33,15 +33,15 @@
 
 .system-text {
   font-size: 22rpx;
-  color: var(--muted);
-  background: rgba(0, 0, 0, 0.04);
+  color: var(--text-muted, #6b7280);
+  background: var(--bg-subtle, rgba(0, 0, 0, 0.04));
   padding: 6rpx 18rpx;
   border-radius: 999rpx;
 }
 
 .bubble {
   max-width: 74%;
-  background: #fff;
+  background: var(--bg-card, #ffffff);
   border-radius: 16rpx;
   padding: 18rpx 22rpx;
   font-size: 28rpx;
@@ -49,7 +49,7 @@
 }
 
 .msg-mine .bubble {
-  background: var(--brand);
+  background: var(--brand-solid, #3370ff);
   color: #fff;
 }
 
@@ -73,15 +73,15 @@
   gap: 16rpx;
   padding: 16rpx 24rpx;
   padding-bottom: calc(16rpx + env(safe-area-inset-bottom));
-  background: #fff;
-  border-top: 1rpx solid var(--line);
+  background: var(--bg-card, #ffffff);
+  border-top: 1rpx solid var(--border, #eaecef);
 }
 
 .composer-input {
   flex: 1;
   height: 76rpx;
   padding: 0 22rpx;
-  background: #f2f3f5;
+  background: var(--bg-subtle, #f2f3f5);
   border-radius: 999rpx;
   font-size: 28rpx;
 }

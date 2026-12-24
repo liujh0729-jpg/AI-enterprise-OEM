@@ -1,7 +1,7 @@
 /** Shared file comparison for the turn-tail hover preview and Sidebar review. */
 import { useMemo, useRef, useState } from 'react'
 import type { ReactNode, UIEvent } from 'react'
-import { annotationKey, resolvedKey, type ReviewAnnotation } from './review-store.ts'
+import { annotationKey, annotationLabel, annotationRange, resolvedKey, type ReviewAnnotation } from './review-store.ts'
 import { Button, languageForPath, useCodeHighlighter } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { CodeHighlighter, HighlightSpan } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -237,19 +237,64 @@ function SplitColumns({ hunks, highlights }: { hunks: readonly WorkspaceDiffHunk
   )
 }
 
+/** 选择批注范围时的行标识：与批注键一致，由 side 和行号组成。 */
+interface LineRef {
+  readonly side: 'old' | 'new'
+  readonly line: number
+}
+
+/** 当前选区：锚点与焦点同侧时张成连续行区间。 */
+interface LineSelection {
+  readonly anchor: LineRef
+  readonly focus: LineRef
+}
+
+interface SelectionBounds {
+  readonly side: 'old' | 'new'
+  readonly start: number
+  readonly end: number
+}
+
+function selectionBounds(selection: LineSelection | null): SelectionBounds | undefined {
+  if (selection === null || selection.anchor.side !== selection.focus.side) return undefined
+  return {
+    side: selection.anchor.side,
+    start: Math.min(selection.anchor.line, selection.focus.line),
+    end: Math.max(selection.anchor.line, selection.focus.line),
+  }
+}
+
+function inSelection(selection: LineSelection | null, side: 'old' | 'new', line: number): boolean {
+  const bounds = selectionBounds(selection)
+  return bounds !== undefined && bounds.side === side && line >= bounds.start && line <= bounds.end
+}
+
+function sameLineRef(left: LineRef, right: LineRef): boolean {
+  return left.side === right.side && left.line === right.line
+}
+
+/** 点击/键盘切换选区：同侧按住 Shift 扩展，再点一次单行选区取消。 */
+function nextSelection(current: LineSelection | null, ref: LineRef, extend: boolean): LineSelection | null {
+  if (extend && current !== null && current.anchor.side === ref.side) return { anchor: current.anchor, focus: ref }
+  if (current !== null && sameLineRef(current.anchor, ref) && sameLineRef(current.focus, ref)) return null
+  return { anchor: ref, focus: ref }
+}
+
 /**
  * One drawn line with its optional annotation controls: a `+` in the gutter on
  * hover opens the note editor, and a saved note renders pinned under the line.
  * @param props - line identity, content, and the annotation face.
  * @returns the line row plus any pinned note.
  */
-function AnnotatedLine({ side, line, kind, children, annotation, t }: {
+function AnnotatedLine({ side, line, kind, children, annotation, t, selected, rangeEditor }: {
   side: 'old' | 'new'
   line: number | undefined
   kind: DiffRow['kind']
   children: ReactNode
   annotation: DiffAnnotationFace
   t: PropsLocale<typeof NS>['t']
+  selected?: boolean
+  rangeEditor?: ReactNode
 }): ReactNode {
   const [editing, setEditing] = useState(false)
   const [text, setText] = useState('')
@@ -260,22 +305,29 @@ function AnnotatedLine({ side, line, kind, children, annotation, t }: {
   const commit = (): void => {
     const value = text.trim()
     if (value === '') { setEditing(false); return }
-    annotation.save({ side, line, text: value })
+    // 编辑已有区间批注时保留 endLine；单行批注不写范围字段。
+    const endLine = note?.endLine
+    annotation.save({
+      side, line, text: value,
+      ...(endLine !== undefined && endLine > line ? { endLine } : {}),
+    })
     setText('')
     setEditing(false)
   }
   return (
     <>
-      <div className={css.annotatedRow} data-diff-annotatable={kind}>
+      <div className={`${css.annotatedRow}${selected === true ? ` ${css.selected}` : ''}`} data-diff-annotatable={kind}
+        data-review-line-selected={selected === true || undefined}>
         {children}
-        <button type="button" className={css.annotateButton} aria-label={t('review.annotate')} data-review-annotate={key}
+        <button type="button" className={css.annotateButton} aria-label={t('review.annotate')} title={t('review.annotateHint')} data-review-annotate={key}
           onClick={() => { setEditing(value => !value); setText(note?.text ?? '') }}>+</button>
       </div>
       {note !== undefined && (
         <div className={css.noteRow} data-review-note={key} data-review-note-resolved={resolved || undefined}>
-          <span className={css.noteBadge}>{side === 'new' ? `+${String(line)}` : `-${String(line)}`}</span>
+          <span className={css.noteBadge}>{annotationLabel(note)}</span>
           <span className={css.noteText}>{note.text}</span>
-          <button type="button" className={css.noteAction} onClick={() => { setEditing(true); setText(note.text) }}>{t('review.noteEdit')}</button>
+          <button type="button" className={css.noteAction} title={t('review.noteEditHint')}
+            onClick={() => { setEditing(true); setText(note.text) }}>{t('review.noteEdit')}</button>
           <button type="button" className={css.noteAction} onClick={() => { annotation.remove(side, line) }}>{t('review.noteRemove')}</button>
         </div>
       )}
@@ -293,7 +345,37 @@ function AnnotatedLine({ side, line, kind, children, annotation, t }: {
           </span>
         </div>
       )}
+      {rangeEditor}
     </>
+  )
+}
+
+/** 多行选区的一条批注编辑器：固定钉在选区末行之后，复用单行编辑器的快捷键与样式。 */
+function RangeNoteEditor({ side, start, end, text, onChange, onCommit, onCancel, t }: {
+  side: 'old' | 'new'
+  start: number
+  end: number
+  text: string
+  onChange: (value: string) => void
+  onCommit: () => void
+  onCancel: () => void
+  t: PropsLocale<typeof NS>['t']
+}): ReactNode {
+  const label = annotationLabel({ side, line: start, endLine: end, text: '' })
+  return (
+    <div className={css.noteEditor} data-review-range-editor={`${side}:${String(start)}-${String(end)}`}>
+      <span className={css.noteBadge} data-review-range-badge>{label}</span>
+      <textarea className={css.noteInput} value={text} autoFocus rows={2} placeholder={t('review.notePlaceholder')}
+        onChange={(event) => { onChange(event.currentTarget.value) }}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); onCommit() }
+          else if (event.key === 'Escape') { event.preventDefault(); onCancel() }
+        }} />
+      <span className={css.noteActions}>
+        <button type="button" className={css.noteAction} onClick={onCancel}>{t('review.noteCancel')}</button>
+        <Button size="sm" onClick={onCommit}>{t('review.noteSave')}</Button>
+      </span>
+    </div>
   )
 }
 
@@ -309,11 +391,53 @@ function TextDiff({ diff, split, wrap, t, annotation, annotatable }: {
   const { hunks, truncated } = useMemo(() => renderedHunks(diff.hunks), [diff.hunks])
   const highlighter = useCodeHighlighter(languageForPath(diff.path))
   const highlights = useMemo(() => hunks.map(hunk => hunkHighlights(hunk, highlighter)), [hunks, highlighter])
+  // 仅在单栏批注视图里支持点选行号（或 Shift+Enter）选多行，再一次性生成一条区间批注。
+  const selectable = annotatable && annotation !== undefined && !split
+  const [selection, setSelection] = useState<LineSelection | null>(null)
+  const [rangeDraft, setRangeDraft] = useState<{ side: 'old' | 'new'; start: number; end: number; text: string } | null>(null)
+  const onSelectLine = (ref: LineRef, extend: boolean): void => {
+    setSelection(current => nextSelection(current, ref, extend))
+  }
+  const bounds = selectable ? selectionBounds(selection) : undefined
+  let selectedCount = 0
+  if (bounds !== undefined) {
+    for (const hunk of hunks) {
+      for (const row of hunkRows(hunk)) {
+        const side: 'old' | 'new' = row.kind === 'del' ? 'old' : 'new'
+        const line = side === 'old' ? row.old : row.new
+        if (line !== undefined && side === bounds.side && line >= bounds.start && line <= bounds.end) selectedCount += 1
+      }
+    }
+  }
+  const openRangeEditor = (): void => {
+    if (bounds === undefined || annotation === undefined) return
+    const existing = annotation.notes[annotationKey(bounds.side, bounds.start)]
+    const existingRange = existing === undefined ? undefined : annotationRange(existing)
+    const text = existing !== undefined && existingRange?.start === bounds.start && existingRange.end === bounds.end ? existing.text : ''
+    setRangeDraft({ side: bounds.side, start: bounds.start, end: bounds.end, text })
+  }
+  const commitRange = (): void => {
+    if (rangeDraft === null || annotation === undefined) return
+    const value = rangeDraft.text.trim()
+    const { side, start, end } = rangeDraft
+    setRangeDraft(null)
+    setSelection(null)
+    if (value === '') return
+    annotation.save({ side, line: start, ...(end > start ? { endLine: end } : {}), text: value })
+  }
   return (
     <div className={css.body} data-review-view={split ? 'split' : 'unified'} data-review-wrap={wrap || undefined} data-review-annotatable={annotatable || undefined}>
       {note !== undefined && <p className={css.note} data-diff-note={hunks.length === 0 ? 'empty' : 'metadata'}>{t(note)}</p>}
       {diff.coarse && <p className={css.note} data-diff-coarse>{t('diff.coarse')}</p>}
       {truncated && <p className={css.note} data-diff-truncated>{t('diff.truncated', { count: String(MAX_RENDERED_LINES) })}</p>}
+      {selectable && selectedCount > 0 && rangeDraft === null && (
+        <div className={css.selectionBar} data-review-selection-bar>
+          <span className={css.selectionCount}>{t('review.selectionCount', { count: String(selectedCount) })}</span>
+          <button type="button" className={css.selectionAction} title={t('review.annotateSelectionHint')} data-review-annotate-selection
+            onClick={openRangeEditor}>{t('review.annotateSelection', { count: String(selectedCount) })}</button>
+          <button type="button" className={css.selectionAction} onClick={() => { setSelection(null); setRangeDraft(null) }}>{t('review.noteCancel')}</button>
+        </div>
+      )}
       {split && !wrap ? <SplitColumns hunks={hunks} highlights={highlights} /> : hunks.map((hunk, position) => {
         const highlighted = highlights[position]
         return <section key={position} className={css.hunk}>
@@ -333,18 +457,42 @@ function TextDiff({ diff, split, wrap, t, annotation, annotatable }: {
             // 上下文行两侧行号相同：批注优先钉在右侧（新文件行号），与 agent 看到的当前文件一致。
             const side: 'old' | 'new' = row.kind === 'del' ? 'old' : 'new'
             const lineNo = side === 'old' ? row.old : row.new
+            const selected = selectable && lineNo !== undefined && inSelection(selection, side, lineNo)
+            const numberCell = (cellSide: 'old' | 'new', no: number | undefined): ReactNode => {
+              if (no === undefined) return <span className={css.number} />
+              if (!selectable || cellSide !== side) return <span className={css.number}>{no}</span>
+              return (
+                <button type="button" className={`${css.number} ${css.numberSelect}`} aria-pressed={selected}
+                  aria-label={t('review.selectLine', { line: String(no) })} title={t('review.selectLineHint')}
+                  data-review-line-select={`${cellSide}:${String(no)}`}
+                  onClick={(event) => { onSelectLine({ side: cellSide, line: no }, event.shiftKey) }}
+                  onKeyDown={(event) => {
+                    if ((event.key === 'Enter' || event.key === ' ') && event.shiftKey) {
+                      event.preventDefault()
+                      onSelectLine({ side: cellSide, line: no }, true)
+                    }
+                  }}>{no}</button>
+              )
+            }
             const line = (
               <div className={`${css.line} ${css[row.kind]}`} data-diff-line={row.kind}>
-                <span className={css.number}>{row.old ?? ''}</span>
-                <span className={css.number}>{row.new ?? ''}</span>
+                {numberCell('old', row.old)}
+                {numberCell('new', row.new)}
                 <span className={css.sign}>{row.kind === 'add' ? '+' : row.kind === 'del' ? '-' : ' '}</span>
                 <DiffText text={row.text} spans={row.kind === 'add' ? highlighted?.new?.get(row.new as number) : highlighted?.old?.get(row.old as number)} />
               </div>
             )
+            const rangeEditor = rangeDraft !== null && side === rangeDraft.side && lineNo === rangeDraft.end
+              ? <RangeNoteEditor side={rangeDraft.side} start={rangeDraft.start} end={rangeDraft.end} text={rangeDraft.text} t={t}
+                onChange={(value) => { setRangeDraft(current => current === null ? null : { ...current, text: value }) }}
+                onCommit={commitRange}
+                onCancel={() => { setRangeDraft(null) }} />
+              : undefined
             return annotation === undefined
               ? <div key={at}>{line}</div>
               // 键带文件维度：切换文件时行组件重挂，编辑器状态不残留到上一文件的行号上。
-              : <AnnotatedLine key={`${String(annotation.fileIndex)}:${String(at)}`} side={side} line={lineNo} kind={row.kind} annotation={annotation} t={t}>{line}</AnnotatedLine>
+              : <AnnotatedLine key={`${String(annotation.fileIndex)}:${String(at)}`} side={side} line={lineNo} kind={row.kind}
+                annotation={annotation} t={t} selected={selected} rangeEditor={rangeEditor}>{line}</AnnotatedLine>
           })}
         </section>
       })}

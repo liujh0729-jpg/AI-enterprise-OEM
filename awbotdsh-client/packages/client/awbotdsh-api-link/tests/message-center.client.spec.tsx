@@ -96,7 +96,7 @@ describe('消息小铃铛', () => {
     expect(open).toHaveBeenCalledWith('https://aiworkin.test/cn/chat', '_blank', 'noopener,noreferrer')
   })
 
-  it('已读消息点开不再回写；返回后回到列表', async () => {
+  it('已读消息点开不再回写；无链接时不显示打开按钮；返回后回到列表', async () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ read: true }), { status: 200 }))
     vi.stubGlobal('fetch', fetchMock)
     mountBell(SNAPSHOT)
@@ -104,6 +104,7 @@ describe('消息小铃铛', () => {
     fireEvent.click(screen.getByText('算力到账'))
     expect(fetchMock).not.toHaveBeenCalled()
     expect(screen.getByRole('article', { name: zh['bell.detail.title'] }).textContent).toContain(zh['bell.detail.noBody'])
+    expect(screen.queryByRole('button', { name: zh['bell.detail.open'] })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: zh['bell.detail.back'] }))
     expect(screen.queryByRole('article', { name: zh['bell.detail.title'] })).toBeNull()
     expect(screen.getByText('新私信')).toBeTruthy()

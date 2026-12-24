@@ -1,0 +1,832 @@
+/**
+ * 3D 服装设计工作台的样式：顶栏 + 环境状态条 + 左侧款式列表 + 右侧功能页签 + 状态栏。
+ * 主题变量来自 `blender-ui.module.css`（var(--bui-*)），每处都带 fallback 值。
+ */
+
+/* 主题宿主：占满挂载容器，保证内部 100% 高度链不断。 */
+.host {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.root {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  background: var(--bui-bg, #1d1d1d);
+  color: var(--bui-text, #d4d4d4);
+  font-size: 12px;
+  overflow: hidden;
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--bui-border, #3a3a3a);
+  background: var(--bui-panel, #262626);
+  flex: none;
+}
+
+.title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--bui-text, #d4d4d4);
+}
+
+.projectName {
+  color: var(--bui-text-dim, #8a8a8a);
+  font-family: var(--bui-font-mono, Consolas, monospace);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 260px;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.button {
+  padding: 4px 10px;
+  background: var(--bui-button, #333);
+  color: var(--bui-text, #d4d4d4);
+  border: 1px solid var(--bui-border, #3a3a3a);
+  border-radius: 3px;
+  cursor: pointer;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.button:hover:not(:disabled) {
+  background: var(--bui-button-hover, #3d3d3d);
+}
+
+.button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.buttonPrimary {
+  background: var(--bui-accent, #4772b3);
+  border-color: var(--bui-accent, #4772b3);
+  color: #fff;
+}
+
+.buttonDanger {
+  color: #e08a8a;
+  border-color: #6a3a3a;
+}
+
+.iconButton {
+  width: 24px;
+  height: 22px;
+  padding: 0;
+  background: transparent;
+  color: var(--bui-text, #d4d4d4);
+  border: 1px solid transparent;
+  border-radius: 3px;
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+}
+
+.iconButton:hover:not(:disabled) {
+  background: var(--bui-hover, #333);
+}
+
+.iconButton:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  text-align: center;
+  color: var(--bui-text-dim, #8a8a8a);
+  line-height: 1.6;
+}
+
+.emptyTitle {
+  font-size: 13px;
+  color: var(--bui-text, #d4d4d4);
+}
+
+/* 环境状态条：四项状态 + 重新检测按钮。 */
+.envBar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--bui-border, #3a3a3a);
+  background: var(--bui-bg-header, #282828);
+}
+
+.envItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: var(--bui-bg-input, #212121);
+  border: 1px solid var(--bui-border, #3a3a3a);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.envDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--bui-fg-faint, #7d7d7d);
+  flex: none;
+}
+
+.envDotOk {
+  background: var(--bui-ok, #66a86b);
+}
+
+.envDotBad {
+  background: var(--bui-danger, #c75454);
+}
+
+.envHint {
+  flex-basis: 100%;
+  color: #e0b06a;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+/* 主体：左侧款式列表 + 右侧功能区。 */
+.main {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.sidebar {
+  flex: none;
+  width: 240px;
+  min-width: 180px;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--bui-border, #3a3a3a);
+  background: var(--bui-panel, #262626);
+  overflow: hidden;
+}
+
+.sidebarHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--bui-border, #3a3a3a);
+  font-weight: 600;
+  flex: none;
+}
+
+.garmentList {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.garmentItem {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px 7px;
+  border-radius: 3px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--bui-text, #d4d4d4);
+  cursor: pointer;
+  text-align: left;
+  font-size: 12px;
+}
+
+.garmentItem:hover {
+  background: var(--bui-hover, #333);
+}
+
+.garmentItemActive {
+  background: var(--bui-bg-hover, #3a3a3a);
+  border-color: var(--bui-accent, #4772b3);
+}
+
+.garmentTitle {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.garmentMeta {
+  font-size: 11px;
+  color: var(--bui-text-dim, #8a8a8a);
+  display: flex;
+  gap: 8px;
+}
+
+.sidebarEmpty {
+  padding: 12px 8px;
+  color: var(--bui-text-dim, #8a8a8a);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+/* 右侧功能区。 */
+.content {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.tabs {
+  flex: none;
+  display: flex;
+  gap: 1px;
+  padding: 0 6px;
+  border-bottom: 1px solid var(--bui-border, #3a3a3a);
+  background: var(--bui-bg-header, #282828);
+  overflow-x: auto;
+}
+
+.tab {
+  padding: 5px 10px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--bui-text-dim, #8a8a8a);
+  cursor: pointer;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.tab:hover {
+  color: var(--bui-text, #d4d4d4);
+}
+
+.tabActive {
+  color: var(--bui-text, #d4d4d4);
+  border-bottom-color: var(--bui-accent, #4772b3);
+}
+
+.tabBody {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--bui-border, #3a3a3a);
+  border-radius: 4px;
+  background: var(--bui-bg-input, #212121);
+}
+
+.sectionTitle {
+  font-size: 11px;
+  color: var(--bui-text-dim, #8a8a8a);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.fieldLabel {
+  font-size: 11px;
+  color: var(--bui-text-dim, #8a8a8a);
+}
+
+.input,
+.textarea,
+.select {
+  background: var(--bui-bg, #1d1d1d);
+  color: var(--bui-text, #d4d4d4);
+  border: 1px solid var(--bui-border, #3a3a3a);
+  border-radius: 3px;
+  padding: 4px 6px;
+  font-size: 12px;
+  font-family: inherit;
+}
+
+.input:focus,
+.textarea:focus,
+.select:focus {
+  outline: 1px solid var(--bui-accent, #4772b3);
+  outline-offset: -1px;
+}
+
+.textarea {
+  min-height: 180px;
+  resize: vertical;
+  font-family: var(--bui-font-mono, Consolas, monospace);
+  font-size: 12px;
+  line-height: 1.5;
+  tab-size: 2;
+}
+
+.numberGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 6px;
+}
+
+.numberField {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.numberInput {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.output {
+  background: var(--bui-bg-deep, #161616);
+  border: 1px solid var(--bui-border, #3a3a3a);
+  border-radius: 3px;
+  padding: 6px 8px;
+  font-family: var(--bui-font-mono, Consolas, monospace);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 260px;
+  overflow: auto;
+}
+
+.errorBox {
+  color: #ffb3b3;
+  background: rgba(199, 84, 84, 0.16);
+  border: 1px solid #7a3a3a;
+  border-radius: 3px;
+  padding: 6px 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.hintBox {
+  color: var(--bui-text-dim, #8a8a8a);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.table th,
+.table td {
+  text-align: left;
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--bui-border, #3a3a3a);
+  vertical-align: top;
+  word-break: break-all;
+}
+
+.table th {
+  color: var(--bui-text-dim, #8a8a8a);
+  font-weight: 600;
+  font-size: 11px;
+}
+
+.link {
+  color: #7fb0ff;
+  text-decoration: underline;
+  word-break: break-all;
+}
+
+.preview {
+  max-width: 100%;
+  max-height: 260px;
+  object-fit: contain;
+  border-radius: 3px;
+  border: 1px solid var(--bui-border, #3a3a3a);
+  background: #111;
+}
+
+.artifactList {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.artifactItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border: 1px solid var(--bui-border, #3a3a3a);
+  border-radius: 3px;
+  background: var(--bui-bg, #1d1d1d);
+  font-size: 11px;
+}
+
+.artifactPath {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--bui-font-mono, Consolas, monospace);
+}
+
+.badge {
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--bui-bg-panel, #303030);
+  color: var(--bui-text-dim, #8a8a8a);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.badgeOk {
+  color: #9fdc9f;
+}
+
+.badgeBad {
+  color: #ff9a9a;
+}
+
+.toolItem {
+  display: flex;
+  gap: 6px;
+  padding: 3px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  font-family: var(--bui-font-mono, Consolas, monospace);
+  font-size: 11px;
+}
+
+.toolName {
+  color: #9fc4ff;
+  flex: none;
+}
+
+.toolDetail {
+  color: var(--bui-text-dim, #8a8a8a);
+  min-width: 0;
+  word-break: break-word;
+}
+
+/* 3D 试衣工作区：左侧 3D 视口 + 右侧参数面板。 */
+.workspace {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: row;
+  overflow: hidden;
+}
+
+/* 视口区：上方工具条（布局 / 显示开关）+ 下方视口网格。 */
+.viewportArea {
+  flex: 1 1 55%;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--bui-border, #3a3a3a);
+  background: #1b1b19;
+}
+
+.viewportBar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--bui-border, #3a3a3a);
+  background: var(--bui-panel, #262626);
+}
+
+.viewportToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--bui-text, #d4d4d4);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.viewportWrap {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1fr;
+  grid-template-rows: 1fr;
+  gap: 1px;
+  background: var(--bui-border, #3a3a3a);
+}
+
+.viewportWrapDual {
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr;
+}
+
+.viewportWrapQuad {
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr 1fr;
+}
+
+.viewport {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #1b1b19;
+}
+
+.viewportCanvas {
+  position: absolute;
+  inset: 0;
+  min-width: 0;
+  min-height: 0;
+}
+
+.viewportCanvas > canvas {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+}
+
+.viewportTools {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 4px;
+  background: rgba(24, 24, 24, 0.82);
+  border: 1px solid var(--bui-border, #3a3a3a);
+}
+
+.viewportViewSelect {
+  height: 22px;
+  padding: 0 4px;
+  font-size: 11px;
+}
+
+.viewportHint {
+  position: absolute;
+  left: 8px;
+  bottom: 6px;
+  z-index: 2;
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: rgba(24, 24, 24, 0.68);
+  color: var(--bui-text-dim, #8a8a8a);
+  font-size: 10px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.hiddenInput {
+  display: none;
+}
+
+.axisInput {
+  width: 68px;
+}
+
+/* 版型片区列表。 */
+.pieceList {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pieceItem {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 4px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: var(--bui-bg-header, #282828);
+}
+
+.pieceItemActive {
+  border-color: var(--bui-accent, #4772b3);
+}
+
+.pieceSelect {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 3px 4px;
+  border: none;
+  background: transparent;
+  color: var(--bui-text, #d4d4d4);
+  cursor: pointer;
+  text-align: left;
+  font-size: 12px;
+}
+
+.pieceToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--bui-text-dim, #8a8a8a);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+/* 面料库网格。 */
+.fabricGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 6px;
+}
+
+.fabricCard {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 6px;
+  border: 1px solid var(--bui-border, #3a3a3a);
+  border-radius: 4px;
+  background: var(--bui-bg-header, #282828);
+  color: var(--bui-text, #d4d4d4);
+  cursor: pointer;
+  text-align: left;
+  font-size: 12px;
+}
+
+.fabricCard:hover {
+  background: var(--bui-hover, #333);
+}
+
+.fabricCardActive {
+  border-color: var(--bui-accent, #4772b3);
+  outline: 1px solid var(--bui-accent, #4772b3);
+}
+
+.fabricSwatch {
+  width: 100%;
+  height: 18px;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.fabricName {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.fabricMeta {
+  font-size: 11px;
+  color: var(--bui-text-dim, #8a8a8a);
+  line-height: 1.4;
+}
+
+/* ---------- 图片生成 3D 的对话框 ---------- */
+
+.modalBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 10vh;
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(540px, 92vw);
+  max-height: 78vh;
+  background: var(--bui-panel, #262626);
+  color: var(--bui-text, #d4d4d4);
+  border: 1px solid var(--bui-border, #3a3a3a);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.dialogHeader {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--bui-border, #3a3a3a);
+  background: var(--bui-bg-header, #282828);
+  flex: none;
+}
+
+.dialogBody {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.dialogFooter {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--bui-border, #3a3a3a);
+  background: var(--bui-bg-header, #282828);
+  flex: none;
+}
+
+.thumb {
+  width: 48px;
+  height: 48px;
+  object-fit: cover;
+  border-radius: 3px;
+  border: 1px solid var(--bui-border, #3a3a3a);
+  background: #111;
+  flex: none;
+}
+
+.modeGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border: 1px solid var(--bui-border, #3a3a3a);
+  border-radius: 3px;
+  padding: 6px 8px;
+  margin: 0;
+}
+
+.modeOption {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.modeOption input[type='radio'] {
+  margin-top: 2px;
+  accent-color: var(--bui-accent, #4772b3);
+}

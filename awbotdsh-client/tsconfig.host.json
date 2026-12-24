@@ -311,6 +311,8 @@
     "packages/experimental/claude-code-mods/examples/*/index.ts",
     "packages/experimental/inspector/scripts/**/*.ts",
     "packages/llm/llm-pi-ai/scripts/**/*.ts",
+    "packages/client/awbotdsh-media/panel/editor-core.ts",
+    "packages/client/awbotdsh-media/panel/editor-agent.ts",
     "scripts/**/*.ts",
     "website/**/*.ts",
     "website/.vitepress/**/*.ts"
@@ -1342,9 +1344,6 @@
     },
     {
       "path": "./packages/client/awbotdsh-api-link/tsconfig.host.json"
-    },
-    {
-      "path": "./packages/client/awbotdsh-local-compute/tsconfig.host.json"
     },
     { "path": "./packages/boot/remote-config" },
     { "path": "./packages/experimental/im-bundle" },

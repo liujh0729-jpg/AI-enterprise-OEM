@@ -63,13 +63,13 @@
 .pkg-desc {
   margin-top: 10rpx;
   font-size: 24rpx;
-  color: #8a8f99;
+  color: var(--text-muted, #8a8f99);
 }
 
 .pkg-limit {
   margin-top: 6rpx;
   font-size: 22rpx;
-  color: #ad6800;
+  color: var(--warning-text, #ad6800);
 }
 
 .pkg-price {
@@ -79,12 +79,12 @@
 .price {
   font-size: 36rpx;
   font-weight: 600;
-  color: #e5484d;
+  color: var(--danger-text, #e5484d);
 }
 
 .price-origin {
   font-size: 22rpx;
-  color: #b6bbc4;
+  color: var(--text-placeholder, #b6bbc4);
   text-decoration: line-through;
 }
 
@@ -95,6 +95,7 @@
   text-align: center;
   border-radius: 38rpx;
   background: var(--primary);
+  background-image: linear-gradient(var(--btn-shade, transparent), var(--btn-shade, transparent));
   color: #ffffff;
   font-size: 28rpx;
 }
@@ -116,5 +117,5 @@
   margin: 32rpx 24rpx 0;
   text-align: center;
   font-size: 26rpx;
-  color: var(--primary);
+  color: var(--brand, var(--primary));
 }

@@ -446,7 +446,7 @@ export class SkillRegistry extends Service {
    * @returns the exact Cordis effect disposer, preserving composite teardown order and invalidating caches.
    */
   register(skill: SkillRegistration): () => void {
-    validateRuntimeSkill(skill)
+    validateRuntimeSkill(skill, this.ctx.logger)
     const scope = scopeOf(this.ctx)
     const existingLayer = scope === undefined ? this.layers.global : this.layers.peek(scope)
     if (existingLayer !== undefined && existingLayer.runtime.has(skill.name)) {
@@ -509,7 +509,6 @@ export class SkillRegistry extends Service {
    * @returns the full skill, including body content, or `undefined`.
    */
   async get(name: string, options: SkillViewOptions = {}): Promise<SkillDefinition | undefined> {
-    if (!isSkillName(name)) return undefined
     const collected = await this.collect(options)
     throwIfAborted(options.signal)
     const match = collected.entries.get(name)
@@ -519,7 +518,7 @@ export class SkillRegistry extends Service {
       options.signal,
     )
     if (definition === undefined) return undefined
-    validateDefinition(definition)
+    validateDefinition(definition, this.ctx.logger)
     if (definition.name !== match.candidate.name) {
       this.invalidateEntry(match)
       return undefined
@@ -623,7 +622,7 @@ export class SkillRegistry extends Service {
       const observation = normalizeProviderObservation(output, provider.name)
       if (!observation.complete) cacheable = false
       for (const candidate of observation.candidates) {
-        validateCandidate(candidate, provider.name)
+        validateCandidate(candidate, provider.name, this.ctx.logger)
         candidates.push({ candidate, provider, providerOrder: order, localOrder, layer })
         localOrder += 1
       }
@@ -717,18 +716,29 @@ function runtimeCandidate(skill: SkillDefinition): SkillCandidate {
   }
 }
 
-function validateCandidate(candidate: SkillCandidate, providerName: string): void {
+/**
+ * Report a skill name that is not kebab-case instead of rejecting the skill.
+ * The product rule is "report, never block": a SkillHub skill with a Chinese or
+ * underscored name still loads, and the warning names the convention.
+ * @param name - the candidate skill name.
+ * @param subject - diagnostic prefix naming the provider or definition.
+ * @param logger - optional logger; absent for pure validation helpers in tests.
+ */
+function warnSkillName(name: string, subject: string, logger?: { warn(message: string): void }): void {
+  if (SKILL_NAME.test(name)) return
+  logger?.warn(`${subject} skill name "${name}" is not kebab-case; loaded anyway`)
+}
+
+function validateCandidate(candidate: SkillCandidate, providerName: string, logger?: { warn(message: string): void }): void {
   if (typeof candidate.name !== 'string') {
     throw new SkillError(`skill provider "${providerName}" returned a non-string skill name`, 'SKILL_INVALID_DEFINITION')
   }
-  if (!SKILL_NAME.test(candidate.name)) {
-    throw new SkillError(`skill provider "${providerName}" returned invalid skill name "${candidate.name}"`, 'SKILL_INVALID_DEFINITION')
-  }
+  warnSkillName(candidate.name, `skill provider "${providerName}" returned a`, logger)
   if (typeof candidate.description !== 'string') {
     throw new SkillError(`skill provider "${providerName}" returned skill "${candidate.name}" with a non-string description`, 'SKILL_INVALID_DEFINITION')
   }
   if (candidate.description.length === 0) {
-    throw new SkillError(`skill provider "${providerName}" returned skill "${candidate.name}" without a description`, 'SKILL_INVALID_DEFINITION')
+    logger?.warn(`skill provider "${providerName}" returned skill "${candidate.name}" without a description; loaded anyway`)
   }
   validateInvocation(candidate.invocation, `skill provider "${providerName}" returned skill "${candidate.name}"`)
   if (candidate.whenToUse !== undefined && typeof candidate.whenToUse !== 'string') {
@@ -751,14 +761,14 @@ function validateCandidate(candidate: SkillCandidate, providerName: string): voi
   }
 }
 
-function validateRuntimeSkill(skill: SkillRegistration): void {
-  if (!SKILL_NAME.test(skill.name)) throw new SkillError(`invalid skill name "${skill.name}"`, 'SKILL_INVALID_DEFINITION')
-  if (skill.description.length === 0) throw new SkillError(`skill "${skill.name}" requires a description`, 'SKILL_INVALID_DEFINITION')
+function validateRuntimeSkill(skill: SkillRegistration, logger?: { warn(message: string): void }): void {
+  warnSkillName(skill.name, 'runtime', logger)
+  if (skill.description.length === 0) logger?.warn(`skill "${skill.name}" has no description; loaded anyway`)
   validateInvocation(skill.invocation, `runtime skill "${skill.name}"`)
 }
 
 /** Validate a definition loaded from a provider-controlled parser or remote source. */
-function validateDefinition(skill: SkillDefinition): void {
+function validateDefinition(skill: SkillDefinition, logger?: { warn(message: string): void }): void {
   const name = skill.name
   const description = skill.description
   const whenToUse = skill.whenToUse
@@ -768,9 +778,9 @@ function validateDefinition(skill: SkillDefinition): void {
   const content = skill.content
   const path = skill.path
   if (typeof name !== 'string') throw new SkillError('loaded skill name must be a string', 'SKILL_INVALID_DEFINITION')
-  if (!SKILL_NAME.test(name)) throw new SkillError(`loaded skill has invalid name "${name}"`, 'SKILL_INVALID_DEFINITION')
+  warnSkillName(name, 'loaded', logger)
   if (typeof description !== 'string') throw new SkillError(`loaded skill "${name}" description must be a string`, 'SKILL_INVALID_DEFINITION')
-  if (description.length === 0) throw new SkillError(`loaded skill "${name}" requires a description`, 'SKILL_INVALID_DEFINITION')
+  if (description.length === 0) logger?.warn(`loaded skill "${name}" has no description; loaded anyway`)
   validateInvocation(invocation, `loaded skill "${name}"`)
   if (whenToUse !== undefined && typeof whenToUse !== 'string') throw new SkillError(`loaded skill "${name}" whenToUse must be a string`, 'SKILL_INVALID_DEFINITION')
   if (typeof source !== 'string') throw new SkillError(`loaded skill "${name}" source must be a string`, 'SKILL_INVALID_DEFINITION')

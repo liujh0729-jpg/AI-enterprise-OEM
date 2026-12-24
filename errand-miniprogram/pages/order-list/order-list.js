@@ -41,6 +41,10 @@ Page({
       });
   },
 
+  retry() {
+    this.load();
+  },
+
   open(event) {
     const orderNo = event.currentTarget.dataset.no;
     wx.navigateTo({ url: "/pages/order-detail/order-detail?orderNo=" + encodeURIComponent(orderNo) });

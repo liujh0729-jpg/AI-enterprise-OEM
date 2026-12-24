@@ -213,13 +213,15 @@ export class AccountStore {
     if (!/^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(value)) throw new Error('请输入 XXXX-XXXX 格式的绑定码')
     const control = this.options.remote()
     const claimBinding = control?.claimBinding
-    if (typeof claimBinding !== 'function') throw new Error('Remote 插件未就绪，请重启客户端后重试')
+    if (control === undefined || typeof claimBinding !== 'function') throw new Error('Remote 插件未就绪，请重启客户端后重试')
     const previous = {
       baseUrl: this.state.baseUrl,
       username: this.state.username,
       token: this.state.token,
     }
-    const claimOnce = () => claimBinding({ serverUrl: url, code: value })
+    // 必须保留 control 作为 this 调用：PluginControlRuntime.claimBinding 是原型方法，
+    // 取出函数后裸调用会让 this 变成 undefined，读到 this.storageAvailable 时直接崩溃。
+    const claimOnce = () => claimBinding.call(control, { serverUrl: url, code: value })
     let result: Record<string, unknown>
     try {
       result = await claimOnce()

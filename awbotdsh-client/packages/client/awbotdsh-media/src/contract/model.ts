@@ -34,6 +34,7 @@ export type CapabilityKind =
   | 'vision'
   | 'embedding'
   | 'enhance'
+  | 'threeD'
 
 export const CAPABILITY_KINDS: readonly CapabilityKind[] = [
   'text',
@@ -45,6 +46,7 @@ export const CAPABILITY_KINDS: readonly CapabilityKind[] = [
   'vision',
   'embedding',
   'enhance',
+  'threeD',
 ]
 
 export function isCapabilityKind(value: unknown): value is CapabilityKind {

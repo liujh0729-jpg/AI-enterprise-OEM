@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import { copyFile, cp, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { packageResource } from '../../package-root.js'
 import { editorTargets } from './editor.js'
 import { installSavedDraft } from './install.js'
 import { versionFacts } from './version-compat.js'
@@ -64,8 +64,35 @@ const EMPTY_DRAFT_DIRS: Readonly<Record<VectCutProfile, readonly string[]>> = {
   capcut_legacy: [],
 }
 
-function templateRoot(profile: VectCutProfile): string {
-  return fileURLToPath(new URL(`../../../assets/templates/${PROFILE_INFO[profile].templateDir}/`, import.meta.url))
+/**
+ * 模板目录：源码运行与打包后（lib/index.js，可能位于 app.asar 内）层数不同，
+ * 统一从包根解析 `<pkg>/assets/templates/<templateDir>/`。
+ * @param profile - 草稿格式。
+ * @returns 模板目录的绝对路径。
+ */
+export function templateRoot(profile: VectCutProfile): string {
+  return packageResource(['assets', 'templates', PROFILE_INFO[profile].templateDir])
+}
+
+/**
+ * 递归复制目录树：Electron asar 虚拟文件系统不支持 `fs.promises.cp` 读取目录
+ * （会报 ENOENT ... not found in ...app.asar），改用 readdir + copyFile 逐文件复制，
+ * 同时兼容真实磁盘目录与 asar 内路径。
+ * @param source - 源目录。
+ * @param target - 目标目录（不存在时自动创建）。
+ */
+async function copyTree(source: string, target: string): Promise<void> {
+  await mkdir(target, { recursive: true })
+  const entries = await readdir(source, { withFileTypes: true })
+  for (const entry of entries) {
+    const from = join(source, entry.name)
+    const to = join(target, entry.name)
+    if (entry.isDirectory()) {
+      await copyTree(from, to)
+      continue
+    }
+    await copyFile(from, to)
+  }
 }
 
 export async function loadTemplateContent(profile: VectCutProfile): Promise<JsonObject> {
@@ -490,13 +517,16 @@ function buildInto(
       const speed = speedMaterial(speedValue)
       speeds.push(speed)
       const segment = baseSegment(String(material.id), item, renderIndex, item.volume)
-      // 上一段带转场时，转场素材挂在当前段，表示它与上一段之间的过渡。
+      // 转场挂在本片段上，表示它与轨道上一段之间的过渡。
       const incoming = pendingTransitions.get(item.track)
       pendingTransitions.delete(item.track)
       if (item.transition !== undefined) {
         const transition = transitionMaterial(item)
         group.transitions.push(transition)
         pendingTransitions.set(item.track, String(transition.id))
+      } else if (incoming !== undefined) {
+        // 本段没有自己的转场：把上一段留下的转场挂到本段，而不是丢掉。
+        pendingTransitions.set(item.track, incoming)
       }
       let maskRef = ''
       if (item.mask !== undefined) {
@@ -717,7 +747,7 @@ export async function saveProjectDraft(project: Project, options: SaveDraftOptio
     await rm(draftDir, { recursive: true, force: true })
   }
   try {
-    await cp(templateRoot(project.profile), draftDir, { recursive: true })
+    await copyTree(templateRoot(project.profile), draftDir)
     for (const relative of EMPTY_DRAFT_DIRS[project.profile]) await mkdir(join(draftDir, relative), { recursive: true })
     signal?.throwIfAborted()
     const assets = await copyAssets(project, draftDir, signal)

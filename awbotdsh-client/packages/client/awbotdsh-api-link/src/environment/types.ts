@@ -94,11 +94,14 @@ export interface Ipv6Gate {
 export type EnvCapabilityId =
   | 'drama-compose'
   | 'jianying-automation'
+  | 'video-editor'
   | 'image-editor'
   | 'media-gen'
   | 'comfyui-workflow'
   | 'blockout-3d'
   | 'capture-360'
+  | 'garment-design'
+  | 'fashion-trend-ai'
 
 export type EnvRequirementLevel = 'required' | 'optional'
 

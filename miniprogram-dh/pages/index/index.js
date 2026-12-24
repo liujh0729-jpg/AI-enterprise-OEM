@@ -164,18 +164,24 @@ Page({
   },
 
   loadSections(refresh) {
+    this.setData({ loading: true, error: "" });
+    const failed = [];
+    const noteFail = (label) => (error) => {
+      failed.push({ label: label, message: (error && error.message) || "" });
+      return undefined;
+    };
     const tasks = [];
     tasks.push(
       api
         .swipers()
         .then((rows) => this.setData({ banners: rows || [] }))
-        .catch(() => undefined),
+        .catch(noteFail("轮播")),
     );
     tasks.push(
       api
         .articles("notice")
         .then((rows) => this.setData({ notices: (rows || []).slice(0, 3) }))
-        .catch(() => undefined),
+        .catch(noteFail("公告")),
     );
     tasks.push(
       api
@@ -192,21 +198,47 @@ Page({
             })),
           });
         })
-        .catch(() => undefined),
+        .catch(noteFail("作品")),
     );
-    // 首页接口失败时用配置错误兜底提示，不弹多个 toast。
+    // 首页接口失败时展示错误态与重试入口；配置错误优先展示，不弹多个 toast。
     return Promise.all(tasks).then(() => {
       const app = getApp();
+      let error = app.globalData.configError || "";
+      if (!error && failed.length) {
+        const labels = failed.map((item) => item.label).join("、");
+        const detail = failed[0].message;
+        error = labels + "加载失败" + (detail ? "：" + detail : "，请点击重试");
+      }
       this.setData({
         loading: false,
-        error: app.globalData.configError || "",
+        error: error,
       });
-      // 静默登录可能比首屏晚，登录完成后补一次资产展示。
+      // 静默登录可能比首屏晚，登录完成后补一次资产展示；失败不打扰浏览。
       auth
         .ensureMember()
         .then((member) => this.setData({ member: member }))
-        .catch(() => undefined);
+        .catch(() => null);
     });
+  },
+
+  retryLoad() {
+    if (this._retrying) return;
+    const app = getApp();
+    this._retrying = true;
+    this.setData({ loading: true, error: "" });
+    const ready = app.globalData.configError
+      ? (app.globalData.ready = app.loadConfig())
+      : app.ensureReady();
+    ready
+      .then(() => {
+        this._retrying = false;
+        this.syncRuntime(app);
+        return this.loadSections(true);
+      })
+      .catch(() => {
+        this._retrying = false;
+        this.setData({ loading: false, error: "加载失败，请稍后重试" });
+      });
   },
 
   tapBanner(event) {

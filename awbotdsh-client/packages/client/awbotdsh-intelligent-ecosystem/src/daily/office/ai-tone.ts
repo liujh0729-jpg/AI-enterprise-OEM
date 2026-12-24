@@ -96,6 +96,31 @@ const A_RULES: RuleDefinition[] = [
     advice: '对象本来就是句子主语时，去掉“对于…来说/就…而言”的外壳。',
   },
   {
+    code: 'A_FAKE_TARGET', label: '先立后破的假靶子',
+    pattern: /(?:不是|并非)[^，。！？\n]{2,24}[，,]\s*(?:而是|而在于)/g,
+    advice: '前半句否定的是没人下过的判断时，直接删掉前半句，只保留正面结论。',
+  },
+  {
+    code: 'A_NNY', label: '否定列举拖延',
+    pattern: /不是[^，。！？\n]{2,20}[。！？]\s*不是[^，。！？\n]{2,20}[。！？]\s*(?:只是|而是)/g,
+    advice: '“不是 X。不是 Y。只是 Z。”先否定两项再抛结论；直接说 Z。',
+  },
+  {
+    code: 'A_RHETORICAL_QUESTION', label: '自问自答',
+    pattern: /(?:这叫什么|说明什么|为什么|怎么回事|看明白了吗|看到没有|你品|想想看)[？?]\s*(?:这|那|说明|因为|就是|答案)?/g,
+    advice: '删掉提问，直接陈述观点；真人不会连续自导自演。',
+  },
+  {
+    code: 'A_YOU_THINK', label: '“你以为…实际上…”',
+    pattern: /你以为[^，。！？\n]{2,30}[，,]\s*(?:实际上|其实|事实上)/g,
+    advice: '删掉“你以为”的错误认知铺垫，直接说结论。',
+  },
+  {
+    code: 'A_FAKE_MARKER', label: '虚假宣告 / 套话',
+    pattern: /(?:值得注意的是|需要指出的是|不难发现|不可否认|毫无疑问|综上所述|总的来说|让我们来看看|接下来让我们|从某种意义上说)[，,：:]?/g,
+    advice: '套话删掉，直接给内容。',
+  },
+  {
     code: 'A_LEAD_CONNECTOR', label: '段首路标连接词',
     pattern: /(?:^|[。！？\n]\s*)(?:然而|因此|此外|与此同时|换言之|总而言之)[，、]/g,
     advice: '把连接词移到主语后，或换成更自然的衔接；确实承担论证路标时可保留。',
@@ -110,8 +135,23 @@ const B_RULES: RuleDefinition[] = [
   },
   {
     code: 'B_LONG_PREMARK', label: '过长前置定语',
-    pattern: /(?:一个|一种|一套|这种|这个)[^，。、；：！？\n]{15,}的[\u4e00-\u9fff]{2,5}/g,
+    pattern: /(一个|一种|一套|这种|这个)[^，。、；：！？\n]{15,}的[\u4e00-\u9fff]{2,5}/g,
     advice: '把长定语拆成两个分句，先给中心判断再补修饰信息。',
+  },
+  {
+    code: 'B_NOMINALIZATION', label: '动作变名词',
+    pattern: /(?:进行|实现|完成|执行|开展|加以)[\u4e00-\u9fff]{2,6}(?:操作|处理|管理|优化|提升|传递|配置)/g,
+    advice: '找回动词和主语：问“谁，做什么”，直接写动作。',
+  },
+  {
+    code: 'B_INVENTED_MODIFIER', label: '自造修饰词',
+    pattern: /[\u4e00-\u9fff]{2,6}(?:矩阵|体系|维度|闭环|抓手|组合拳|生态位|方法论)/g,
+    advice: '这个定语删了信息有没有少？没少就删，或换成人话。',
+  },
+  {
+    code: 'B_TERM_STACK', label: '术语堆叠',
+    pattern: /[^，。！？\n]{0,12}(?:协议|寄存器|算法|架构|范式|模型|接口)[^，。！？\n]{0,8}(?:协议|寄存器|算法|架构|范式|模型|接口)[^，。！？\n]{0,8}(?:协议|寄存器|算法|架构|范式|模型|接口)/g,
+    advice: '一句最多留一个专业词，其余换成动作或数量；技术细节段可保留术语。',
   },
 ]
 
@@ -126,6 +166,10 @@ const SYNONYM_GROUPS: readonly string[][] = [
 ]
 
 const PERSONIFICATION = /(?:像|如同|好比|犹如|相当于)[^，。！？\n]{0,6}[一位名个][^，。！？\n]{0,14}(?:导师|秘书|助手|顾问|管家|审查员|实习生|军师|教练|伙伴|专家|舵手|灯塔)/g
+/** 轻佻措辞：用情绪词代替具体描述（“大白话”“记流水账”），出现即提示。 */
+const FLIPPANT = /(?:大白话|记流水账|扒一扒|掰开揉碎|往死里说|讲白了|摊开说|捞干的)/g
+/** 一段内重复出现的高频堆叠副词。 */
+const STACKED_ADVERBS = /(?:极其|极度|猛地|死死|狠狠|稳稳|偏偏|生生|硬生生|活生生|瞬间|紧接着|骤然)/g
 const EXCLUDED_RULES: Array<{ key: string; pattern: RegExp }> = [
   { key: 'ordinalHeading', pattern: /^(?:[一二三四五六七八九十]+[、.]|#{1,6}\s*[一二三四五六七八九十]+[、.])/gm },
   { key: 'meansRepeat', pattern: /(?:这意味着|这表明|这说明)/g },
@@ -216,6 +260,21 @@ function collectCounts(doc: WordDoc): { issues: Omit<AiToneIssue, 'id'>[]; metri
       issues.push({
         level: 'H', code: 'H_PERSONIFICATION', label: '拟人化比喻', path: paragraph.path, blockId: paragraph.blockId,
         excerpt: excerpt.slice(0, 60), advice: '比喻是否贴切需人工判断，默认保留；可改为平实说明它实际做了什么。',
+      })
+    }
+    for (const excerpt of matchesOf(FLIPPANT, paragraph.text)) {
+      issues.push({
+        level: 'B', code: 'B_FLIPPANT', label: '轻佻措辞', path: paragraph.path, blockId: paragraph.blockId,
+        excerpt: excerpt.slice(0, 60), advice: '换成具体描述：读者听完要知道“具体是什么”，而不是一个情绪词。',
+      })
+    }
+    const adverbs = matchesOf(STACKED_ADVERBS, paragraph.text)
+    const repeated = [...new Set(adverbs)].filter(adverb => adverbs.filter(item => item === adverb).length >= 2)
+    for (const adverb of repeated) {
+      issues.push({
+        level: 'B', code: 'B_STACKED_ADVERB', label: '堆叠副词', path: paragraph.path, blockId: paragraph.blockId,
+        excerpt: `${adverb} × ${adverbs.filter(item => item === adverb).length}`,
+        advice: '一段内重复的副词只留最必要的一处，其余换成具体动作或删掉。',
       })
     }
   }

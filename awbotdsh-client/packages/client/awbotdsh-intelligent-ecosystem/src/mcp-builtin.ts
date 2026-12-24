@@ -20,6 +20,7 @@ import { OFFICE_MCP_TOOLS, callOfficeMcpBridge } from './office-mcp-tools.js'
 import type { PdfService } from './daily/pdf/service.js'
 import { pdfOutline, pdfPageNumbers, pdfSectionText } from './daily/pdf/outline.js'
 import { mermaidBlocks, mermaidKind, mermaidToFlow, mermaidToOutline } from './daily/mermaid.js'
+import { FlowchartService } from './daily/flowchart/service.js'
 
 /** 本内置服务的 MCP server 名称：工具以 mcp__awbotdsh-ecosystem__* 出现。 */
 export const BUILTIN_MCP_SERVER = 'awbotdsh-ecosystem'
@@ -33,6 +34,7 @@ export interface BuiltinMcpDeps {
   tables: LocalTableStore
   presentation: PresentationService
   pdf: PdfService
+  flowchart: FlowchartService
 }
 
 interface ToolSpec {
@@ -233,6 +235,86 @@ export const BUILTIN_MCP_TOOLS: ToolSpec[] = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'flowchart_list',
+    description: '列出本机流程图（id、标题、节点/连线数、更新时间）。',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'flowchart_get',
+    description: '按 id 读取流程图 JSON 文档（节点、连线、画布与语义字段）。',
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string', description: '流程图 id。' } },
+      required: ['id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'flowchart_apply',
+    description: '增量修改流程图：ops 支持 addNode/updateNode/moveNode/removeNode/addEdge/updateEdge/removeEdge/setCanvas/autoLayout/setPhases/setGroups/setMainPath；失败整批回滚。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: '流程图 id。' },
+        ops: { type: 'array', items: { type: 'object' }, description: '操作数组。' },
+        expectedRevision: { type: 'number', description: '从 get 得到的 revision，用于乐观锁。' },
+      },
+      required: ['id', 'ops'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'flowchart_replace',
+    description: '用完整文档整体替换流程图（保留 id 与创建时间）。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: '流程图 id。' },
+        doc: { type: 'object', description: '完整 FlowDoc JSON。' },
+        expectedRevision: { type: 'number', description: '从 get 得到的 revision，用于乐观锁。' },
+      },
+      required: ['id', 'doc'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'flowchart_remove',
+    description: '删除流程图（含缩略图与资源目录）。',
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string', description: '流程图 id。' } },
+      required: ['id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'flowchart_export',
+    description: '导出流程图：json/svg/png/jpg/pdf/html（html 为可交互查看器）；二进制格式以 base64 返回。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: '流程图 id。' },
+        format: { type: 'string', enum: ['json', 'svg', 'png', 'jpg', 'pdf', 'html'], description: '导出格式。' },
+        background: { type: 'string', enum: ['white', 'transparent'], description: '背景，默认 white。' },
+      },
+      required: ['id', 'format'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'diagram_render',
+    description: '把 Archify 原生图类型文档渲染成可交互查看器 HTML：type 支持 architecture/workflow/sequence/dataflow/lifecycle/erd/class/tree/timeline/waterfall，document 为该类型的 JSON-IR（含 meta.title 与 meta.output）。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        type: { type: 'string', description: '图类型。' },
+        document: { type: 'object', description: 'Archify JSON-IR 文档。' },
+      },
+      required: ['type', 'document'],
+      additionalProperties: false,
+    },
+  },
   ...OFFICE_MCP_TOOLS,
   MEETING_MCP_TOOL,
   MEETING_MINUTES_MCP_TOOL,
@@ -310,6 +392,39 @@ export async function callBuiltinMcpTool(deps: BuiltinMcpDeps, name: string, arg
         page, limit, rows: result.rows.slice((page - 1) * limit, page * limit), groups: result.groups,
       }
     }
+    case 'flowchart_list':
+      return deps.flowchart.list()
+    case 'flowchart_get':
+      return await deps.flowchart.get(strOf(args.id))
+    case 'flowchart_apply': {
+      const id = strOf(args.id)
+      if (!id) throw new Error('id 不能为空')
+      if (!Array.isArray(args.ops)) throw new Error('ops 必须是数组')
+      const revision = Number.isFinite(Number(args.expectedRevision)) ? Number(args.expectedRevision) : undefined
+      return await deps.flowchart.apply(id, args.ops as never, revision)
+    }
+    case 'flowchart_replace': {
+      const revision = Number.isFinite(Number(args.expectedRevision)) ? Number(args.expectedRevision) : undefined
+      return await deps.flowchart.replace(strOf(args.id), args.doc, revision)
+    }
+    case 'flowchart_remove': {
+      const id = strOf(args.id)
+      await deps.flowchart.remove(id)
+      return { ok: true, id }
+    }
+    case 'flowchart_export': {
+      const background = args.background === 'transparent' ? 'transparent' : 'white'
+      const exported = await deps.flowchart.export(strOf(args.id), strOf(args.format) as never, { background })
+      const text = typeof exported.body === 'string'
+      return {
+        filename: exported.filename,
+        type: exported.type,
+        encoding: text ? 'utf8' : 'base64',
+        body: text ? exported.body : Buffer.from(exported.body).toString('base64'),
+      }
+    }
+    case 'diagram_render':
+      return await deps.flowchart.renderNative(strOf(args.type), args.document)
     case 'presentation_outline': {
       const deck = deps.presentation.get(Math.floor(Number(args.id) || 0))
       const checked = new Map((await deps.presentation.check(deck.id)).map(item => [item.frameId, item.ok]))

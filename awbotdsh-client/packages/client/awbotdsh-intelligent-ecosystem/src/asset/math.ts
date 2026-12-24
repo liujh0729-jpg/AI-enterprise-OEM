@@ -337,6 +337,26 @@ function quantileOf(sorted: readonly number[], probability: number): number {
   return low + (high - low) * (position - lower)
 }
 
+/** 最小二乘线性趋势：返回斜率与 R²（拟合度），点数不足返回 null。 */
+export function linearTrend (values: readonly number[], minPoints = 10): { slope: number; r2: number } | null {
+  const points = values.filter(finite)
+  if (points.length < minPoints) return null
+  const meanX = (points.length - 1) / 2
+  const meanY = points.reduce((sum, value) => sum + value, 0) / points.length
+  let covariance = 0
+  let varianceX = 0
+  for (let index = 0; index < points.length; index += 1) {
+    covariance += (index - meanX) * ((points[index] ?? 0) - meanY)
+    varianceX += (index - meanX) ** 2
+  }
+  if (varianceX === 0) return null
+  const slope = covariance / varianceX
+  const intercept = meanY - slope * meanX
+  const ssRes = points.reduce((sum, value, index) => sum + (value - (slope * index + intercept)) ** 2, 0)
+  const ssTot = points.reduce((sum, value) => sum + (value - meanY) ** 2, 0)
+  return { slope, r2: ssTot === 0 ? 0 : 1 - ssRes / ssTot }
+}
+
 export interface BinaryMetrics {
   count: number
   positives: number

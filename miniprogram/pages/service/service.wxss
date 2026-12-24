@@ -7,16 +7,16 @@
 .chip {
   padding: 10rpx 26rpx;
   border-radius: 999rpx;
-  background: #fff;
-  color: var(--muted);
+  background: var(--bg-card, #ffffff);
+  color: var(--text-muted, #6b7280);
   font-size: 26rpx;
-  border: 1rpx solid var(--line);
+  border: 1rpx solid var(--border, #eaecef);
 }
 
 .chip-on {
-  background: var(--brand);
+  background: var(--brand-solid, #3370ff);
   color: #fff;
-  border-color: var(--brand);
+  border-color: var(--brand-solid, #3370ff);
 }
 
 .conv-name {
@@ -40,7 +40,7 @@
   height: 36rpx;
   padding: 0 10rpx;
   border-radius: 999rpx;
-  background: #f53f3f;
+  background: var(--danger-solid, #e5484d);
   color: #fff;
   font-size: 22rpx;
   line-height: 36rpx;

@@ -25,6 +25,9 @@ export type CloudSource = 'platform' | keyof typeof S3_PROVIDERS
 
 export const CLOUD_SOURCES: readonly CloudSource[] = ['platform', 'aliyun', 'tencent', 'volcengine']
 
+/** 资产记录续发间隔：记录 24 小时过期，每小时重发一次足够保持在线。 */
+const RENEW_INTERVAL_MS = 60 * 60 * 1000
+
 /** 一个 OSS 源的设置项（不含 Secret）。 */
 export interface OssFields {
   region: string
@@ -116,7 +119,7 @@ export interface P2PAssetOps {
   /** 按哈希找可做种的对端（验签后的主记录）；下载端点与展示名从这里取。 */
   find(fileSha256: string, version?: number): Promise<P2PSeed[]>
   /** 分片下载一条命中到目标路径；sha256 校验通过才算成功。manifest / piecePath 随记录签名发布，旧记录可能没有。 */
-  download(hit: P2PDownloadHit, destination: string): Promise<P2PDownloadResult>
+  download(hit: P2PDownloadHit, destination: string, onProgress?: (completed: number, total: number) => void): Promise<P2PDownloadResult>
   /** 把本地根目录的一个文件发布为可做种资产记录（含名称索引与清单）。 */
   publish(input: { filePath: string; name: string; endpoint: string }): Promise<{ fileSha256: string; version: number }>
 }
@@ -217,6 +220,7 @@ export class AssetsService {
   private readonly local = new LocalAssetService()
   private cache: DigitalAssetsConfig
   private refreshListeners = new Set<() => void>()
+  private renewTimer: ReturnType<typeof setInterval> | null = null
 
   constructor(
     private readonly ctx: Context,
@@ -231,13 +235,18 @@ export class AssetsService {
     this.cache = config.read()
   }
 
-  /** 启动：装入本地根目录并订阅磁盘变更。 */
+  /** 启动：装入本地根目录、订阅磁盘变更，并在开通 P2P 时周期性续发资产记录。 */
   init(): void {
     this.cache = this.config.read()
     this.local.setRoot(this.cache.localRoot)
     this.local.onChange(() => {
       for (const listener of this.refreshListeners) listener()
     })
+    // DHT 资产记录 24 小时过期；低频续发保证本地文件持续可被搜索到。
+    this.renewTimer = setInterval(() => {
+      void this.publishRootFiles().catch(() => undefined)
+    }, RENEW_INTERVAL_MS)
+    this.renewTimer.unref?.()
   }
 
   /** 订阅磁盘变更后的刷新通知（面板长连接用）。 */
@@ -249,6 +258,8 @@ export class AssetsService {
   /** 释放监听与定时器。 */
   dispose(): void {
     this.local.dispose()
+    if (this.renewTimer) clearInterval(this.renewTimer)
+    this.renewTimer = null
     this.refreshListeners.clear()
   }
 
@@ -371,7 +382,11 @@ export class AssetsService {
       // 平台行的 fileSize 以 MB 计；统一换算成字节，面板与 OSS 来源同一口径。
       const items = page.list.map((row) => {
         const mb = Number(row.fileSize)
-        return Number.isFinite(mb) && mb > 0 ? { ...row, size: Math.round(mb * 1024 * 1024) } : row
+        return {
+          ...row,
+          ...(Number.isFinite(mb) && mb > 0 ? { size: Math.round(mb * 1024 * 1024) } : {}),
+          previewUrl: strOf(row.previewUrl) || strOf(row.url),
+        }
       })
       return { source, items, total: page.total }
     }
@@ -437,8 +452,10 @@ export class AssetsService {
   async deleteCloud(input: Record<string, unknown>): Promise<{ deleted: boolean }> {
     const source = this.pickSource(input.source)
     if (source === 'platform') {
-      const id = Number(input.id)
-      if (!Number.isInteger(id) || id <= 0) throw new Error('缺少要删除的平台资产 id')
+      // 平台资产编号可能为字符串或负数（如 '-3'），原样校验后交给平台。
+      const raw = strOf(input.id)
+      const id = Number(raw)
+      if (!raw || !Number.isFinite(id) || id === 0) throw new Error('缺少要删除的平台资产 id')
       await this.platform.remove(id)
       return { deleted: true }
     }
@@ -508,7 +525,7 @@ export class AssetsService {
    * 面板只提交 `fileSha256`（+ 可选 `version`）；做种端点与展示名一律从验签后的
    * DHT 主记录解析，落盘位置由宿主决定，面板指定不了。
    */
-  async downloadP2P(input: Record<string, unknown>): Promise<{ ok: boolean; path: string; bytes: number; name: string }> {
+  async downloadP2P(input: Record<string, unknown>, onProgress?: (done: number, total: number) => void): Promise<{ ok: boolean; path: string; bytes: number; name: string }> {
     const ops = this.requireP2P()
     const fileSha256 = strOf(input.fileSha256).trim().toLowerCase()
     if (!/^[0-9a-f]{64}$/.test(fileSha256)) throw new Error('缺少有效的资产文件哈希')
@@ -524,8 +541,10 @@ export class AssetsService {
     const directory = join(root, 'p2p-downloads')
     await mkdir(directory, { recursive: true, mode: 0o700 })
     const destination = join(directory, name)
-    const result = await ops.download({ fileSha256, version: version ?? 1 }, destination)
+    const result = await ops.download({ fileSha256, version: version ?? 1 }, destination, onProgress)
     if (!result.ok) throw new Error(`下载失败：${result.error || '分片校验未通过'}`)
+    // 下载到根目录后立即把自己也发布为做种来源，别人也能从你这里取。
+    await this.publishRootFiles().catch(() => 0)
     return { ok: true, path: destination, bytes: result.bytes, name: result.name || name }
   }
 
@@ -537,12 +556,19 @@ export class AssetsService {
     return { path: filePath, text: bytes.toString('utf8') }
   }
 
-  /** 按相对路径打开根目录内的文件流（做种分片用；越界路径一律拒绝）。 */
-  async openFileStream(input: Record<string, unknown>): Promise<{ path: string; size: number; stream: NodeJS.ReadableStream }> {
+  /**
+   * 按相对路径打开根目录内的文件流（做种分片用；越界路径一律拒绝）。
+   * @param input - `rel`/`path` 定位文件；可选 `start` 与 `length` 只读一段（分片下载用）。
+   */
+  async openFileStream(input: Record<string, unknown>): Promise<{ path: string; size: number; total: number; start: number; stream: NodeJS.ReadableStream }> {
     const filePath = this.resolveLocalPath(input)
     const { createReadStream, statSync } = await import('node:fs')
-    const size = statSync(filePath).size
-    return { path: filePath, size, stream: createReadStream(filePath) }
+    const total = statSync(filePath).size
+    const rawStart = Number(input.start)
+    const rawLength = Number(input.length)
+    const start = Number.isInteger(rawStart) && rawStart > 0 ? Math.min(rawStart, total) : 0
+    const length = Number.isInteger(rawLength) && rawLength > 0 ? Math.min(rawLength, total - start) : total - start
+    return { path: filePath, size: length, total, start, stream: createReadStream(filePath, start || length < total ? { start, end: start + Math.max(0, length - 1) } : undefined) }
   }
 
   /** 绝对路径必须落在本地根目录内，防止借面板读写任意文件。 */

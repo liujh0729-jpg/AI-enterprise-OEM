@@ -1,10 +1,10 @@
 .status {
-  color: #1f6feb;
+  color: var(--brand, #1f6feb);
   font-size: 26rpx;
 }
 .line {
   margin: 16rpx 0;
-  color: #1f2329;
+  color: var(--text-primary, #1f2329);
 }
 .amount {
   font-size: 32rpx;

@@ -1,10 +1,12 @@
 import type { ToolExecutor } from '../fields.js'
 import type { ToolFile, ToolRun } from '../run.js'
 import { atempoFactors } from './silence-cut.js'
-import { count, oneOf, text, uploads } from './shared.js'
+import { count, flag, oneOf, text, uploads } from './shared.js'
 import { mediaProfile, mediaProfileIds, profileIssues } from '../../pipeline/media-profile.js'
 import { CRT_PRESETS, crtFilter, type CrtPreset } from '../../pipeline/crt-effect.js'
 import { rotationFilter } from '../../pipeline/orientation.js'
+import { mergeRanges, parseKeepRanges, totalKept } from '../../pipeline/keep-ranges.js'
+import { buildStitchPlan, LAYOUT_LABELS, stitchCommand, TRANSITION_LABELS } from '../../pipeline/stitch-layout.js'
 
 /** 统一的重编码参数：每段一致才能无损 concat。 */
 const ENCODE_ARGS: readonly string[] = [
@@ -136,6 +138,9 @@ async function runTrimmer(input: Record<string, unknown>, run: ToolRun): Promise
   const platform = text(input.platform)
   const crtPreset = crtPresetOf(input.crt)
   const upright = oneOf(input.upright, ['auto', 'portrait', 'landscape'] as const, 'auto')
+  // 多区间裁剪：填了区间就按它切，忽略起终点；每段分别编码，可选拼成一条。
+  const keepRanges = parseKeepRanges(text(input.ranges), parseTimePoint)
+  const joinRanges = flag(input.joinRanges, false)
   const stamp = Date.now().toString(36)
   const results: Array<Record<string, unknown>> = []
   for (const [index, video] of videos.entries()) {
@@ -147,6 +152,45 @@ async function runTrimmer(input: Record<string, unknown>, run: ToolRun): Promise
       results.push({ video: video.name, durationSec: info.durationSec })
       continue
     }
+    const rotate = rotationFor(info.width, info.height, upright)
+    if (rotate !== 0) run.log(`检测到横倒画面（${info.width}x${info.height}），将旋转 ${rotate} 度转正：${video.name}`)
+    if (mode === 'cut' && keepRanges.length > 0) {
+      const inRange = mergeRanges(keepRanges).filter(range => range.start < info.durationSec)
+      const parts: string[] = []
+      for (const [order, range] of inRange.entries()) {
+        const end = Math.min(range.end, info.durationSec > 0 ? info.durationSec : range.end)
+        if (end - range.start < 0.1) continue
+        const target = await run.asset(`range-${stamp}-${index}-${order}.mp4`)
+        await encodeSpan(run, {
+          source, start: range.start, end, speed: 1, target: target.path,
+          label: `裁剪区间 ${order + 1}/${inRange.length}：${video.name}`,
+          ...(crtPreset === undefined ? {} : { crtPreset }), rotate,
+        })
+        parts.push(target.path)
+      }
+      if (parts.length === 0) {
+        run.log(`区间超出素材时长，已跳过：${video.name}`)
+        results.push({ video: video.name, message: '区间超出素材时长，已跳过' })
+        continue
+      }
+      let finalRelative = parts[0] ?? ''
+      if (joinRanges && parts.length > 1) {
+        const listFile = await run.save(`ranges-${stamp}-${index}.txt`, Buffer.from(concatList(parts), 'utf8'))
+        const joined = await run.asset(`ranges-joined-${stamp}-${index}.mp4`)
+        await run.ffmpeg(['-y', '-f', 'concat', '-safe', '0', '-i', listFile.path, '-c', 'copy', '-movflags', '+faststart', joined.path], '拼接保留区间')
+        finalRelative = joined.relative
+      }
+      const output = await run.probe(finalRelative)
+      const platformNotes = checkPlatform(platform, { durationSec: output.durationSec, sizeMb: 0 })
+      for (const note of platformNotes) run.log(note)
+      results.push({
+        video: video.name, source_duration: round(info.durationSec), ranges: inRange.length,
+        kept_seconds: totalKept(inRange), joined: joinRanges && parts.length > 1, output_duration: round(output.durationSec),
+        ...(platform ? { platform, platform_notes: platformNotes } : {}),
+        video_relative: finalRelative,
+      })
+      continue
+    }
     const window = cutWindow(start, end, info.durationSec)
     if (window === null) {
       run.log(`区间为空或过短，已跳过：${video.name}`)
@@ -154,8 +198,6 @@ async function runTrimmer(input: Record<string, unknown>, run: ToolRun): Promise
       continue
     }
     const target = await run.asset(`${mode}-${stamp}-${index}.mp4`)
-    const rotate = rotationFor(info.width, info.height, upright)
-    if (rotate !== 0) run.log(`检测到横倒画面（${info.width}x${info.height}），将旋转 ${rotate} 度转正：${video.name}`)
     await encodeSpan(run, {
       source,
       start: window.start,
@@ -184,20 +226,48 @@ async function runTrimmer(input: Record<string, unknown>, run: ToolRun): Promise
     })
   }
   if (mode === 'concat') {
+    // 顺序模式按现有编码参数重编码后无损拼接；空间模式（并排/堆叠/画中画）或指定转场时走 stitch 滤镜。
+    const layout = oneOf(input.concatLayout, ['sequence', 'side-by-side', 'stacked', 'pip'] as const, 'sequence')
+    const transition = oneOf(input.concatTransition, ['cut', 'crossfade', 'fade'] as const, 'cut')
+    const infoList = []
+    for (const video of videos) infoList.push(await run.probeStrict(video.relative))
+    const first = infoList[0]
+    if (first === undefined) throw new Error('请至少上传一个视频')
+    const target = text(input.concatSize)
+    const [targetWidth, targetHeight] = target.split('x').map(Number)
+    const width = Number.isFinite(targetWidth) && targetWidth !== undefined && targetWidth > 0 ? targetWidth : first.width
+    const height = Number.isFinite(targetHeight) && targetHeight !== undefined && targetHeight > 0 ? targetHeight : first.height
+    const final = await run.asset(`concat-${stamp}.mp4`)
+    if (layout !== 'sequence' || transition !== 'cut') {
+      const plan = buildStitchPlan({
+        mode: layout === 'sequence' ? 'sequential' : 'spatial',
+        ...(layout === 'sequence' ? { transition } : { layout }),
+        transitionSec: count(input.concatTransitionSec, 0.5, 0.1, 3),
+        width, height,
+        segmentSecs: infoList.map(info => info.durationSec),
+      })
+      await run.ffmpeg(stitchCommand(videos.map(video => run.absolute(video.relative)), plan, final.path), `拼接视频（${layout === 'sequence' ? TRANSITION_LABELS[transition] : LAYOUT_LABELS[layout]}）`)
+      const output = await run.probe(final.relative)
+      const platformNotes = checkPlatform(platform, { durationSec: output.durationSec, sizeMb: (final.bytes ?? 0) / (1024 * 1024) })
+      for (const note of platformNotes) run.log(note)
+      results.push({ mode: 'concat', layout, transition, segments: videos.length, output_duration: round(output.durationSec), ...(platform ? { platform, platform_notes: platformNotes } : {}), video_url: final.url, video_relative: final.relative })
+      run.progress(videos.length, videos.length, '完成')
+      return { mode, count: results.length, results }
+    }
     const parts: string[] = []
     for (const [index, video] of videos.entries()) {
-      const info = await run.probeStrict(video.relative)
-      const target = await run.asset(`concat-part-${stamp}-${index}.mp4`)
-      await encodeSpan(run, { source: run.absolute(video.relative), start: 0, end: info.durationSec, speed: 1, target: target.path, label: `重编码第 ${index + 1}/${videos.length} 段`, ...(crtPreset === undefined ? {} : { crtPreset }), rotate: rotationFor(info.width, info.height, upright) })
-      parts.push(target.path)
+      const info = infoList[index]
+      if (info === undefined) continue
+      const part = await run.asset(`concat-part-${stamp}-${index}.mp4`)
+      await encodeSpan(run, { source: run.absolute(video.relative), start: 0, end: info.durationSec, speed: 1, target: part.path, label: `重编码第 ${index + 1}/${videos.length} 段`, ...(crtPreset === undefined ? {} : { crtPreset }), rotate: rotationFor(info.width, info.height, upright) })
+      parts.push(part.path)
     }
     const listFile: ToolFile = await run.save(`concat-${stamp}.txt`, Buffer.from(concatList(parts), 'utf8'))
-    const final = await run.asset(`concat-${stamp}.mp4`)
     await run.ffmpeg(['-y', '-f', 'concat', '-safe', '0', '-i', listFile.path, '-c', 'copy', '-movflags', '+faststart', final.path], '拼接视频')
     const output = await run.probe(final.relative)
     const platformNotes = checkPlatform(platform, { durationSec: output.durationSec, sizeMb: (final.bytes ?? 0) / (1024 * 1024) })
     for (const note of platformNotes) run.log(note)
-    results.push({ mode: 'concat', segments: parts.length, output_duration: round(output.durationSec), ...(platform ? { platform, platform_notes: platformNotes } : {}), video_url: final.url, video_relative: final.relative })
+    results.push({ mode: 'concat', layout, transition, segments: parts.length, output_duration: round(output.durationSec), ...(platform ? { platform, platform_notes: platformNotes } : {}), video_url: final.url, video_relative: final.relative })
   }
   run.progress(videos.length, videos.length, '完成')
   return { mode, count: results.length, results }
@@ -243,6 +313,21 @@ export const videoTrimmerExecutor: ToolExecutor = {
       when: { key: 'mode', in: ['cut', 'speed'] },
     },
     {
+      key: 'ranges',
+      type: 'textarea',
+      label: { zh: '多区间裁剪（可选，每行 起点-终点）', en: 'Multi-range cut (optional, one start-end per line)' },
+      hint: { zh: '填了就按区间切，忽略上面起终点；如 00:10-00:40 与 1:05-1:30。', en: 'When set, cuts these ranges instead of start/end, e.g. 00:10-00:40 and 1:05-1:30.' },
+      when: { key: 'mode', equals: 'cut' },
+    },
+    {
+      key: 'joinRanges',
+      type: 'switch',
+      defaultValue: false,
+      label: { zh: '区间结果拼成一条', en: 'Join ranges into one' },
+      hint: { zh: '关闭时每段单独输出；打开时按顺序拼成一条。', en: 'Off outputs each range; on concatenates them in order.' },
+      when: { key: 'mode', equals: 'cut' },
+    },
+    {
       key: 'speed',
       type: 'number',
       defaultValue: 1,
@@ -253,6 +338,34 @@ export const videoTrimmerExecutor: ToolExecutor = {
       hint: { zh: '1-4 倍；大于 1 时画面与声音同步加速。', en: '1-4x; above 1 speeds picture and sound together.' },
       when: { key: 'mode', equals: 'speed' },
     },
+    {
+      key: 'concatLayout',
+      type: 'select',
+      defaultValue: 'sequence',
+      label: { zh: '拼接方式', en: 'Concat layout' },
+      hint: { zh: '顺序＝首尾相接；并排/堆叠/画中画取前两段做空间合成。', en: 'Sequence joins end to end; side-by-side/stacked/PIP compose the first two segments.' },
+      when: { key: 'mode', equals: 'concat' },
+      options: [
+        { value: 'sequence', label: { zh: '顺序', en: 'Sequence' } },
+        { value: 'side-by-side', label: { zh: '左右并排', en: 'Side by side' } },
+        { value: 'stacked', label: { zh: '上下堆叠', en: 'Stacked' } },
+        { value: 'pip', label: { zh: '画中画', en: 'Picture in picture' } },
+      ],
+    },
+    {
+      key: 'concatTransition',
+      type: 'select',
+      defaultValue: 'cut',
+      label: { zh: '顺序转场', en: 'Sequence transition' },
+      when: { key: 'mode', equals: 'concat' },
+      options: [
+        { value: 'cut', label: { zh: '硬切', en: 'Cut' } },
+        { value: 'crossfade', label: { zh: '交叉淡化', en: 'Crossfade' } },
+        { value: 'fade', label: { zh: '黑场过渡', en: 'Fade' } },
+      ],
+    },
+    { key: 'concatTransitionSec', type: 'number', defaultValue: 0.5, min: 0.1, max: 3, step: 0.1, label: { zh: '转场时长（秒）', en: 'Transition (s)' }, when: { key: 'mode', equals: 'concat' } },
+    { key: 'concatSize', type: 'text', label: { zh: '输出尺寸（可选，如 1080x1920）', en: 'Output size (optional, e.g. 1080x1920)' }, hint: { zh: '空间拼接时用；留空取第一段尺寸。', en: 'Used for spatial layouts; empty uses the first segment size.' }, when: { key: 'mode', equals: 'concat' } },
     {
       key: 'platform',
       type: 'select',

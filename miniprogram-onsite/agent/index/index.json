@@ -1,6 +1,6 @@
 {
   "navigationBarTitleText": "代理中心",
   "enablePullDownRefresh": true,
-  "backgroundTextStyle": "dark",
+  "backgroundTextStyle": "@bgTxtStyle",
   "usingComponents": {}
 }

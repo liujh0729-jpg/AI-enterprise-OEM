@@ -6,6 +6,7 @@
 import { createElement as h, useEffect, useRef, useState } from 'react'
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { LinkKey } from '../locales.ts'
+import { ConfirmDialog } from '../support/confirm-dialog.tsx'
 
 /** 本卡片的文案键类型：账户页把绑定好的 t 传进来。 */
 type TranslateLink = Translate<LinkKey>
@@ -88,6 +89,7 @@ export function PhoneBindingCard({ t }: { t: TranslateLink }): ReturnType<typeof
   const [outbound, setOutbound] = useState<{ id: string; label: string } | null>(null)
   const [outboundTask, setOutboundTask] = useState<LinkRecord | null>(null)
   const [phoneLog, setPhoneLog] = useState<LinkRecord[]>([])
+  const [pendingDelete, setPendingDelete] = useState<{ id: number; name: string } | null>(null)
   /** 平台手机请求的代次：先发后到的旧响应不能覆盖手动刷新的结果。 */
   const phonesSeq = useRef(0)
 
@@ -342,8 +344,7 @@ export function PhoneBindingCard({ t }: { t: TranslateLink }): ReturnType<typeof
     setBusy('')
   }
 
-  const deletePhone = async (id: number, name: string): Promise<void> => {
-    if (!window.confirm(t('account.phone.deleteConfirm', { name: deviceName(name, String(id)) }))) return
+  const deletePhone = async (id: number): Promise<void> => {
     setBusy('delete'); setError(''); setMessage('')
     try {
       await api(t, 'phone-delete', { hostId: id })
@@ -523,7 +524,7 @@ export function PhoneBindingCard({ t }: { t: TranslateLink }): ReturnType<typeof
             type: 'button',
             style: { ...button, color: 'var(--dsw-alias-state-error-primary,#b91c1c)' },
             disabled: !!busy,
-            onClick: () => void deletePhone(id, textOf(entry.name)),
+            onClick: () => { if (!busy) setPendingDelete({ id, name: textOf(entry.name) }) },
           }, t('account.phone.delete')))
       })
       : link?.paired ? h('div', { style: muted }, t('account.phone.noPlatformPhones')) : null,
@@ -585,5 +586,21 @@ export function PhoneBindingCard({ t }: { t: TranslateLink }): ReturnType<typeof
           }, statusText(status)))
       })) : null,
     error ? h('div', { style: { fontSize: 12, color: 'var(--dsw-alias-state-error-primary,#b91c1c)' } }, error) : null,
+    h(ConfirmDialog, {
+      open: pendingDelete !== null,
+      title: t('account.phone.deleteTitle'),
+      description: pendingDelete === null
+        ? ''
+        : t('account.phone.deleteConfirm', { name: deviceName(pendingDelete.name, String(pendingDelete.id)) }),
+      confirmLabel: t('account.phone.delete'),
+      cancelLabel: t('confirm.cancel'),
+      closeLabel: t('confirm.close'),
+      onConfirm: () => {
+        const pending = pendingDelete
+        setPendingDelete(null)
+        if (pending !== null) void deletePhone(pending.id)
+      },
+      onCancel: () => { setPendingDelete(null) },
+    }),
   )
 }

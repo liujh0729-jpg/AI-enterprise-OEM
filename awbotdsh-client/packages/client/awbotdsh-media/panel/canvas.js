@@ -1254,8 +1254,12 @@
     })
     if (entries.length && DP.storeNodeConfigs) DP.storeNodeConfigs(entries)
     else if (entries.length) {
-      // 配置层缺席时退回 /configs 直写，保证尺寸仍然落盘。
-      DP.api('/configs', { projectId: DP.state.currentId, configs: DP.state.configs }).catch(function () {})
+      // 配置层缺席时退回 /configs 直写，保证尺寸仍然落盘；失败不再静默。
+      DP.api('/configs', { projectId: DP.state.currentId, configs: DP.state.configs }).catch(function (error) {
+        var message = error && error.message ? error.message : String(error)
+        if (DP.reportConfigSaveFailure) DP.reportConfigSaveFailure(error)
+        else if (DP.setMessage) DP.setMessage('error', DP.t('canvas.styleSaveFailed', { error: message }))
+      })
     }
   }
 

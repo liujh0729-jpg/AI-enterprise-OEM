@@ -1,8 +1,8 @@
 .tag {
   padding: 4rpx 12rpx;
   border-radius: 8rpx;
-  background: #eef3ff;
-  color: #2b5bd7;
+  background: var(--brand-soft, #eef3ff);
+  color: var(--brand-emphasis, #2b5bd7);
   font-size: 22rpx;
 }
 
@@ -10,8 +10,8 @@
   margin-top: 12rpx;
   padding: 16rpx;
   border-radius: 12rpx;
-  background: #f7f8fa;
-  color: #5c6068;
+  background: var(--bg-input, #f7f8fa);
+  color: var(--text-secondary, #5c6068);
   font-size: 26rpx;
   line-height: 1.7;
 }
@@ -23,7 +23,7 @@
   margin-top: 16rpx;
   padding: 16rpx;
   border-radius: 12rpx;
-  background: #f5f6f8;
+  background: var(--bg-page, #f5f6f8);
   font-size: 28rpx;
 }
 
@@ -48,7 +48,7 @@
   line-height: 80rpx;
   padding: 0 20rpx;
   border-radius: 12rpx;
-  background: #f5f6f8;
+  background: var(--bg-page, #f5f6f8);
   font-size: 28rpx;
 }
 
@@ -62,7 +62,7 @@
 
 .field-label {
   margin-bottom: 10rpx;
-  color: #5c6068;
+  color: var(--text-secondary, #5c6068);
   font-size: 26rpx;
 }
 
@@ -73,8 +73,8 @@
 .button-ghost {
   margin-top: 16rpx;
   border-radius: 12rpx;
-  background: #fff;
-  color: #8a8f99;
-  border: 1rpx solid #dcdfe6;
+  background: var(--bg-card, #fff);
+  color: var(--text-tertiary, #8a8f99);
+  border: 1rpx solid var(--border, #dcdfe6);
   font-size: 28rpx;
 }

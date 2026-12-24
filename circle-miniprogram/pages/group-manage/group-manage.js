@@ -14,7 +14,8 @@ Page({
     intro: "",
     rules: "",
     joinMode: "APPROVAL",
-    loading: true
+    loading: true,
+    submitting: false
   },
 
   onLoad: function (options) {
@@ -94,12 +95,14 @@ Page({
   },
 
   save: function () {
+    if (this.data.submitting) return;
     var that = this;
     var category = this.data.categories[this.data.categoryIndex];
     if (!category) {
       wx.showToast({ title: "请选择分类", icon: "none" });
       return;
     }
+    this.setData({ submitting: true });
     api
       .groupUpdate({
         id: this.data.id,
@@ -116,24 +119,38 @@ Page({
       })
       .catch(function (error) {
         wx.showToast({ title: (error && error.message) || "保存失败", icon: "none" });
+      })
+      .then(function () {
+        that.setData({ submitting: false });
       });
   },
 
   memberAction: function (event) {
     var that = this;
     var dataset = event.currentTarget.dataset;
+    var action = dataset.action;
     var labels = {
       APPROVE: "通过加入申请",
       REMOVE: "移出圈子",
       MUTE: "禁言",
       BAN: "封禁"
     };
-    wx.showModal({
-      title: labels[dataset.action] + "？",
+    var contents = {
+      REMOVE: "移出后该成员将不再是圈子成员，需重新申请加入；确定移出吗？",
+      MUTE: "禁言后该成员将无法在圈子内发帖；确定禁言吗？",
+      BAN: "封禁后该成员将无法再次加入圈子，也无法在圈子内发帖；确定封禁吗？"
+    };
+    var confirmTexts = {
+      REMOVE: "确认移出",
+      MUTE: "确认禁言",
+      BAN: "确认封禁"
+    };
+    var options = {
+      title: labels[action] + "？",
       success: function (res) {
         if (!res.confirm) return;
         api
-          .groupMemberAction(that.data.id, Number(dataset.userid), dataset.action)
+          .groupMemberAction(that.data.id, Number(dataset.userid), action)
           .then(function () {
             wx.showToast({ title: "已处理", icon: "none" });
             that.load();
@@ -142,6 +159,12 @@ Page({
             wx.showToast({ title: (error && error.message) || "操作失败", icon: "none" });
           });
       }
-    });
+    };
+    if (contents[action]) {
+      options.content = contents[action];
+      options.confirmText = confirmTexts[action];
+      options.confirmColor = "#e5484d";
+    }
+    wx.showModal(options);
   }
 });

@@ -1,4 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type {} from '@deepseek-ai/dsh-skill'
@@ -6,6 +7,7 @@ import type {} from '@deepseek-ai/dsh-tools'
 import { createMailWiring, startMailIdle, startMailTimer } from './mail/mail-wiring.ts'
 import { mailTools, registerMailMcpServer, type MailMcpManagerLike } from './mail/tools.ts'
 import { pluginRoot } from './settings.ts'
+import { record, records } from './shared/narrow.ts'
 import { createP2PService } from './p2p/service.ts'
 import type { Ipv6GateLike } from './p2p/ipv6-gate.ts'
 import { MeetingService } from './meeting/service.ts'
@@ -61,6 +63,7 @@ import { createLiveOfficeAdapter } from './daily/office-adapter.ts'
 import { dailyTools } from './daily/tools.ts'
 import { codeTools } from './daily/code/tools.ts'
 import { ReverseMcpService, type ReverseMcpManagerLike } from './daily/code/reverse.ts'
+import { buildRepairPrompt, repairablePluginPackages } from './daily/code/self-heal.ts'
 import type { CodeEnvProvider, CodeExecutor } from './daily/code/service.ts'
 import { flowchartTools } from './daily/flowchart/tools.ts'
 import { mindmapTools } from './daily/mindmap/tools.ts'
@@ -119,6 +122,36 @@ interface ShellExecutionLike {
   readOutput(): { delta?: string }
   result(): Promise<{ exitCode: number | null }>
   kill(): boolean
+}
+
+/** api-link 修复请求通道的最小入参面。 */
+type FixRequesterLike = (input: { module: string; content: string; detail?: string }) => Promise<{ ok: boolean; message: string }>
+
+/**
+ * 取一个活动 Agent 的 followup 入口：优先正在运行的，否则取最近有事件的活动 Agent。
+ * 宿主 `agents` 注册表只提供 `get(id)` 与 `list()`，没有「当前会话」概念，这里按运行/活跃度推断。
+ * @returns 发送 followup 的回调；没有活动 Agent 时为 undefined。
+ */
+function currentAgentFollowup (ctx: Context): ((message: unknown) => void) | undefined {
+  const agents = record(ctx.get('agents'))
+  const listed = typeof agents.list === 'function'
+    ? (agents.list as () => unknown).call(agents)
+    : []
+  const live = records(listed).filter(agent => typeof record(agent).followup === 'function')
+  if (live.length === 0) return undefined
+  const activityAt = (agent: Record<string, unknown>): number => {
+    const session = record(agent.session)
+    const snapshot = typeof session.snapshotEvents === 'function'
+      ? (session.snapshotEvents as () => unknown).call(session)
+      : []
+    const events = records(snapshot)
+    const last = events.length > 0 ? events[events.length - 1] : undefined
+    return Number(last?.time) || 0
+  }
+  const chosen = live.find(agent => agent.status === 'running')
+    ?? live.reduce((latest, agent) => activityAt(agent) > activityAt(latest) ? agent : latest, live[0] ?? {})
+  const followup = record(chosen).followup as (message: unknown) => void
+  return (message) => { followup.call(chosen, message) }
 }
 
 /** 把宿主 shell 执行器包成编程卡片用的长进程执行器；输出按增量回传，停止由卡片控制。 */
@@ -357,6 +390,32 @@ export async function apply(ctx: Context): Promise<void> {
   for (const definition of codeTools(daily.code)) {
     ctx.effect(() => ctx.tools.register(definition))
   }
+  // 自愈：把 api-link 的修复请求接到当前编程卡片的诊断 + Agent 修复提示词。
+  ctx.inject(['awbotdshLink'], (scope) => {
+    const link = scope.get('awbotdshLink') as { setFixRequester?: (fn: FixRequesterLike | undefined) => void } | undefined
+    const setFixRequester = link?.setFixRequester
+    if (typeof setFixRequester !== 'function') return
+    scope.effect(() => {
+      setFixRequester.call(link, async (input) => {
+        try {
+          const diagnosis = await daily.code.selfHeal.diagnose({
+            module: input.module,
+            error: input.content,
+            ...(input.detail ? { detail: input.detail } : {}),
+          })
+          const pluginPackages = await repairablePluginPackages()
+          const prompt = buildRepairPrompt(input, diagnosis.summary, pluginPackages)
+          const followup = currentAgentFollowup(ctx)
+          if (!followup) return { ok: false, message: '当前没有活动的 Agent 会话，修复任务已生成但未发送' }
+          followup(createUserMessage({ content: [{ type: 'text', text: prompt }], source: { kind: 'user' } }))
+          return { ok: true, message: '已把修复任务发送给当前 Agent' }
+        } catch (error) {
+          return { ok: false, message: '发送修复任务失败：' + (error instanceof Error ? error.message : String(error)) }
+        }
+      })
+      return () => { setFixRequester.call(link, undefined) }
+    }, 'awbotdsh-intelligent-ecosystem: 自愈修复通道')
+  })
   for (const definition of uiUxTools()) {
     ctx.effect(() => ctx.tools.register(definition))
   }
@@ -487,6 +546,7 @@ export async function apply(ctx: Context): Promise<void> {
       return env?.ipv6Gate ? await env.ipv6Gate(false) : null
     },
     ipv4Available: () => Promise.resolve(true),
+    ensureNetwork: async () => { if (bigdata) await bigdata.ensureNetwork() },
     logger: { warn: (message) => { ctx.logger.warn(message) } },
   })
   ctx.effect(() => ctx.provide('awbotdshP2P', p2p))

@@ -7,8 +7,9 @@ import { join } from 'node:path'
 import type { LlmRunner } from '../llm.ts'
 import { pluginRoot } from '../settings.ts'
 import { JsonDatabase } from '../shared/json-database.ts'
+import { BidReviewer, bidMarkdown, exportBidReview, safeExportName } from './bid-review-service.ts'
 import { buildDocx, paragraphsFromMarkdown } from './docx.ts'
-import type { BidProject, BidSection } from './types.ts'
+import type { BidIssue, BidProject, BidSection } from './types.ts'
 
 interface BidDb {
   version: 1
@@ -101,9 +102,47 @@ function normalizeProject(raw: unknown): BidProject | null {
     outlineSource: row.outlineSource === 'extracted' || row.outlineSource === 'generated' ? row.outlineSource : '',
     outlineConfirmed: row.outlineConfirmed === true,
     sections: Array.isArray(row.sections) ? row.sections.map(normalizeSection).filter((item): item is BidSection => Boolean(item)) : [],
+    review: normalizeReviewResult(row.review),
     model: typeof row.model === 'string' ? row.model : '',
     createdAt: typeof row.createdAt === 'string' ? row.createdAt : '',
     updatedAt: typeof row.updatedAt === 'string' ? row.updatedAt : '',
+  }
+}
+
+function normalizeReviewResult(raw: unknown): BidProject['review'] {
+  if (!raw || typeof raw !== 'object') return null
+  const row = raw as Record<string, unknown>
+  const rank: Record<BidIssue['severity'], number> = { 致命: 0, 严重: 1, 提示: 2 }
+  const issues = Array.isArray(row.issues)
+    ? row.issues.map((item): BidIssue => {
+      const issue = item && typeof item === 'object' ? item as Record<string, unknown> : {}
+      const severity: BidIssue['severity'] = issue.severity === '致命' || issue.severity === '提示' ? issue.severity : '严重'
+      return {
+        kind: typeof issue.kind === 'string' ? issue.kind : '合规',
+        severity,
+        location: typeof issue.location === 'string' ? issue.location : '',
+        detail: typeof issue.detail === 'string' ? issue.detail : '',
+        suggestion: typeof issue.suggestion === 'string' ? issue.suggestion : '',
+      }
+    }).filter(item => item.detail)
+    : []
+  issues.sort((a, b) => rank[a.severity] - rank[b.severity])
+  const dimensions = Array.isArray(row.dimensions)
+    ? row.dimensions.map((item) => {
+      const dim = item && typeof item === 'object' ? item as Record<string, unknown> : {}
+      return { name: typeof dim.name === 'string' ? dim.name : '', score: Math.round(Number(dim.score) || 0), note: typeof dim.note === 'string' ? dim.note : '' }
+    }).filter(item => item.name)
+    : []
+  const conclusion = typeof row.conclusion === 'string' ? row.conclusion : ''
+  const numericScore = Number(row.score)
+  const hasScore = row.score !== undefined && row.score !== null && row.score !== '' && Number.isFinite(numericScore)
+  if (!hasScore && !dimensions.length && !issues.length && !conclusion.trim()) return null
+  return {
+    score: Math.min(100, Math.max(0, Math.round(Number(row.score) || 0))),
+    dimensions,
+    issues,
+    conclusion,
+    createdAt: typeof row.createdAt === 'string' ? row.createdAt : '',
   }
 }
 
@@ -117,8 +156,10 @@ export interface BidDeps {
 
 export class BidService {
   private readonly db: JsonDatabase<BidDb>
+  private readonly reviewer: BidReviewer
 
   constructor(private readonly deps: BidDeps, file: string = bidFile()) {
+    this.reviewer = new BidReviewer({ llm: deps.llm })
     this.db = new JsonDatabase<BidDb>({
       file,
       label: '标书项目库',
@@ -140,12 +181,13 @@ export class BidService {
     await this.db.persist(db)
   }
 
-  list(): Array<Omit<BidProject, 'tenderText' | 'sections'> & { sectionCount: number; doneCount: number }> {
+  list(): Array<Omit<BidProject, 'tenderText' | 'sections'> & { sectionCount: number; doneCount: number; reviewScore: number | null }> {
     return this.db.get().projects
       .map(({ tenderText: _text, sections, ...rest }) => ({
         ...rest,
         sectionCount: sections.length,
         doneCount: sections.filter(section => section.status === 'done').length,
+        reviewScore: rest.review ? rest.review.score : null,
       }))
       .sort((a, b) => b.id - a.id)
   }
@@ -156,24 +198,26 @@ export class BidService {
     return structuredClone(found)
   }
 
-  /** 新建项目：只存招标原文与字数目标；大纲随后单独生成。 */
-  create(input: { title?: unknown; tenderText?: unknown; targetMin?: unknown; targetMax?: unknown }): Promise<BidProject> {
+  /** 新建项目：存招标原文与字数目标；可附带已解析的招标要点，避免重复解析。 */
+  create(input: { title?: unknown; tenderText?: unknown; targetMin?: unknown; targetMax?: unknown; requirements?: unknown }): Promise<BidProject> {
     const tenderText = typeof input.tenderText === 'string' ? input.tenderText.slice(0, 400_000) : ''
     if (!tenderText.trim()) throw new Error('请先粘贴或导入招标文件原文')
     const targetMin = Math.max(0, Math.floor(Number(input.targetMin) || 0))
     const targetMax = Math.max(targetMin, Math.floor(Number(input.targetMax) || 0))
+    const requirements = typeof input.requirements === 'string' ? input.requirements.trim().slice(0, 8000) : ''
     return this.db.mutate((db) => {
       const now = new Date().toISOString()
       const project: BidProject = {
         id: db.nextId++,
         title: typeof input.title === 'string' && input.title.trim() ? input.title.trim().slice(0, 200) : `标书项目 ${db.nextId - 1}`,
         tenderText,
-        requirements: '',
+        requirements,
         targetMin,
         targetMax,
         outlineSource: '',
         outlineConfirmed: false,
         sections: [],
+        review: null,
         model: '',
         createdAt: now,
         updatedAt: now,
@@ -375,21 +419,36 @@ export class BidService {
     return { project: this.get(id), failures }
   }
 
+  /**
+   * 质量审查：对照招标文件检查合规、查重、核对与一致性，结果回写到项目的 review。
+   * 审查不改动章节正文；失败时保留上一次的审查结果。
+   */
+  async review(id: number, signal?: AbortSignal): Promise<BidProject> {
+    const project = this.get(id)
+    const result = await this.reviewer.review(project, signal)
+    const model = (() => {
+      try { return `${this.deps.llm.selection().provider}/${this.deps.llm.selection().model}` } catch { return '' }
+    })()
+    return this.db.mutate((db) => {
+      const target = db.projects.find(item => item.id === id)
+      if (!target) throw new Error(`标书项目 #${id} 不存在`)
+      target.review = result
+      if (model) target.model = model
+      target.updatedAt = new Date().toISOString()
+      return structuredClone(target)
+    })
+  }
+
+  /** 导出审查报告：Markdown 或 Word。 */
+  exportReview(id: number, format: string): { filename: string; type: string; body: string | Uint8Array } {
+    return exportBidReview(this.get(id), format)
+  }
+
   /** 合并导出：Markdown 全文，或 Word（最小 DOCX）。 */
   export(id: number, format: string): { filename: string; type: string; body: string | Uint8Array } {
     const project = this.get(id)
-    const markdown = [
-      `# ${project.title}`,
-      project.requirements ? `> 招标要点：${project.requirements.replace(/\n/g, ' ').slice(0, 500)}` : '',
-      '',
-      ...project.sections.map(section => [
-        `${'#'.repeat(Math.min(6, section.level + 1))} ${section.title}`,
-        '',
-        section.content || '（本章尚未生成）',
-        '',
-      ].join('\n')),
-    ].filter(part => part !== '').join('\n')
-    const safe = project.title.replace(/[\\/:*?"<>|]/g, '_')
+    const markdown = bidMarkdown(project)
+    const safe = safeExportName(project.title)
     if (format === 'word' || format === 'docx') {
       return {
         filename: `${safe}.docx`,

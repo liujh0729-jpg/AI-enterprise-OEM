@@ -19,16 +19,18 @@ export function createOverviewModule (): HubModule {
   return {
     name: 'overview',
     actions: ['overview'],
-    read: async (deps, action) => {
+    read: async (deps, action, query) => {
       if (action !== 'overview') throw new Error('接口不存在')
-      return overview(deps)
+      const platform = (query?.get('platform') ?? '').trim()
+      return overview(deps, platform && platform !== 'all' ? platform : '')
     },
   }
 }
 
-function overview (deps: HubDeps): Record<string, unknown> {
+function overview (deps: HubDeps, platform = ''): Record<string, unknown> {
   const db = deps.store.snapshot()
-  const platforms = HUB_PLATFORMS.map((key) => {
+  const active = <T extends { platform: string }>(rows: T[]): T[] => platform ? rows.filter(item => item.platform === platform) : rows
+  const platforms = HUB_PLATFORMS.filter(key => !platform || key === platform).map((key) => {
     const accounts = db.accounts.filter(item => item.platform === key)
     const works = db.works.filter(item => item.platform === key)
     return {
@@ -44,20 +46,26 @@ function overview (deps: HubDeps): Record<string, unknown> {
       running: db.queueTasks.filter(item => item.platform === key && item.status === 'RUNNING').length,
     }
   })
-  const accounts = db.accounts
+  const accounts = active(db.accounts)
+  const works = active(db.works)
+  const monitors = active(db.monitors)
+  const queueTasks = active(db.queueTasks)
+  const dmThreads = active(db.dmThreads)
+  const publishes = active(db.publishes)
   return {
+    platform,
     online: accounts.filter(item => item.status === 'ACTIVE').length,
     totalAccounts: accounts.length,
     fans: accounts.reduce((sum, item) => sum + item.followers, 0),
     fansDelta: accounts.reduce((sum, item) => sum + (item.followers - item.prevFollowers), 0),
-    published: db.publishes.filter(item => item.status === 'DONE').length,
-    captured: db.works.length,
-    downloaded: db.works.filter(item => item.downloadStatus === 'DONE').length,
-    todayCaptured: db.works.filter(item => item.capturedAt.slice(0, 10) === new Date().toISOString().slice(0, 10)).length,
-    runningMonitors: db.monitors.filter(item => item.status === 'RUNNING').length,
+    published: publishes.filter(item => item.status === 'DONE').length,
+    captured: works.length,
+    downloaded: works.filter(item => item.downloadStatus === 'DONE').length,
+    todayCaptured: works.filter(item => item.capturedAt.slice(0, 10) === new Date().toISOString().slice(0, 10)).length,
+    runningMonitors: monitors.filter(item => item.status === 'RUNNING').length,
     comments: db.counters.comments || 0,
-    activeTasks: db.queueTasks.filter(item => item.status === 'RUNNING' || item.status === 'WAITING').length,
-    unreadDm: db.dmThreads.reduce((sum, item) => sum + item.unread, 0),
+    activeTasks: queueTasks.filter(item => item.status === 'RUNNING' || item.status === 'WAITING').length,
+    unreadDm: dmThreads.reduce((sum, item) => sum + item.unread, 0),
     platforms,
   }
 }

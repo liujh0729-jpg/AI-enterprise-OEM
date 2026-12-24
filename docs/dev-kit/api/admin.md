@@ -29,6 +29,7 @@
 | `AdminAp_seed` | POST | `/enterprise/admin/api-plaza/seed` | SEED | 写 | admin(平台管理员) |  |  |  | data |
 | `AdminAp_upstreams` | GET | `/enterprise/admin/api-plaza/upstreams` | UPSTREAMS | 读 | admin(平台管理员) |  |  |  | data |
 | `AdminAp_usageList` | GET | `/enterprise/admin/api-plaza/usage` | 用量列表 | 读 | admin(平台管理员) |  | page, pageSize, source, platform, operation, settleState, from, to, userId |  | data |
+| `AdminAppIssue_page` | GET | `/enterprise/admin/app-issues` | 查看问题反馈列表 | 读 | admin(平台管理员) |  | category, page, pageSize, keyword |  | data |
 | `BrandMallAdmin_expressList` | GET | `/enterprise/admin/brand-mall/express/list` | EXPRESS列表 | 读 | admin(平台管理员) |  |  |  | data |
 | `BrandMallAdmin_removeExpress` | POST | `/enterprise/admin/brand-mall/express/remove` | 删除EXPRESS | 写 | admin(平台管理员) |  |  | id | data |
 | `BrandMallAdmin_saveExpress` | POST | `/enterprise/admin/brand-mall/express/save` | 保存EXPRESS | 写 | admin(平台管理员) |  |  | shopId, id, name, code, phone, enabled, sortOrder | data |

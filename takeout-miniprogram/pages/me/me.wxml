@@ -8,7 +8,12 @@
       <view class="nickname">{{profile.nickname || '微信顾客'}}</view>
       <view class="phone">{{profile.phone || '未绑定手机号'}}</view>
     </view>
-    <view wx:if="{{!logged}}" class="login-btn" bindtap="retryLogin">登录</view>
+    <view wx:if="{{!logged && !loading && !error}}" class="login-btn" bindtap="retryLogin">登录</view>
+  </view>
+
+  <view wx:if="{{error}}" class="card" style="margin-top: 20rpx; text-align: center;">
+    <view class="muted">{{error}}</view>
+    <view class="btn btn-primary" style="margin-top: 24rpx;" bindtap="load">重试</view>
   </view>
 
   <view class="stats">

@@ -18,7 +18,7 @@
         <text class="tag {{item.rank <= 3 ? 'gold' : ''}}" style="min-width:52rpx;text-align:center;">{{item.rank}}</text>
         <text class="strong" style="margin-left:14rpx;">{{item.nickname}}</text>
       </view>
-      <view class="strong" style="color:#0f9b80;">{{item.bestScore}} 分</view>
+      <view class="strong" style="color:var(--brand-text, #0f9b80);">{{item.bestScore}} 分</view>
     </view>
     <view class="muted" style="margin-top:8rpx;">
       最短用时 {{item.duration}} · 共 {{item.attempts}} 次

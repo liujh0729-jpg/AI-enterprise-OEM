@@ -147,6 +147,12 @@ export interface PptAnimation {
 export interface PptMaster {
   background?: string
   accentColor?: string
+  /** 主题主色（覆盖风格 primary）。 */
+  primaryColor?: string
+  /** 主题辅色（覆盖风格 secondary）。 */
+  secondaryColor?: string
+  /** 正文色（覆盖风格 text）。 */
+  textColor?: string
   headingFont?: string
   bodyFont?: string
   footer?: string
@@ -633,6 +639,9 @@ export function buildPptx(slides: PptExportSlide[], style: PptStyle, options?: {
         ...style.colors,
         ...(master.background ? { background: master.background } : {}),
         ...(master.accentColor ? { accent: master.accentColor } : {}),
+        ...(master.primaryColor ? { primary: master.primaryColor } : {}),
+        ...(master.secondaryColor ? { secondary: master.secondaryColor } : {}),
+        ...(master.textColor ? { text: master.textColor } : {}),
       },
       fonts: {
         heading: master.headingFont || style.fonts.heading,

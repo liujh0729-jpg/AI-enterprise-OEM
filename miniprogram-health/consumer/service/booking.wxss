@@ -42,14 +42,14 @@
   margin-right: 16rpx;
   padding: 16rpx;
   box-sizing: border-box;
-  border: 2rpx solid #f0f1f5;
+  border: 2rpx solid var(--border-subtle, #f0f1f5);
   border-radius: 12rpx;
   vertical-align: top;
 }
 
 .practitioner-on {
-  border-color: #1a73e8;
-  background: #f5f9ff;
+  border-color: var(--brand-text, #1a73e8);
+  background: var(--brand-soft, #f5f9ff);
 }
 
 .avatar-sm {
@@ -57,7 +57,7 @@
   height: 72rpx;
   margin-right: 12rpx;
   border-radius: 50%;
-  background: #f0f1f5;
+  background: var(--bg-subtle, #f0f1f5);
 }
 
 .practitioner-body {
@@ -72,7 +72,7 @@
 
 .practitioner-price {
   margin-top: 4rpx;
-  color: #f5413d;
+  color: var(--danger-text, #e5484d);
   font-size: 24rpx;
 }
 
@@ -86,14 +86,14 @@
   margin-right: 12rpx;
   padding: 16rpx 8rpx;
   border-radius: 12rpx;
-  background: #f7f8fa;
+  background: var(--bg-input, #f7f8fa);
   text-align: center;
   vertical-align: top;
 }
 
 .day-on {
-  background: #eef3ff;
-  box-shadow: inset 0 0 0 2rpx #1a73e8;
+  background: var(--brand-soft, #eef3ff);
+  box-shadow: inset 0 0 0 2rpx var(--brand, #1a73e8);
 }
 
 .day-off {
@@ -107,7 +107,7 @@
 
 .day-sub {
   margin-top: 4rpx;
-  color: #8a8f99;
+  color: var(--text-tertiary, #8a8f99);
   font-size: 20rpx;
 }
 
@@ -122,7 +122,7 @@
   margin: 0 3.5% 12rpx 0;
   padding: 14rpx 8rpx;
   box-sizing: border-box;
-  border: 2rpx solid #f0f1f5;
+  border: 2rpx solid var(--border-subtle, #f0f1f5);
   border-radius: 10rpx;
   text-align: center;
 }
@@ -132,8 +132,8 @@
 }
 
 .slot-on {
-  border-color: #1a73e8;
-  background: #f5f9ff;
+  border-color: var(--brand-text, #1a73e8);
+  background: var(--brand-soft, #f5f9ff);
 }
 
 .slot-time {
@@ -143,7 +143,7 @@
 
 .slot-sub {
   margin-top: 4rpx;
-  color: #8a8f99;
+  color: var(--text-tertiary, #8a8f99);
   font-size: 20rpx;
   overflow: hidden;
   white-space: nowrap;
@@ -153,7 +153,7 @@
 .empty-mini {
   padding: 24rpx 0;
   text-align: center;
-  color: #8a8f99;
+  color: var(--text-tertiary, #8a8f99);
   font-size: 24rpx;
 }
 
@@ -162,7 +162,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 10rpx 0;
-  color: #5c6068;
+  color: var(--text-secondary, #5c6068);
   font-size: 26rpx;
 }
 
@@ -172,7 +172,7 @@
 
 .bar-label {
   margin-right: 8rpx;
-  color: #8a8f99;
+  color: var(--text-tertiary, #8a8f99);
   font-size: 24rpx;
 }
 

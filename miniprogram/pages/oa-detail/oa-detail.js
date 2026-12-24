@@ -99,7 +99,10 @@ Page({
     action()
       .then(() => {
         wx.hideLoading();
-        wx.showToast({ title: successTitle, icon: "success" });
+        wx.showToast({
+          title: successTitle,
+          icon: successTitle === "已通过" ? "success" : "none",
+        });
         setTimeout(() => wx.navigateBack(), 700);
       })
       .catch((error) => {

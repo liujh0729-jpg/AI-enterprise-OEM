@@ -11,6 +11,7 @@ const PLATFORM_DM_HOME: Record<string, string> = {
   douyin: 'https://www.douyin.com',
   xhs: 'https://www.xiaohongshu.com',
   bilibili: 'https://message.bilibili.com',
+  tiktok: 'https://www.tiktok.com/messages',
   instagram: 'https://www.instagram.com/direct/inbox/',
   twitter: 'https://x.com/messages',
   facebook: 'https://www.facebook.com/messages',

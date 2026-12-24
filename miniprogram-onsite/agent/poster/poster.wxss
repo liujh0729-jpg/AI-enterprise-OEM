@@ -7,7 +7,7 @@
   width: 640rpx;
   margin: 0 auto;
   border-radius: 16rpx;
-  box-shadow: 0 8rpx 32rpx rgba(31, 35, 41, 0.16);
+  box-shadow: 0 8rpx 32rpx var(--shadow-strong, rgba(31, 35, 41, 0.16));
 }
 
 .tip {
@@ -29,28 +29,28 @@
 }
 
 .btn.ghost {
-  background: #fff;
-  border: 1rpx solid #d9dde5;
-  color: #1f2329;
+  background: var(--bg-card, #fff);
+  border: 1rpx solid var(--border, #d9dde5);
+  color: var(--text-primary, #1f2329);
 }
 
 .btn.primary {
-  background: #3370ff;
-  color: #fff;
+  background: var(--brand, #3370ff);
+  color: var(--text-inverse, #fff);
 }
 
 .loading {
   padding: 120rpx 24rpx;
   text-align: center;
-  color: #8a8f99;
+  color: var(--text-muted, #8a8f99);
 }
 
 .error {
   margin: 24rpx;
   padding: 20rpx 24rpx;
   border-radius: 12rpx;
-  background: #fff1f0;
-  color: #cf1322;
+  background: var(--danger-soft, #fff1f0);
+  color: var(--danger, #e5484d);
   line-height: 1.6;
 }
 

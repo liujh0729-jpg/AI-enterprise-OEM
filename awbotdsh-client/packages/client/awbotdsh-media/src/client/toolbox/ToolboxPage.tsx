@@ -232,6 +232,11 @@ export function ToolboxPage({ t, locale, initialProjectId, category = 'video', o
   const [lastMemberByGroup, setLastMemberByGroup] = useState<Record<string, string>>({})
   const [values, setValues] = useState<Record<string, Record<string, unknown>>>({})
   const [uploading, setUploading] = useState<Record<string, boolean>>({})
+  const [dragOver, setDragOver] = useState<Record<string, boolean>>({})
+  /** 正在请求取消的任务 id：按钮立即禁用并显示“取消中…”，避免重复请求。 */
+  const [cancelling, setCancelling] = useState<string[]>([])
+  /** 批量上传进度：字段 → 已完成/总数。 */
+  const [uploadProgress, setUploadProgress] = useState<Record<string, { done: number; total: number } | undefined>>({})
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [refreshKey, setRefreshKey] = useState(0)
@@ -434,13 +439,16 @@ export function ToolboxPage({ t, locale, initialProjectId, category = 'video', o
     const copied = await copyText(text)
     flash(id, copied ? t('toolbox.copied') : t('toolbox.copyFailed'))
   }
-  const upload = async (field: ToolField, files: FileList | null): Promise<void> => {
+  const upload = async (field: ToolField, files: FileList | readonly File[] | null): Promise<void> => {
     if (files === null || files.length === 0 || !projectId) return
+    const batch = Array.from(files).slice(0, field.maxFiles ?? (field.multiple ? 60 : 1))
     setUploading(current => ({ ...current, [field.key]: true }))
     setError('')
     try {
       const uploaded: UploadedFile[] = []
-      for (const file of Array.from(files).slice(0, field.maxFiles ?? (field.multiple ? 60 : 1))) {
+      for (const [index, file] of batch.entries()) {
+        // 批量上传逐个进行：进度写进占位文案，大文件时用户知道还在动。
+        setUploadProgress(current => ({ ...current, [field.key]: { done: index, total: batch.length } }))
         uploaded.push(await uploadToolFile(projectId, file, file.name))
       }
       const previous = field.multiple && Array.isArray(effective(field)) ? effective(field) as UploadedFile[] : []
@@ -449,6 +457,7 @@ export function ToolboxPage({ t, locale, initialProjectId, category = 'video', o
       setError(failure instanceof Error ? failure.message : String(failure))
     } finally {
       setUploading(current => ({ ...current, [field.key]: false }))
+      setUploadProgress(current => ({ ...current, [field.key]: undefined }))
     }
   }
 
@@ -501,11 +510,15 @@ export function ToolboxPage({ t, locale, initialProjectId, category = 'video', o
   }
 
   const cancel = async (id: string): Promise<void> => {
+    if (cancelling.includes(id)) return
+    setCancelling(current => [...current, id])
     try {
       await cancelTool(id)
       refreshTasks()
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure))
+    } finally {
+      setCancelling(current => current.filter(item => item !== id))
     }
   }
 
@@ -541,6 +554,8 @@ export function ToolboxPage({ t, locale, initialProjectId, category = 'video', o
   }
 
   const visibleTasks = taskScope === 'current' ? tasks.filter(task => task.kind === activeKind) : tasks
+  // 同一工具已有进行中的任务时不再允许重复提交：重复提交只会产生重复产物与费用。
+  const runningKind = tasks.some(task => (task.status === 'queued' || task.status === 'running') && task.kind === activeKind)
   const activeItem = active === undefined ? undefined : itemsByKind.get(active.kind)
   const activeAvailability = activeItem?.availability ?? 'ready'
 
@@ -562,11 +577,12 @@ export function ToolboxPage({ t, locale, initialProjectId, category = 'video', o
         <button type="button" className={styles.ghost} aria-label={t('toolbox.refresh')} onClick={() =>{  setRefreshKey(value => value + 1); refreshTasks() }}>{t('toolbox.refresh')}</button>
         <button
           type="button"
-          className={`${styles.ghost} ${desktopApps ? styles.navActive : ''}`}
+          className={desktopApps ? `${styles.ghost} ${styles.navActive}` : styles.ghost}
           aria-pressed={desktopApps}
+          title={locale.toLowerCase().startsWith('zh') ? '查看可被 Agent 操作的桌面软件（ComfyUI、OBS 等）' : 'See the desktop apps an agent can operate (ComfyUI, OBS, …)'}
           onClick={() =>{  setDesktopApps(value => !value) }}
         >
-          {desktopAppsLabel}
+          {desktopApps ? `← ${desktopAppsLabel}` : desktopAppsLabel}
         </button>
         {aiAgent === undefined ? null : <div className={agentStyles.headerSlot}>{aiAgent.aiAgentButton('media-tools')}</div>}
       </header>
@@ -811,12 +827,36 @@ export function ToolboxPage({ t, locale, initialProjectId, category = 'video', o
                         )
                       } else if (field.type === 'upload') {
                         const files = Array.isArray(value) ? value as UploadedFile[] : []
+                        const accept = acceptAttr(field.accept)
+                        // 拖入的文件按扩展名/类型过滤：不接受的文件直接忽略，并说明原因。
+                        const onDrop = (event: React.DragEvent): void => {
+                          event.preventDefault()
+                          setDragOver(current => ({ ...current, [field.key]: false }))
+                          const dropped = Array.from(event.dataTransfer.files)
+                          const accepted = dropped.filter(file => accept === '' || accept.split(',').some(rule => {
+                            const trimmed = rule.trim()
+                            return trimmed.endsWith('/*') ? file.type.startsWith(trimmed.slice(0, -1)) : file.type === trimmed
+                          }))
+                          if (accepted.length === 0 && dropped.length > 0) {
+                            setError(t('toolbox.dropRejected'))
+                            return
+                          }
+                          void upload(field, accepted)
+                        }
                         control = (
-                          <div className={styles.upload}>
+                          <div
+                            className={`${styles.upload} ${dragOver[field.key] ? styles.dragOver : ''}`}
+                            onDragOver={(event) => { event.preventDefault(); setDragOver(current => current[field.key] ? current : { ...current, [field.key]: true }) }}
+                            onDragLeave={() => { setDragOver(current => ({ ...current, [field.key]: false })) }}
+                            onDrop={onDrop}
+                          >
                             <label className={styles.uploadButton}>
-                              {uploading[field.key] ? t('toolbox.uploading') : t('toolbox.chooseFile')}
-                              <input type="file" accept={acceptAttr(field.accept)} multiple={field.multiple} aria-label={localized(field.label, locale)} onChange={(event) => { void upload(field, event.target.files); event.target.value = '' }} />
+                              {uploading[field.key]
+                                ? (uploadProgress[field.key] === undefined ? t('toolbox.uploading') : `${t('toolbox.uploading')} ${uploadProgress[field.key]?.done ?? 0}/${uploadProgress[field.key]?.total ?? 0}`)
+                                : t('toolbox.chooseFile')}
+                              <input type="file" accept={accept} multiple={field.multiple} aria-label={localized(field.label, locale)} onChange={(event) => { void upload(field, event.target.files); event.target.value = '' }} />
                             </label>
+                            <span className={styles.dropHint}>{t('toolbox.dropHint')}</span>
                             <div className={styles.files}>
                               {files.map((file, fileIndex) => (
                                 <span key={`${file.relative}-${fileIndex}`} className={styles.file}>
@@ -843,8 +883,8 @@ export function ToolboxPage({ t, locale, initialProjectId, category = 'video', o
                   </div>
 
                   <div className={styles.actions}>
-                    <button type="button" className={styles.primary} disabled={busy || !active.available || !projectId} onClick={() => { void submit() }}>
-                      {busy ? '…' : t('toolbox.submit')}
+                    <button type="button" className={styles.primary} disabled={busy || runningKind || !active.available || !projectId} title={runningKind ? t('toolbox.submitRunning') : undefined} onClick={() => { void submit() }}>
+                      {busy ? '…' : runningKind ? t('toolbox.submitRunning') : t('toolbox.submit')}
                     </button>
                     <button type="button" className={styles.ghost} onClick={reset}>{t('toolbox.reset')}</button>
                   </div>
@@ -906,7 +946,7 @@ export function ToolboxPage({ t, locale, initialProjectId, category = 'video', o
                             {t('toolbox.copyParams')}
                           </button>
                           {running && (
-                            <button type="button" className={styles.ghost} aria-label={`${t('toolbox.cancel')}：${title}`} onClick={() => { void cancel(task.id) }}>{t('toolbox.cancel')}</button>
+                            <button type="button" className={styles.ghost} disabled={cancelling.includes(task.id)} aria-busy={cancelling.includes(task.id)} aria-label={`${t('toolbox.cancel')}：${title}`} onClick={() => { void cancel(task.id) }}>{cancelling.includes(task.id) ? t('toolbox.cancelling') : t('toolbox.cancel')}</button>
                           )}
                           {task.result !== undefined && (
                             <button type="button" className={styles.ghost} aria-expanded={open} onClick={() =>{  toggleResult(task.id) }}>

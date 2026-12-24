@@ -27,7 +27,10 @@ Page({
   },
 
   load() {
-    if (!this.data.orderNo) return;
+    if (!this.data.orderNo) {
+      this.setData({ loading: false, error: "缺少订单编号" });
+      return;
+    }
     this.setData({ loading: true, error: "" });
     auth
       .ensureLogin()
@@ -44,6 +47,10 @@ Page({
       .catch((error) => {
         this.setData({ loading: false, error: (error && error.message) || "订单读取失败" });
       });
+  },
+
+  retry() {
+    this.load();
   },
 
   repay() {
@@ -94,7 +101,9 @@ Page({
   cancel() {
     wx.showModal({
       title: "取消订单",
-      content: "确定取消这笔跑腿订单吗？",
+      content: "取消后该单不可恢复；已支付订单请先联系店主确认。",
+      confirmText: "确认取消",
+      confirmColor: "#e5484d",
       success: (result) => {
         if (!result.confirm) return;
         api

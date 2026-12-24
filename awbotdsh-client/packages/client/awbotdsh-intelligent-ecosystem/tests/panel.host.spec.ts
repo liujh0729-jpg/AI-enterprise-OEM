@@ -55,9 +55,9 @@ describe('insight panel', () => {
     await flush()
 
     expect(document.body.textContent).toContain('智慧分析')
-    expect(toolTitles()).toEqual(['热点分析', '趋势分析', '电商情报', 'AI-FDE 实施分析', '企业咨询诊断', '潜客数据挖掘', '资产分析'])
-    // 首页卡片按分区标题分组：内容洞察 / 企业智能 / 资产与金融；大数据卡已迁到应用基础设置的 P2P 设置。
-    expect([...document.querySelectorAll<HTMLElement>('.card-group .group-title')].map(node => node.textContent)).toEqual(['内容洞察', '企业智能', '资产与金融'])
+    expect(toolTitles()).toEqual(['数据采集', '热点分析', '时尚趋势分析', '电商情报', 'AI-FDE 实施分析', '企业咨询诊断', '潜客数据挖掘', '资产分析'])
+    // 首页卡片按分区标题分组：数据、内容、洞察 / 企业智能 / 资产与金融；大数据卡已迁到应用基础设置的 P2P 设置。
+    expect([...document.querySelectorAll<HTMLElement>('.card-group .group-title')].map(node => node.textContent)).toEqual(['数据、内容、洞察', '企业智能', '资产与金融'])
     // 分组标题已承担结构，不再额外渲染「工具」小标题。
     expect([...document.querySelectorAll('.section-title')].some(node => node.textContent === '工具')).toBe(false)
 
@@ -69,7 +69,7 @@ describe('insight panel', () => {
     if (!back) throw new Error('back button missing')
     back.click()
     await flush()
-    expect(toolTitles()).toEqual(['热点分析', '趋势分析', '电商情报', 'AI-FDE 实施分析', '企业咨询诊断', '潜客数据挖掘', '资产分析'])
+    expect(toolTitles()).toEqual(['数据采集', '热点分析', '时尚趋势分析', '电商情报', 'AI-FDE 实施分析', '企业咨询诊断', '潜客数据挖掘', '资产分析'])
 
   })
 
@@ -228,7 +228,7 @@ describe('insight panel', () => {
     await flush()
 
     expect(document.body.textContent).toContain('日常工作')
-    expect(toolTitles()).toEqual(['AI Word/Markdown/HTML/社媒', 'AI PPT', 'AI Excel', 'AI PDF', '多维表格', '全能格式转换', '编程', '原型设计', '思维导图', '流程图', 'AI 邮箱', 'AI 招投标', 'AI 科研'])
+    expect(toolTitles()).toEqual(['AI Word/Markdown/HTML/社媒', 'AI PPT', 'AI Excel', 'AI PDF', '多维表格', '全能格式转换', '编程', '原型设计', '思维导图', '流程图', 'AI 邮箱', '随手记', '演示画布', 'AI 招投标', 'AI 科研'])
     // 工作台即本页根节点，不给「返回工具」按钮。
     expect([...document.querySelectorAll('button')].some(node => node.textContent === '← 返回首页')).toBe(false)
     // 日常工作自带加载节奏，顶部不提供刷新按钮。
@@ -251,10 +251,18 @@ describe('insight panel', () => {
     if (!settingsBack) throw new Error('daily settings back button missing')
     settingsBack.click()
     await flush()
-    expect(toolTitles()).toEqual(['AI Word/Markdown/HTML/社媒', 'AI PPT', 'AI Excel', 'AI PDF', '多维表格', '全能格式转换', '编程', '原型设计', '思维导图', '流程图', 'AI 邮箱', 'AI 招投标', 'AI 科研'])
+    expect(toolTitles()).toEqual(['AI Word/Markdown/HTML/社媒', 'AI PPT', 'AI Excel', 'AI PDF', '多维表格', '全能格式转换', '编程', '原型设计', '思维导图', '流程图', 'AI 邮箱', '随手记', '演示画布', 'AI 招投标', 'AI 科研'])
 
     openTool('AI 招投标')
     await flush()
+    // 工作台先呈现两条递进路径，再从「编标书」路径进入做标书。
+    expect(document.body.textContent).toContain('路径一 · 找商机')
+    expect(document.body.textContent).toContain('路径二 · 编标书')
+    const bidStart = [...document.querySelectorAll('button')].find(node => node.textContent === '去编标')
+    if (!bidStart) throw new Error('AI bidding go-to-bid button missing')
+    bidStart.click()
+    await flush()
+    expect(document.body.textContent).toContain('第 1 步 · 新建招标解析')
     const bidTab = [...document.querySelectorAll('button')].find(node => node.textContent === '做标书')
     if (!bidTab) throw new Error('AI bidding bid tab missing')
     bidTab.click()
@@ -491,24 +499,24 @@ describe('insight panel', () => {
     const locales = await readFile(join(panelDir, 'locales.ts'), 'utf8')
     const views = await readFile(join(panelDir, 'analysis-views.ts'), 'utf8')
     const app = await readFile(join(panelDir, 'app.ts'), 'utf8')
-    let analyses: unknown[] = []
-    let analyzeCalls = 0
-    let release: (() => void) | null = null
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const calls: Array<{ url: string; body: Record<string, unknown> | null }> = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : ''
-      if (url.includes('/fde/analyze')) {
-        analyzeCalls += 1
-        await new Promise<void>((resolve) => { release = resolve as () => void })
-        analyses = [{ id: 7, companyName: '失败制造', industryLabel: '制造', status: 'failed', readinessScore: 0, oneLineDiagnosis: '', error: '模型返回的分析结果不完整', createdAt: '2026-12-10T02:00:00.000Z' }]
-        return { ok: false, status: 500, json: async () => ({ error: '模型返回的分析结果不完整' }) }
-      }
-      if (url.includes('/fde/analyses')) return json(analyses)
+      calls.push({ url, body: typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : null })
+      // 失败记录已在服务端落库（带 error）：刷新历史并留在页面上，用户能看到失败原因。
+      if (url.includes('/fde/analyses')) return json([{ id: 7, companyName: '失败制造', industryLabel: '制造', status: 'failed', readinessScore: 0, oneLineDiagnosis: '', error: '模型返回的分析结果不完整', createdAt: '2026-12-10T02:00:00.000Z' }])
       if (url.includes('/consulting/analyses')) return json([])
       if (url.includes('/api/intelligent-work/state')) {
-        return json({ settings: {}, meta: { analysis: { fdeFields: [], fdeGroups: [], consultingFields: [], consultingGroups: [], frameworks: [], frameworkGroups: [] } } })
+        return json({
+          settings: {},
+          meta: {
+            analysis: { fdeFields: [], fdeGroups: [], consultingFields: [], consultingGroups: [], frameworks: [], frameworkGroups: [] },
+          },
+        })
       }
       return json({})
     }))
+    const post = vi.spyOn(window, 'postMessage').mockImplementation(() => undefined)
     runScript(locales)
     runScript(views)
     runScript(app)
@@ -516,23 +524,52 @@ describe('insight panel', () => {
     openTool('AI-FDE 实施分析')
     await flush()
 
+    // 失败记录仍在历史里，并显示失败原因而不是空白摘要。
+    expect(document.body.textContent).toContain('失败制造')
+    expect(document.body.textContent).toContain('模型返回的分析结果不完整')
+
+    // 与面板 t() 相同的查词逻辑：字典未收录时回退到 key 本身。
+    const dictionary = (window as unknown as { InsightLocales?: { zh?: Record<string, string> } }).InsightLocales?.zh || {}
+    const t = (key: string, vars?: Record<string, string>): string => {
+      let value = dictionary[key] || key
+      Object.keys(vars || {}).forEach((name) => { value = value.split('{' + name + '}').join(String(vars![name])) })
+      return value
+    }
+
     const runButton = (): HTMLButtonElement => {
       const node = [...document.querySelectorAll<HTMLButtonElement>('button')].find(item => item.textContent === '开始分析')
       if (!node) throw new Error('run button missing')
       return node
     }
+    const promptInput = document.getElementById('analysis-prompt') as HTMLTextAreaElement | null
+    if (!promptInput) throw new Error('analysis prompt input missing')
+    promptInput.value = '帮我看看客服场景'
+    promptInput.dispatchEvent(new Event('input'))
+
+    // 「开始分析」不再直接提交，而是打开交给三栏工作台 Agent 的提示词弹窗。
     runButton().click()
     await flush()
-    // 提交中按钮禁用：重复点击不再发请求。
-    expect(runButton().disabled).toBe(true)
-    runButton().click()
+    const modal = document.querySelector('#modal-root .modal')
+    if (!modal) throw new Error('agent handoff modal missing')
+    expect(modal.querySelector('h3')?.textContent).toBe(t('analysis.agentTitle'))
+    const promptTextarea = document.getElementById('analysis-agent-prompt') as HTMLTextAreaElement | null
+    if (!promptTextarea) throw new Error('agent prompt textarea missing')
+    // 预填的提示词包含用户输入，并附带 analysis_fde 工具的提示。
+    expect(promptTextarea.value).toContain('帮我看看客服场景')
+    expect(promptTextarea.value).toContain(t('analysis.agentToolsHint', { tool: 'analysis_fde' }))
+    if (dictionary['analysis.agentToolsHint']?.includes('{tool}')) expect(promptTextarea.value).toContain('analysis_fde')
+    // 打开弹窗不发起分析请求，按钮也不进入提交中禁用态。
+    expect(calls.some(call => call.url.includes('/fde/analyze'))).toBe(false)
+    expect(runButton().disabled).toBe(false)
+
+    // 发送：面板处于顶层窗口（没有宿主 iframe）时只提示无法打开工作台，不通知宿主、不发请求。
+    const send = [...document.querySelectorAll<HTMLButtonElement>('#modal-root .modal button')].find(node => node.textContent === t('analysis.agentSend'))
+    if (!send) throw new Error('agent send button missing')
+    send.click()
     await flush()
-    expect(analyzeCalls).toBe(1)
-    ;(release as (() => void) | null)?.()
-    await flush()
-    // 失败后历史仍在，并显示失败原因而不是空白摘要。
-    expect(document.body.textContent).toContain('失败制造')
-    expect(document.body.textContent).toContain('模型返回的分析结果不完整')
+    expect(document.getElementById('toast-root')?.textContent).toContain(t('analysis.agentNoHost'))
+    expect(calls.some(call => call.url.includes('/fde/analyze'))).toBe(false)
+    expect(post.mock.calls.some(([message]) => Boolean(message && (message as { type?: string }).type === 'awbotdsh-intelligent-work:open-ai-coding'))).toBe(false)
     expect(runButton().disabled).toBe(false)
   })
 
@@ -570,6 +607,179 @@ describe('insight panel', () => {
     expect(document.body.textContent).not.toContain('NaN')
   })
 
+  it('exports the asset result as CSV and moves tabs with the arrow keys', async () => {
+    vi.spyOn(window, 'setInterval').mockReturnValue(0 as never)
+    const panelDir = [resolve(process.cwd(), 'panel'), resolve(process.cwd(), 'packages/client/awbotdsh-intelligent-ecosystem/panel')]
+      .find(candidate => existsSync(join(candidate, 'app.ts')))
+    if (!panelDir) throw new Error('panel directory not found for the panel suite')
+    const locales = await readFile(join(panelDir, 'locales.ts'), 'utf8')
+    const assetViews = await readFile(join(panelDir, 'asset-views.ts'), 'utf8')
+    const app = await readFile(join(panelDir, 'app.ts'), 'utf8')
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : ''
+      if (url.includes('/asset/metrics')) return json({ rows: [{ day: 1, close: 10 }, { day: 2, close: 11 }], note: 'a,b' })
+      return json({})
+    }))
+    // 拦截 Blob 构造，拿到 CSV 文本（下载动作本身在 jsdom 里是空操作）。
+    const blobs: string[] = []
+    const RealBlob = globalThis.Blob
+    vi.stubGlobal('Blob', class extends RealBlob {
+      constructor (parts: BlobPart[], options?: BlobPropertyBag) {
+        super(parts, options)
+        blobs.push(parts.join(''))
+      }
+    })
+    runScript(locales)
+    runScript(assetViews)
+    runScript(app)
+    await flush()
+    openTool('资产分析')
+    await flush()
+    const sample = [...document.querySelectorAll('button')].find(node => node.textContent === '填入示例')
+    if (!sample) throw new Error('load-sample button missing')
+    sample.click()
+    await flush()
+    const compute = [...document.querySelectorAll('button')].find(node => node.textContent === '计算')
+    if (!compute) throw new Error('compute button missing')
+    compute.click()
+    await flush()
+
+    const csv = [...document.querySelectorAll('button')].find(node => node.textContent === '另存 CSV')
+    if (!csv) throw new Error('csv export button missing')
+    csv.click()
+    await flush()
+    // CSV 文本带 BOM 以便 Excel 识别中文；表头取自第一组对象行。
+    expect(blobs.length).toBe(1)
+    expect(blobs[0]).toContain('day,close')
+    expect(blobs[0]).toContain('1,10')
+
+    // 方向键在页签间移动：焦点在「行情与指标」，按 → 切到下一个页签。
+    const firstTab = [...document.querySelectorAll<HTMLElement>('.tabs [role="tab"][data-tab]')].find(node => node.textContent === '行情与指标')
+    if (!firstTab) throw new Error('first tab missing')
+    firstTab.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+    await flush()
+    const activeTab = document.querySelector('.tabs [role="tab"][data-tab][aria-selected="true"]')
+    expect(activeTab?.textContent).toBe('相关性')
+  })
+
+  it('creates a presentation deck and adds a markdown frame from the canvas page', async () => {
+    vi.spyOn(window, 'setInterval').mockReturnValue(0 as never)
+    const panelDir = [resolve(process.cwd(), 'panel'), resolve(process.cwd(), 'packages/client/awbotdsh-intelligent-ecosystem/panel')]
+      .find(candidate => existsSync(join(candidate, 'app.ts')))
+    if (!panelDir) throw new Error('panel directory not found for the panel suite')
+    const locales = await readFile(join(panelDir, 'locales.ts'), 'utf8')
+    const daily = await readFile(join(panelDir, 'daily-views.ts'), 'utf8')
+    const app = await readFile(join(panelDir, 'app.ts'), 'utf8')
+    const calls: Array<{ url: string; body: Record<string, unknown> | null }> = []
+    let decks: Array<Record<string, unknown>> = []
+    let frames: Array<Record<string, unknown>> = []
+    const deck = (): Record<string, unknown> => ({ id: 1, title: '季度汇报', width: 1280, height: 720, background: '#ffffff', frames, createdAt: '', updatedAt: '2026-12-21T09:00:00.000Z' })
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : ''
+      calls.push({ url, body: typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : null })
+      if (url.includes('/daily/presentation/list')) return json(decks)
+      if (url.includes('/daily/presentation/get')) return json(deck())
+      if (url.includes('/daily/presentation/create')) {
+        decks = [{ id: 1, title: '季度汇报', frameCount: 0, updatedAt: '2026-12-21T09:00:00.000Z' }]
+        return json(deck())
+      }
+      if (url.includes('/daily/presentation/frame/add')) {
+        frames = [{ id: 'f1', title: '', source: { kind: 'markdown', markdown: '# 第一页' }, x: 0, y: 0, w: 1280, h: 720, order: 1 }]
+        return json(deck())
+      }
+      if (url.includes('/daily/state')) return json({ sources: [], enabledSources: [], account: { connected: false }, counts: {} })
+      if (url.includes('/daily/account')) return json({ connected: false })
+      return json({})
+    }))
+    window.history.pushState({}, '', '/intelligent-work/daily')
+    runScript(locales)
+    runScript(daily)
+    runScript(app)
+    await flush()
+
+    openTool('演示画布')
+    await flush()
+    expect(document.body.textContent).toContain('还没有演示')
+    const title = document.getElementById('pres-new-title') as HTMLInputElement | null
+    if (!title) throw new Error('presentation title input missing')
+    title.value = '季度汇报'
+    const create = [...document.querySelectorAll('button')].find(node => node.textContent === '新建演示')
+    if (!create) throw new Error('create presentation button missing')
+    create.click()
+    await flush()
+
+    const addFrame = [...document.querySelectorAll('button')].find(node => node.textContent === '添加帧')
+    if (!addFrame) throw new Error('add frame button missing')
+    addFrame.click()
+    await flush()
+    const md = document.getElementById('pf-md') as HTMLTextAreaElement | null
+    if (!md) throw new Error('markdown frame input missing')
+    md.value = '# 第一页'
+    md.dispatchEvent(new Event('input'))
+    const save = [...document.querySelectorAll('button')].find(node => node.textContent === '保存')
+    if (!save) throw new Error('save frame button missing')
+    save.click()
+    await flush()
+
+    const addCall = calls.find(call => call.url.includes('/daily/presentation/frame/add'))
+    expect(addCall?.body).toMatchObject({ id: 1, frame: { source: { kind: 'markdown', markdown: '# 第一页' } } })
+
+    window.history.pushState({}, '', '/intelligent-work')
+  })
+
+  it('creates a quick note from the workbench card and shows it in the list', async () => {
+    vi.spyOn(window, 'setInterval').mockReturnValue(0 as never)
+    const panelDir = [resolve(process.cwd(), 'panel'), resolve(process.cwd(), 'packages/client/awbotdsh-intelligent-ecosystem/panel')]
+      .find(candidate => existsSync(join(candidate, 'app.ts')))
+    if (!panelDir) throw new Error('panel directory not found for the panel suite')
+    const locales = await readFile(join(panelDir, 'locales.ts'), 'utf8')
+    const daily = await readFile(join(panelDir, 'daily-views.ts'), 'utf8')
+    const app = await readFile(join(panelDir, 'app.ts'), 'utf8')
+    const calls: Array<{ url: string; body: Record<string, unknown> | null }> = []
+    let memos: unknown[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : ''
+      calls.push({ url, body: typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : null })
+      if (url.includes('/daily/memos/state')) return json({ memos, tags: [], total: memos.length, archived: 0 })
+      if (url.includes('/daily/memos/create')) {
+        memos = [{ id: 1, name: '随手记 1', content: '周三前发报价单 #客户', createdAt: '2026-12-21T08:00:00.000Z', updatedAt: '2026-12-21T08:00:00.000Z', pinned: false, archived: false, visibility: 'PRIVATE', attachments: [], reactions: [], tags: ['客户'] }]
+        return json(memos[0])
+      }
+      if (url.includes('/daily/state')) return json({ sources: [], enabledSources: [], account: { connected: false }, counts: {} })
+      if (url.includes('/daily/account')) return json({ connected: false })
+      return json({})
+    }))
+    window.history.pushState({}, '', '/intelligent-work/daily')
+    runScript(locales)
+    runScript(daily)
+    runScript(app)
+    await flush()
+
+    openTool('随手记')
+    await flush()
+    expect(document.body.textContent).toContain('还没有随手记')
+    const create = [...document.querySelectorAll('button')].find(node => node.textContent === '新建随手记')
+    if (!create) throw new Error('new memo button missing')
+    create.click()
+    await flush()
+    const content = document.getElementById('memo-content') as HTMLTextAreaElement | null
+    if (!content) throw new Error('memo content input missing')
+    content.value = '周三前发报价单 #客户'
+    content.dispatchEvent(new Event('input'))
+    const save = [...document.querySelectorAll('button')].find(node => node.textContent === '保存')
+    if (!save) throw new Error('memo save button missing')
+    save.click()
+    await flush()
+
+    const createCall = calls.find(call => call.url.includes('/daily/memos/create'))
+    expect(createCall?.body).toMatchObject({ content: '周三前发报价单 #客户' })
+    // 保存后回到列表并能看到新记录与标签。
+    expect(document.body.textContent).toContain('周三前发报价单')
+    expect(document.body.textContent).toContain('#客户')
+
+    window.history.pushState({}, '', '/intelligent-work')
+  })
+
   it('opens the insight settings from the top-right button', async () => {
     vi.spyOn(window, 'setInterval').mockReturnValue(0 as never)
     const panelDir = [resolve(process.cwd(), 'panel'), resolve(process.cwd(), 'packages/client/awbotdsh-intelligent-ecosystem/panel')]
@@ -601,12 +811,20 @@ describe('insight panel', () => {
     expect(document.body.textContent).toContain('目录')
     const navItems = [...document.querySelectorAll('.settings-nav-item')].map(node => node.textContent)
     expect(navItems[0]).toBe('通用')
-    expect(navItems).toEqual(expect.arrayContaining(['热点分析', '趋势分析', '电商情报', 'AI-FDE 实施分析']))
+    expect(navItems).toEqual(expect.arrayContaining(['数据采集', '热点分析', '时尚趋势分析', '电商情报', 'AI-FDE 实施分析']))
     const hotspotNav = [...document.querySelectorAll<HTMLElement>('.settings-nav-item')].find(node => node.textContent === '热点分析')
     if (!hotspotNav) throw new Error('hotspot settings nav missing')
     hotspotNav.click()
     await flush()
     expect(document.querySelector('.settings-nav-item.active')?.textContent).toBe('热点分析')
+    // 采集参数已迁到「数据采集 → 采集设置」，热点设置页只指向数据采集。
+    expect(document.body.textContent).not.toContain('单次最多抽取条数')
+    expect(document.body.textContent).toContain('采集已统一到「智慧分析 → 数据采集」')
+    // 通用设置里仍保留采集参数面板（全局设置）。
+    const generalNav = [...document.querySelectorAll<HTMLElement>('.settings-nav-item')].find(node => node.textContent === '通用')
+    if (!generalNav) throw new Error('general settings nav missing')
+    generalNav.click()
+    await flush()
     expect(document.body.textContent).toContain('单次最多抽取条数')
   })
 
@@ -635,7 +853,8 @@ describe('insight panel', () => {
       if (url.includes('/daily/account')) return json({ connected: false })
       return json({})
     }))
-    vi.stubGlobal('confirm', vi.fn(() => true))
+    const nativeConfirm = vi.fn(() => true)
+    vi.stubGlobal('confirm', nativeConfirm)
     window.history.pushState({}, '', '/intelligent-work/daily')
     runScript(locales)
     runScript(daily)
@@ -645,13 +864,28 @@ describe('insight panel', () => {
     openTool('编程')
     await flush()
     expect(document.body.textContent).toContain('编程工作台')
+    // 工具链明细收在顶部「编程工具链」弹层里，先点开再装。
+    const envButton = [...document.querySelectorAll('button')].find(node => (node.textContent || '').includes('编程工具链'))
+    if (!envButton) throw new Error('coding toolchain button missing')
+    envButton.click()
+    await flush()
     expect(document.body.textContent).toContain('Git')
     const install = [...document.querySelectorAll('button')].find(node => node.textContent === '安装')
     if (!install) throw new Error('coding toolchain install button missing')
     install.click()
     await flush()
+    // 安装前弹出统一样式的确认框（#modal-root 内的模态框，不再是原生 window.confirm）；确认前不发请求。
+    const modal = document.querySelector('#modal-root .modal')
+    expect(modal).toBeTruthy()
+    expect(modal?.textContent).toContain('安装 code-git 会下载并改动本机环境，确认继续？')
+    expect(calls.some(call => call.url.includes('/daily/code/toolchain/install'))).toBe(false)
+    expect(nativeConfirm).not.toHaveBeenCalled()
+    const confirmButton = [...(modal?.querySelectorAll<HTMLButtonElement>('button') || [])].find(node => node.textContent === '安装')
+    if (!confirmButton) throw new Error('toolchain install confirm button missing')
+    confirmButton.click()
+    await flush()
     const installCall = calls.find(call => call.url.includes('/daily/code/toolchain/install'))
-    expect(installCall?.body).toMatchObject({ id: 'git', confirm: true })
+    expect(installCall?.body).toEqual({ id: 'git', confirm: true })
 
     window.history.pushState({}, '', '/intelligent-work')
   })
@@ -683,8 +917,13 @@ describe('insight panel', () => {
 
     openTool('编程')
     await flush()
+    // 未绑定工程时入口页按「打开已有 / 新建 / 克隆」分页签，新建表单在「新建工程」页签下。
+    const createTab = [...document.querySelectorAll('button')].find(node => node.textContent === '新建工程')
+    if (!createTab) throw new Error('new project tab missing')
+    createTab.click()
+    await flush()
     expect(document.body.textContent).toContain('新建工程')
-    const pathInput = [...document.querySelectorAll<HTMLInputElement>('input')].find(node => node.placeholder === '新工程目录绝对路径')
+    const pathInput = [...document.querySelectorAll<HTMLInputElement>('input')].find(node => node.id === 'code-new-path')
     if (!pathInput) throw new Error('new project path input missing')
     pathInput.value = 'D:/tmp/demo'
     pathInput.dispatchEvent(new Event('change'))
@@ -718,8 +957,8 @@ describe('insight panel', () => {
       if (url.includes('/daily/account')) return json({ connected: false })
       return json({})
     }))
-    const confirm = vi.fn(() => true)
-    vi.stubGlobal('confirm', confirm)
+    const nativeConfirm = vi.fn(() => true)
+    vi.stubGlobal('confirm', nativeConfirm)
     window.history.pushState({}, '', '/intelligent-work/daily')
     runScript(locales)
     runScript(daily)
@@ -731,6 +970,12 @@ describe('insight panel', () => {
     const select = [...document.querySelectorAll('button')].find(node => node.textContent === '查看')
     if (!select) throw new Error('project select button missing')
     select.click()
+    await flush()
+
+    // 绑定工程后主标签分页，脚本与自定义命令在「运行」页签。
+    const runTab = [...document.querySelectorAll('button')].find(node => node.textContent === '运行')
+    if (!runTab) throw new Error('run tab missing')
+    runTab.click()
     await flush()
 
     // 自定义命令旁的「单次最长运行」默认 120 分钟，边界为 1..480。
@@ -746,25 +991,34 @@ describe('insight panel', () => {
     command.value = 'npm run lint'
     command.dispatchEvent(new Event('change'))
 
-    // 非法超时值只提示并阻止，不发起运行请求，也不弹二次确认。
+    // 非法超时值只提示并阻止：不弹确认框、不发起运行请求。
     timeout.value = '999'
     timeout.dispatchEvent(new Event('change'))
     const runCustom = [...document.querySelectorAll('button')].find(node => node.textContent === '运行命令')
     if (!runCustom) throw new Error('custom run button missing')
     runCustom.click()
     await flush()
+    expect(document.querySelector('#modal-root .modal')).toBeFalsy()
     expect(calls.some(call => call.url.includes('/daily/code/run/start'))).toBe(false)
     expect(document.getElementById('toast-root')?.textContent).toContain('1-480')
-    expect(confirm).not.toHaveBeenCalled()
+    expect(nativeConfirm).not.toHaveBeenCalled()
 
-    // 合法超时值：先二次确认，再带 confirm 与 timeoutMinutes 启动。
+    // 合法超时值：先在 #modal-root 弹确认框（不再是原生 window.confirm），确认前不发请求。
     timeout.value = '120'
     timeout.dispatchEvent(new Event('change'))
     runCustom.click()
     await flush()
-    expect(confirm).toHaveBeenCalledTimes(1)
+    const modal = document.querySelector('#modal-root .modal')
+    if (!modal) throw new Error('custom run confirm modal missing')
+    expect(modal.textContent).toContain('npm run lint')
+    expect(calls.some(call => call.url.includes('/daily/code/run/start'))).toBe(false)
+    const runConfirm = [...modal.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent === '运行')
+    if (!runConfirm) throw new Error('custom run confirm button missing')
+    runConfirm.click()
+    await flush()
+    expect(nativeConfirm).not.toHaveBeenCalled()
     const customCall = calls.filter(call => call.url.includes('/daily/code/run/start')).pop()
-    expect(customCall?.body).toMatchObject({ projectId: 1, kind: 'custom', command: 'npm run lint', confirm: true, timeoutMinutes: 120 })
+    expect(customCall?.body).toEqual({ projectId: 1, kind: 'custom', command: 'npm run lint', timeoutMinutes: 120, confirm: true })
 
     // 模板预设命令直接启动：不带 confirm，也不带 timeoutMinutes。
     const build = [...document.querySelectorAll('button')].find(node => node.textContent === '构建')
@@ -801,6 +1055,381 @@ describe('insight panel', () => {
     document.documentElement.classList.remove('in-ai-side')
     window.history.pushState({}, '', '/intelligent-work')
   })
+
+  it('filters global search by document type and keeps recent searches', async () => {
+    vi.spyOn(window, 'setInterval').mockReturnValue(0 as never)
+    const panelDir = [resolve(process.cwd(), 'panel'), resolve(process.cwd(), 'packages/client/awbotdsh-intelligent-ecosystem/panel')]
+      .find(candidate => existsSync(join(candidate, 'app.ts')))
+    if (!panelDir) throw new Error('panel directory not found for the panel suite')
+    const locales = await readFile(join(panelDir, 'locales.ts'), 'utf8')
+    const app = await readFile(join(panelDir, 'app.ts'), 'utf8')
+    const fetches: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      fetches.push(url)
+      if (url.includes('office/search')) {
+        return json({ total: 1, scanned: 3, items: [{ kind: 'word', id: 1, title: '年度报告', location: '第 2 段', snippet: '现金流为正' }] })
+      }
+      return json({})
+    }))
+    runScript(locales)
+    runScript(app)
+    await flush()
+
+    const searchButton = [...document.querySelectorAll('button')].find(node => node.textContent === '⌕ 搜索')
+    if (!searchButton) throw new Error('topbar search button missing')
+    searchButton.click()
+    await flush()
+
+    const input = document.querySelector<HTMLInputElement>('#quick-search-input')
+    if (!input) throw new Error('quick search input missing')
+    input.value = '现金流'
+    input.dispatchEvent(new Event('input'))
+
+    const wordChip = [...document.querySelectorAll<HTMLElement>('.chip')].find(node => node.textContent === 'Word')
+    if (!wordChip) throw new Error('kind chip missing')
+    wordChip.click()
+    await flush()
+
+    const run = [...document.querySelectorAll('button')].find(node => node.textContent === '搜索')
+    if (!run) throw new Error('search run button missing')
+    run.click()
+    await flush()
+
+    const searchCall = fetches.find(url => url.includes('office/search'))
+    expect(searchCall).toContain('kinds=word')
+    expect(document.querySelector('.office-change-diff mark')?.textContent).toBe('现金流')
+    // 最近搜索在清空输入并重绘后再次出现。
+    input.value = ''
+    input.dispatchEvent(new Event('input'))
+    wordChip.click()
+    await flush()
+    expect([...document.querySelectorAll('.chip')].some(node => node.textContent === '现金流')).toBe(true)
+    window.history.pushState({}, '', '/intelligent-work')
+  })
+
+  it('renders the data collection card with the migrated collect and monitor views', async () => {
+    vi.spyOn(window, 'setInterval').mockReturnValue(0 as never)
+    const panelDir = [resolve(process.cwd(), 'panel'), resolve(process.cwd(), 'packages/client/awbotdsh-intelligent-ecosystem/panel')]
+      .find(candidate => existsSync(join(candidate, 'app.ts')))
+    if (!panelDir) throw new Error('panel directory not found for the panel suite')
+    const locales = await readFile(join(panelDir, 'locales.ts'), 'utf8')
+    const app = await readFile(join(panelDir, 'app.ts'), 'utf8')
+    const collectViews = await readFile(join(panelDir, 'collect-views.ts'), 'utf8')
+    const fetches: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : ''
+      fetches.push(url)
+      if (url.includes('/api/marketing/hub/feed')) {
+        return json({
+          kpi: { works: 2, saves: 3, comments: 4, tasks: 0 },
+          tasks: [],
+          items: [{ id: 1, title: '首页推荐作品', author: '作者甲', platform: 'douyin', likes: 10, saves: 2, comments: 1, downloadStatus: 'DONE' }],
+        })
+      }
+      if (url.includes('/api/marketing/hub/collections')) {
+        return json({ jobs: [{ id: 11, platform: 'douyin', keywords: ['护肤'], status: 'DONE', foundWorks: 2, foundComments: 5 }], kpi: { works: 2, comments: 5, errors: 0 } })
+      }
+      if (url.includes('/api/marketing/hub/monitors')) return json({ items: [], total: 0 })
+      return json({})
+    }))
+    runScript(locales)
+    runScript(collectViews)
+    runScript(app)
+    await flush()
+
+    openTool('数据采集')
+    await flush()
+    expect(document.body.textContent).toContain('数据采集')
+    const tabs = [...document.querySelectorAll<HTMLElement>('.tabs .tab')].map(node => node.textContent)
+    expect(tabs).toEqual(expect.arrayContaining(['内容采集', '商品采集', '首页推荐流', '关键词采集', '采集方案', '主页作品监控', '评论监控', '弹幕监控']))
+    // 默认页签是内容采集：读取热点 scope 的洞察状态，并显示采集子页签。
+    expect(document.querySelector<HTMLElement>('.tabs .tab.active')?.textContent).toBe('内容采集')
+    expect(fetches.some(url => url.includes('/api/intelligent-work/state') && url.includes('scope=hotspot'))).toBe(true)
+    const subTabs = [...document.querySelectorAll<HTMLElement>('.collect-insight .tabs .tab')].map(node => node.textContent)
+    expect(subTabs).toEqual(expect.arrayContaining(['采集数据源', '采集订阅', '采集批次', '内容库']))
+
+    // 切到商品采集页签：读取 trend scope 的洞察状态。
+    const productTab = [...document.querySelectorAll<HTMLElement>('.tabs .tab')].find(node => node.textContent === '商品采集')
+    if (!productTab) throw new Error('product collect tab missing')
+    productTab.click()
+    await flush()
+    expect(document.querySelector<HTMLElement>('.tabs .tab.active')?.textContent).toBe('商品采集')
+    expect(fetches.some(url => url.includes('/api/intelligent-work/state') && url.includes('scope=trend'))).toBe(true)
+
+    // 切换到首页推荐流页签：调用 /api/marketing/hub/feed 并渲染作品。
+    const feedTab = [...document.querySelectorAll<HTMLElement>('.tabs .tab')].find(node => node.textContent === '首页推荐流')
+    if (!feedTab) throw new Error('feed tab missing')
+    feedTab.click()
+    await flush()
+    expect(fetches.some(url => url.includes('/api/marketing/hub/feed'))).toBe(true)
+    expect(document.body.textContent).toContain('首页推荐作品')
+
+    // 切换到关键词采集页签：调用 /api/marketing/hub/collections 并渲染采集任务。
+    const collectTab = [...document.querySelectorAll<HTMLElement>('.tabs .tab')].find(node => node.textContent === '关键词采集')
+    if (!collectTab) throw new Error('collect tab missing')
+    collectTab.click()
+    await flush()
+    expect(fetches.some(url => url.includes('/api/marketing/hub/collections'))).toBe(true)
+    expect(document.body.textContent).toContain('护肤')
+
+    // 宿主切换面板后通过 open-view 消息直达数据采集页的指定页签。
+    window.dispatchEvent(new MessageEvent('message', {
+      data: { type: 'awbotdsh-intelligent-work:open-view', view: 'collect', tab: 'monitor' },
+      origin: window.location.origin,
+      source: window.parent,
+    }))
+    await flush()
+    const activeTab = document.querySelector<HTMLElement>('.tabs .tab.active')
+    expect(activeTab?.textContent).toBe('主页作品监控')
+
+    // 其它业务可注册自己的采集页签与视图，复用在同一个数据采集页面上。
+    const host = window as unknown as {
+      InsightLocales: { zh: Record<string, string>; en: Record<string, string> }
+      AwbotdshInsightCollectViews: { api: { registerTab: (key: string, labelKey?: string) => void; register: (key: string, fn: () => Node) => void } }
+    }
+    host.InsightLocales.zh['collect.tab.custom'] = '自定义采集'
+    host.InsightLocales.en['collect.tab.custom'] = 'Custom collection'
+    host.AwbotdshInsightCollectViews.api.registerTab('custom-source', 'collect.tab.custom')
+    host.AwbotdshInsightCollectViews.api.register('custom-source', () => {
+      const node = document.createElement('div')
+      node.textContent = '自定义采集内容'
+      return node
+    })
+    window.dispatchEvent(new MessageEvent('message', {
+      data: { type: 'awbotdsh-intelligent-work:open-view', view: 'collect', tab: 'custom-source' },
+      origin: window.location.origin,
+      source: window.parent,
+    }))
+    await flush()
+    expect(document.querySelector<HTMLElement>('.tabs .tab.active')?.textContent).toBe('自定义采集')
+    expect(document.body.textContent).toContain('自定义采集内容')
+  })
+
+  it('configures the shared AIPDD API key from the data collection settings tab', async () => {
+    vi.spyOn(window, 'setInterval').mockReturnValue(0 as never)
+    const panelDir = [resolve(process.cwd(), 'panel'), resolve(process.cwd(), 'packages/client/awbotdsh-intelligent-ecosystem/panel')]
+      .find(candidate => existsSync(join(candidate, 'app.ts')))
+    if (!panelDir) throw new Error('panel directory not found for the panel suite')
+    const locales = await readFile(join(panelDir, 'locales.ts'), 'utf8')
+    const app = await readFile(join(panelDir, 'app.ts'), 'utf8')
+    const collectViews = await readFile(join(panelDir, 'collect-views.ts'), 'utf8')
+    const calls: Array<{ url: string; body: string }> = []
+    let configured = false
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : ''
+      const body = typeof init?.body === 'string' ? init.body : ''
+      calls.push({ url, body })
+      if (url === '/api/platform/link/key-status') {
+        return json({
+          configured, masked: configured ? 'sk-****abcd' : '', source: configured ? 'file' : '',
+          verifiedAt: configured ? '2026-12-01T00:00:00.000Z' : '', platformSites: 'https://www.aipdd.work / https://www.aiworkin.com',
+          sharedWith: '供需服务、AIPDD 多模态、模型 → AIPDD、小世界 AIworkin 连接',
+        })
+      }
+      if (url === '/api/platform/link/key-save') {
+        configured = true
+        return json({ configured: true, masked: 'sk-****abcd', source: 'file', verifiedAt: '2026-12-01T00:00:00.000Z', platformSites: 'https://www.aipdd.work', sharedWith: '模型 → AIPDD' })
+      }
+      if (url === '/api/platform/link/key-test') {
+        return json({ configured: true, masked: 'sk-****abcd', source: 'file', verifiedAt: '2026-12-01T00:00:00.000Z', platformSites: 'https://www.aipdd.work', sharedWith: '模型 → AIPDD' })
+      }
+      if (url === '/api/platform/link/key-clear') {
+        configured = false
+        return json({ configured: false, masked: '', source: '', verifiedAt: '', platformSites: 'https://www.aipdd.work', sharedWith: '模型 → AIPDD' })
+      }
+      return json({ items: [], total: 0, tasks: [], jobs: [], kpi: {} })
+    }))
+    runScript(locales)
+    runScript(collectViews)
+    runScript(app)
+    await flush()
+
+    openTool('数据采集')
+    await flush()
+    const settingsTab = [...document.querySelectorAll<HTMLElement>('.tabs .tab')].find(node => node.textContent === '采集设置')
+    if (!settingsTab) throw new Error('collect settings tab missing')
+    settingsTab.click()
+    await flush()
+    expect(calls.some(call => call.url === '/api/platform/link/key-status')).toBe(true)
+    expect(document.body.textContent).toContain('AIPDD API Key')
+    expect(document.body.textContent).toContain('模型 → AIPDD')
+    expect(document.body.textContent).toContain('未配置')
+
+    // 填入 Key 并保存：POST /api/platform/link/key-save，保存成功后显示掩码。
+    const input = document.querySelector<HTMLInputElement>('input[type="password"]')
+    if (!input) throw new Error('aipdd key input missing')
+    input.value = 'sk-demo-key'
+    input.dispatchEvent(new Event('input'))
+    await flush()
+    const buttonByText = (text: string): HTMLButtonElement | undefined =>
+      [...document.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent === text)
+    const saveButton = buttonByText('保存并验证')
+    if (!saveButton) throw new Error('save button missing')
+    saveButton.click()
+    await flush()
+    const saved = calls.find(call => call.url === '/api/platform/link/key-save')
+    expect(saved).toBeTruthy()
+    expect(JSON.parse(saved!.body)).toEqual({ method: 'key-save', key: 'sk-demo-key' })
+    expect(document.body.textContent).toContain('sk-****abcd')
+
+    // 测试连接与清除（清除需确认）。
+    buttonByText('测试连接')!.click()
+    await flush()
+    expect(calls.some(call => call.url === '/api/platform/link/key-test')).toBe(true)
+    buttonByText('清除')!.click()
+    await flush()
+    expect(calls.some(call => call.url === '/api/platform/link/key-clear')).toBe(false)
+    const confirm = [...document.querySelectorAll<HTMLButtonElement>('#modal-root .modal button')].find(node => node.textContent === '清除')
+    if (!confirm) throw new Error('clear confirm button missing')
+    confirm.click()
+    await flush()
+    expect(calls.some(call => call.url === '/api/platform/link/key-clear')).toBe(true)
+    expect(document.body.textContent).toContain('未配置')
+  })
+
+  it('asks for confirmation before deleting a profile monitor on the data collection page and skips the POST when cancelled', async () => {
+    vi.spyOn(window, 'setInterval').mockReturnValue(0 as never)
+    const panelDir = [resolve(process.cwd(), 'panel'), resolve(process.cwd(), 'packages/client/awbotdsh-intelligent-ecosystem/panel')]
+      .find(candidate => existsSync(join(candidate, 'app.ts')))
+    if (!panelDir) throw new Error('panel directory not found for the panel suite')
+    const locales = await readFile(join(panelDir, 'locales.ts'), 'utf8')
+    const app = await readFile(join(panelDir, 'app.ts'), 'utf8')
+    const collectViews = await readFile(join(panelDir, 'collect-views.ts'), 'utf8')
+    const calls: Array<{ url: string; method: string }> = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : ''
+      calls.push({ url, method: (init && init.method) || 'GET' })
+      if (url.startsWith('/api/marketing/hub/monitors?')) {
+        return json({ items: [{ id: 7, kind: 'PROFILE', platform: 'douyin', target: 'https://www.douyin.com/user/x', targetName: '演示监控号', frequency: '每 5 分钟', status: 'RUNNING', downloaded: 3 }], total: 1 })
+      }
+      if (url.startsWith('/api/marketing/hub/monitors/delete')) return json({ deleted: 1 })
+      return json({ items: [], total: 0, tasks: [], jobs: [], kpi: {} })
+    }))
+    runScript(locales)
+    runScript(collectViews)
+    runScript(app)
+    await flush()
+
+    openTool('数据采集')
+    await flush()
+    const monitorTab = [...document.querySelectorAll<HTMLElement>('.tabs .tab')].find(node => node.textContent === '主页作品监控')
+    if (!monitorTab) throw new Error('monitor tab missing')
+    monitorTab.click()
+    await flush()
+    expect(document.body.textContent).toContain('演示监控号')
+
+    const deleteButton = Array.from(document.querySelectorAll('.hub-view button.danger')).find(node => node.textContent === '删除') as HTMLButtonElement | undefined
+    expect(deleteButton).toBeTruthy()
+    deleteButton!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await flush()
+
+    const modal = document.querySelector('#modal-root .modal')
+    expect(modal).toBeTruthy()
+    expect(modal!.textContent).toContain('删除监控')
+    expect(modal!.textContent).toContain('演示监控号')
+    expect(calls.filter(call => call.url.indexOf('hub/monitors/delete') >= 0)).toHaveLength(0)
+
+    // 取消：弹窗关闭，不发出删除请求。
+    const cancel = Array.from(modal!.querySelectorAll('button')).find(node => node.textContent === '取消')
+    if (!cancel) throw new Error('cancel button is missing')
+    cancel.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await flush()
+    expect(document.querySelector('#modal-root .modal')).toBeFalsy()
+    expect(calls.filter(call => call.url.indexOf('hub/monitors/delete') >= 0)).toHaveLength(0)
+
+    // 再次点击并确认：发出 POST 删除请求。
+    const deleteAgain = Array.from(document.querySelectorAll('.hub-view button.danger')).find(node => node.textContent === '删除') as HTMLButtonElement | undefined
+    expect(deleteAgain).toBeTruthy()
+    deleteAgain!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await flush()
+    const modalAgain = document.querySelector('#modal-root .modal')
+    const confirm = Array.from(modalAgain!.querySelectorAll('button')).find(node => node.textContent === '删除')
+    if (!confirm) throw new Error('confirm button is missing')
+    confirm.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await flush()
+    const deletes = calls.filter(call => call.url.indexOf('hub/monitors/delete') >= 0)
+    expect(deletes).toHaveLength(1)
+    expect(deletes[0]!.method).toBe('POST')
+    expect(document.getElementById('toast-root')?.textContent).toContain('已删除')
+  }, 25_000)
+
+  it('batch-deletes selected collection jobs through confirmation with real ids on the data collection page', async () => {
+    vi.spyOn(window, 'setInterval').mockReturnValue(0 as never)
+    const panelDir = [resolve(process.cwd(), 'panel'), resolve(process.cwd(), 'packages/client/awbotdsh-intelligent-ecosystem/panel')]
+      .find(candidate => existsSync(join(candidate, 'app.ts')))
+    if (!panelDir) throw new Error('panel directory not found for the panel suite')
+    const locales = await readFile(join(panelDir, 'locales.ts'), 'utf8')
+    const app = await readFile(join(panelDir, 'app.ts'), 'utf8')
+    const collectViews = await readFile(join(panelDir, 'collect-views.ts'), 'utf8')
+    const calls: Array<{ url: string; method: string; body: string }> = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : ''
+      const body = typeof init?.body === 'string' ? init.body : ''
+      calls.push({ url, method: (init && init.method) || 'GET', body })
+      if (url === '/api/marketing/hub/collections' || url.startsWith('/api/marketing/hub/collections?')) {
+        return json({
+          jobs: [
+            { id: 11, platform: 'douyin', keywords: ['关键词甲'], status: 'DONE', foundWorks: 2, foundComments: 5, maxWorksPerKeyword: 20, maxComments: 0, downloadMedia: true, createdAt: '2026-12-01T00:00:00.000Z' },
+            { id: 12, platform: 'xhs', keywords: ['关键词乙'], status: 'FAILED', foundWorks: 0, foundComments: 0, maxWorksPerKeyword: 20, maxComments: 0, downloadMedia: false, createdAt: '2026-12-02T00:00:00.000Z' },
+          ],
+          kpi: { works: 2, comments: 5, errors: 1 },
+        })
+      }
+      if (url.startsWith('/api/marketing/hub/collections/delete')) return json({ deleted: 1 })
+      return json({ items: [], total: 0, tasks: [], jobs: [], kpi: {} })
+    }))
+    runScript(locales)
+    runScript(collectViews)
+    runScript(app)
+    await flush()
+
+    openTool('数据采集')
+    await flush()
+    const collectTab = [...document.querySelectorAll<HTMLElement>('.tabs .tab')].find(node => node.textContent === '关键词采集')
+    if (!collectTab) throw new Error('collect tab missing')
+    collectTab.click()
+    await flush()
+    expect(document.body.textContent).toContain('关键词甲')
+    expect(document.body.textContent).toContain('关键词乙')
+
+    const jobBoxes = Array.from(document.querySelectorAll('.hub-view article.feature-card input[type="checkbox"]')) as HTMLInputElement[]
+    expect(jobBoxes).toHaveLength(2)
+    jobBoxes[0]!.click()
+    await flush()
+    // 选中一项后，批量删除按钮可点。
+    const batchButton = () => Array.from(document.querySelectorAll('.hub-view button')).find(node => node.textContent === '批量删除') as HTMLButtonElement | undefined
+    expect(batchButton()).toBeTruthy()
+    expect(batchButton()!.disabled).toBe(false)
+
+    // 点批量删除：先弹确认，不直接发请求。
+    batchButton()!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await flush()
+    const modal = document.querySelector('#modal-root .modal')
+    expect(modal).toBeTruthy()
+    expect(modal!.textContent).toContain('批量删除')
+    expect(modal!.textContent).toContain('删除所选 1 个采集任务')
+    expect(calls.filter(call => call.url.indexOf('hub/collections/delete') >= 0)).toHaveLength(0)
+
+    // 取消：不调用接口。
+    const cancel = Array.from(modal!.querySelectorAll('button')).find(node => node.textContent === '取消')
+    if (!cancel) throw new Error('cancel button is missing')
+    cancel.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await flush()
+    expect(calls.filter(call => call.url.indexOf('hub/collections/delete') >= 0)).toHaveLength(0)
+
+    // 再次点击并确认：发出 POST，带真实 ids。
+    batchButton()!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await flush()
+    const confirm = Array.from(document.querySelector('#modal-root .modal')!.querySelectorAll('button')).find(node => node.textContent === '删除')
+    if (!confirm) throw new Error('confirm button is missing')
+    confirm.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await flush()
+    const deletes = calls.filter(call => call.url.indexOf('hub/collections/delete') >= 0)
+    expect(deletes).toHaveLength(1)
+    expect(deletes[0]!.method).toBe('POST')
+    expect(JSON.parse(deletes[0]!.body)).toEqual({ ids: [11] })
+    expect(document.getElementById('toast-root')?.textContent).toContain('已删除')
+  }, 25_000)
 })
 
 /** 从日常工作二级页退回卡片工作台。 */

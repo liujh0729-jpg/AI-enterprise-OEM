@@ -3,6 +3,7 @@ import type { ToolRun, ToolFile } from '../run.js'
 import { parseJsonReply } from '../../llm.js'
 import { count, oneOf, text } from './shared.js'
 import { productFields, readProductContext } from './product-context.js'
+import { groupScenes, parseSrtCues, type SceneGroup } from '../../pipeline/whiteboard-reveal.js'
 
 interface BoardScene {
   narration: string
@@ -177,10 +178,36 @@ async function renderScene(run: ToolRun, input: {
   return sceneVideo
 }
 
+/** 从 SRT 构建分幕：每幕的旁白是字幕原文，幕长等于字幕时间跨度。 */
+export function scenesFromSrt(srt: string): { groups: SceneGroup[]; narration: string } {
+  const cues = parseSrtCues(srt)
+  if (cues.length === 0) throw new Error('SRT 里没有可用的字幕条：请检查时间行格式 HH:MM:SS,mmm --> HH:MM:SS,mmm')
+  const groups = groupScenes(cues)
+  return { groups, narration: cues.map(cue => cue.text).join('\n') }
+}
+
+/**
+ * 区域揭示的帧进度：第 index 帧时，每个区域只显示其掩码内的进度。
+ * 纯函数，供渲染测试使用。
+ * @param timings - 每区域时序。
+ * @param elapsedMs - 当前时刻。
+ * @returns 每区域 0–1 的作画进度（未开始为 0，已完成为 1）。
+ */
+export function revealProgressAt(timings: readonly { startMs: number; durationMs: number }[], elapsedMs: number): number[] {
+  return timings.map((timing) => {
+    if (elapsedMs <= timing.startMs) return 0
+    if (elapsedMs >= timing.startMs + timing.durationMs) return 1
+    return (elapsedMs - timing.startMs) / timing.durationMs
+  })
+}
+
 async function runWhiteboard(input: Record<string, unknown>, run: ToolRun): Promise<Record<string, unknown>> {
-  const narration = text(input.narration)
-  if (!narration) throw new Error('请粘贴口播文案')
-  const sceneCount = count(input.scenes, 4, 2, 8)
+  // 两种输入：口播文案（按句拆幕）或 SRT 字幕（按时间分幕）。
+  const srt = text(input.srt)
+  const parsedSrt = srt ? scenesFromSrt(srt) : null
+  const narration = parsedSrt?.narration ?? text(input.narration)
+  if (!narration) throw new Error('请粘贴口播文案或 SRT 字幕')
+  const sceneCount = parsedSrt ? Math.min(8, Math.max(2, parsedSrt.groups.length)) : count(input.scenes, 4, 2, 8)
   const modelText = text(input.model_text)
   const modelAudio = text(input.model_audio)
   const voice = text(input.voice)
@@ -189,21 +216,34 @@ async function runWhiteboard(input: Record<string, unknown>, run: ToolRun): Prom
   const product = await readProductContext(run, input)
   const canvas = canvasFor(ratio)
   run.progress(0, 5, '规划白板分镜')
-  const raw = await run.text({
-    system: '你是白板动画的分镜师。只输出 JSON，不要解释。',
-    user: [
-      `把下面的口播文案拆成 ${sceneCount} 个左右的连续画面。`,
-      '输出严格 JSON：{"title":"标题","scenes":[{"narration":"这一幕要念的原文句子","title":"这一幕的短标题","visual":"给线稿生成用的画面描述，明确主体、动作、物体、构图，不要文字"}]}',
-      '要求：每个画面只讲一件事；画面描述里不要出现任何文字、字幕、logo；按 narration 顺序推进。',
-      product.text ? `产品与素材要求：\n${product.text}` : '',
-      `展现风格：${style === 'handdrawn' ? '手绘白板' : style === 'animation' ? '动画扁平插画' : style === 'minimal' ? '极简线稿' : '彩色插画'}。`,
-      '',
-      '口播文案：',
-      narration,
-    ].join('\n'),
-    ...(modelText ? { model: modelText } : {}),
-  })
-  const plan = parsePlan(raw)
+  // SRT 模式：分幕与幕长来自字幕时间，不再让模型重排；文案模式仍走模型分镜。
+  let plan: BoardPlan
+  if (parsedSrt) {
+    plan = {
+      title: '白板动画',
+      scenes: parsedSrt.groups.slice(0, sceneCount).map(group => ({
+        narration: group.cues.map(cue => cue.text).join(' '),
+        title: group.cues[0]?.text.slice(0, 18) ?? '',
+        visual: group.cues.map(cue => cue.text).join('，'),
+      })),
+    }
+  } else {
+    const raw = await run.text({
+      system: '你是白板动画的分镜师。只输出 JSON，不要解释。',
+      user: [
+        `把下面的口播文案拆成 ${sceneCount} 个左右的连续画面。`,
+        '输出严格 JSON：{"title":"标题","scenes":[{"narration":"这一幕要念的原文句子","title":"这一幕的短标题","visual":"给线稿生成用的画面描述，明确主体、动作、物体、构图，不要文字"}]}',
+        '要求：每个画面只讲一件事；画面描述里不要出现任何文字、字幕、logo；按 narration 顺序推进。',
+        product.text ? `产品与素材要求：\n${product.text}` : '',
+        `展现风格：${style === 'handdrawn' ? '手绘白板' : style === 'animation' ? '动画扁平插画' : style === 'minimal' ? '极简线稿' : '彩色插画'}。`,
+        '',
+        '口播文案：',
+        narration,
+      ].join('\n'),
+      ...(modelText ? { model: modelText } : {}),
+    })
+    plan = parsePlan(raw)
+  }
   const scenes = []
   const videos: string[] = []
   for (const [index, scene] of plan.scenes.entries()) {
@@ -252,7 +292,13 @@ export const whiteboardAnimationExecutor: ToolExecutor = {
       key: 'narration',
       type: 'textarea',
       label: { zh: '口播文案', en: 'Narration' },
-      hint: { zh: '按句拆幕，逐幕生成线稿并逐笔揭示。', en: 'Split into scenes; each scene gets a sketch revealed stroke by stroke.' },
+      hint: { zh: '按句拆幕，逐幕生成线稿并逐笔揭示；填了 SRT 时以 SRT 为准。', en: 'Split into scenes; each scene gets a sketch revealed stroke by stroke. SRT takes precedence.' },
+    },
+    {
+      key: 'srt',
+      type: 'textarea',
+      label: { zh: 'SRT 字幕（可选）', en: 'SRT subtitles (optional)' },
+      hint: { zh: '粘贴 SRT：按字幕时间分幕（25–35 秒/幕），每幕时长与旁白都来自字幕。', en: 'Paste SRT: scenes are grouped by subtitle time (25–35 s each) and drive both timing and narration.' },
     },
     { key: 'scenes', type: 'number', defaultValue: 4, min: 2, max: 8, label: { zh: '幕数', en: 'Scenes' } },
     {

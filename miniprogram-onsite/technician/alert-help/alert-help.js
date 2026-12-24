@@ -128,7 +128,7 @@ Page({
       title: "确认求救",
       content: "将把你的当前定位与联系方式立即上报给店主与平台。仅真实紧急情况使用，误报会打扰店主。",
       confirmText: "立即上报",
-      confirmColor: "#c62828",
+      confirmColor: "#e5484d",
       success: (res) => {
         if (res.confirm) this.submit();
       },

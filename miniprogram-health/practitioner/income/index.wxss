@@ -2,8 +2,8 @@
   margin: 24rpx;
   padding: 32rpx;
   border-radius: 20rpx;
-  background: linear-gradient(135deg, #1a73e8, #3f8efc);
-  color: #fff;
+  background: linear-gradient(135deg, var(--brand, #1a73e8), #3f8efc);
+  color: var(--text-on-brand, #fff);
 }
 
 .summary-label {
@@ -44,7 +44,7 @@
   margin-top: 16rpx;
   padding: 0 20rpx;
   border-radius: 12rpx;
-  background: #f5f6f8;
+  background: var(--bg-page, #f5f6f8);
   font-size: 28rpx;
 }
 
@@ -54,7 +54,7 @@
   margin-top: 16rpx;
   padding: 0 20rpx;
   border-radius: 12rpx;
-  background: #f5f6f8;
+  background: var(--bg-page, #f5f6f8);
 }
 
 .unit {
@@ -76,7 +76,7 @@
 
 .link-line {
   margin-top: 20rpx;
-  color: #1a73e8;
+  color: var(--brand-text, #1a73e8);
   font-size: 26rpx;
 }
 
@@ -87,13 +87,13 @@
 .tag {
   padding: 4rpx 12rpx;
   border-radius: 8rpx;
-  background: #eef3ff;
-  color: #2b5bd7;
+  background: var(--brand-soft, #eef3ff);
+  color: var(--brand-emphasis, #2b5bd7);
   font-size: 22rpx;
 }
 
 .amount {
-  color: #f5413d;
+  color: var(--danger-text, #e5484d);
   font-size: 30rpx;
   font-weight: 600;
 }

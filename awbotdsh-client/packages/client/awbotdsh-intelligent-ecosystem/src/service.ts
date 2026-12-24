@@ -62,6 +62,8 @@ import type {
   TextSelection,
 } from './types.ts'
 import { strOf } from './shared/narrow.ts'
+import { TrendService } from './trend/service.ts'
+import type { TrendAipddMediaGateway, TrendMediaApiBridge } from './trend/types.ts'
 
 /** media_comments 应答里本方法读取的字段：宿主回传无类型 JSON，按读取面声明。 */
 interface CommentsReply {
@@ -134,6 +136,8 @@ export class InsightService {
   private settings: InsightSettings
   private readonly llm: LlmRunner
   private readonly collector: InsightCollector
+  /** 时尚趋势分析的 AI 研判（调研 / 视觉 / 品牌 / 报告解析与对比 / 款式衍生 / 陈列策划 / 写回）。 */
+  readonly trend: TrendService
 
   private constructor(
     private readonly ctx: Context,
@@ -148,6 +152,45 @@ export class InsightService {
       store,
       readSettings: () => this.settings,
       media: () => (ctx.get('awbotdshMediaApi') as MediaApiBridge | undefined) ?? null,
+      logger: {
+        info: (message) => { ctx.logger.info(message) },
+        warn: (message) => { ctx.logger.warn(message) },
+      },
+    })
+    this.trend = new TrendService({
+      store,
+      llm: this.llm,
+      web: ctx.web,
+      aipddMedia: ctx.get('aipddMedia') as TrendAipddMediaGateway | undefined,
+      mediaApi: ctx.get('awbotdshMediaApi') as TrendMediaApiBridge | undefined,
+      ctx,
+      modelDefaults: () => {
+        try {
+          const bridge = ctx.get('awbotdshPlatformModel') as { defaults?: () => Record<string, string> } | undefined
+          return bridge?.defaults?.() ?? {}
+        } catch {
+          return {}
+        }
+      },
+      providerModels: async () => {
+        const groups: Array<{ provider: string; models: Array<{ id: string; inputModalities?: string[] }> }> = []
+        for (const provider of ctx.llm.listProviders()) {
+          let models: readonly { id: string; inputModalities?: readonly string[] }[] = []
+          try {
+            models = await ctx.llm.listModels(provider.id)
+          } catch {
+            models = []
+          }
+          groups.push({
+            provider: provider.id,
+            models: models.map(model => ({
+              id: model.id,
+              ...(model.inputModalities ? { inputModalities: [...model.inputModalities] } : {}),
+            })),
+          })
+        }
+        return groups
+      },
       logger: {
         info: (message) => { ctx.logger.info(message) },
         warn: (message) => { ctx.logger.warn(message) },

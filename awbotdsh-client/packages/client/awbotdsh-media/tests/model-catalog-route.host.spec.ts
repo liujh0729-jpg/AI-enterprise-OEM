@@ -85,6 +85,7 @@ const PAYLOAD: CapabilityCatalogPayload = {
     vision: [],
     embedding: [],
     enhance: [],
+    threeD: [],
   },
   textModels: [{ id: 'host|deepseek-v4', name: '宿主 / DeepSeek V4' }],
   textSelection: null,

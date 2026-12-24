@@ -10,12 +10,17 @@
 
   <view wx:if="{{loading}}" class="empty">正在加载记录…</view>
   <view wx:elif="{{error}}" class="empty">{{error}}</view>
-  <view wx:elif="{{!list.length}}" class="empty">还没有答题记录，先去练习或考试。</view>
+  <view wx:elif="{{!list.length}}" class="empty">
+    还没有答题记录，先去练习或考试。
+    <view style="margin-top:24rpx;">
+      <button class="primary-btn" bindtap="goQuiz">去答题</button>
+    </view>
+  </view>
 
   <view wx:for="{{list}}" wx:key="id" class="list-row">
     <view class="between">
       <view class="row">
-        <text class="strong" style="font-size:36rpx;color:#0f9b80;">{{item.score}}</text>
+        <text class="strong" style="font-size:36rpx;color:var(--brand-text, #0f9b80);">{{item.score}}</text>
         <text class="muted" style="margin-left:4rpx;">分</text>
         <text class="tag" style="margin-left:14rpx;">{{item.mode}}</text>
       </view>

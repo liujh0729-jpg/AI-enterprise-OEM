@@ -60,6 +60,19 @@ const NS = 'settings.models'
 /** Dictionary namespace of the category defaults editor. */
 const DEFAULTS_NS = 'settings.model-defaults'
 
+// No translations of this editor exist yet outside zh/en; every other built-in locale
+// mirrors English explicitly instead of leaving only two (ns, locale) seats registered.
+const categoryDefaultsLocales = {
+  zh: categoryDefaultsZh,
+  en: categoryDefaultsEn,
+  ja: categoryDefaultsEn,
+  es: categoryDefaultsEn,
+  fr: categoryDefaultsEn,
+  de: categoryDefaultsEn,
+  ru: categoryDefaultsEn,
+  pt: categoryDefaultsEn,
+}
+
 /** api-link 的设置命名空间：平台算力限制开关由 Host 同步到这里。 */
 const API_LINK_SETTINGS_NAMESPACE = 'awbotdsh-api-link'
 
@@ -106,7 +119,7 @@ export function apply(ctx: ClientContext, config: SyncedConfig<ModelsConfig>): v
     subscribe: listener => config.credentialOnboarding.subscribe(listener),
   }
   ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'ui-settings-models: copy dictionaries')
-  ctx.effect(() => ctx.locale.register(DEFAULTS_NS, { zh: categoryDefaultsZh, en: categoryDefaultsEn }), 'ui-settings-models: category defaults copy')
+  ctx.effect(() => ctx.locale.register(DEFAULTS_NS, categoryDefaultsLocales), 'ui-settings-models: category defaults copy')
 
   const schema = createSettingsSchemaOperations(ctx.settingsSchema)
   // Bound once here, where the Remote namespaces are declared in this plugin's

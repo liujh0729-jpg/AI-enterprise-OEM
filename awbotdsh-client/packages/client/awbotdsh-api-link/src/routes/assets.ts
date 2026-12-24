@@ -42,7 +42,10 @@ export function resolveAssetsAction(deps: RouteDeps, sub: string): RouteHandler 
     'p2p-search': ({ body }) => serviceOf().searchP2P(body.keyword),
     'p2p-download': ({ body }) => runAsJob(ctx, {
       kind: 'assets', label: `P2P 下载 ${strOf(body.fileSha256).slice(0, 12)}`,
-      run: async ({ progress }) => { progress('连接做种节点…'); return await serviceOf().downloadP2P(body) },
+      run: async ({ progress }) => {
+        progress('连接做种节点…')
+        return await serviceOf().downloadP2P(body, (done, total) => { progress(`分片 ${String(done)}/${String(total)}`) })
+      },
     }),
   }
   return actions[sub] ?? ROUTE_NOT_FOUND

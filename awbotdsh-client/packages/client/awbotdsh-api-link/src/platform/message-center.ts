@@ -64,8 +64,29 @@ async function getJson(url: string, headers: Record<string, string>): Promise<{ 
   return { status: response.status, body }
 }
 
+/**
+ * 消息链接归一为「可以真正打开」的地址：
+ *  - 绝对 http(s) 地址原样保留；
+ *  - 相对路径按来源根地址补全；
+ *  - 其它协议（`qoder://`、`mailto:` 等）窗口里打开不了，视为无链接；
+ *  - 空值、无法解析或带凭据的地址一律返回空串，界面据此不渲染打开按钮。
+ */
+function openableLink(raw: unknown, base: string): string {
+  const value = text(raw).trim()
+  if (!value) return ''
+  if (/^[a-z][a-z0-9+.-]*:/i.test(value) && !/^https?:\/\//i.test(value)) return ''
+  try {
+    const url = new URL(value, base ? `${base.replace(/\/+$/, '')}/` : undefined)
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return ''
+    if (url.username || url.password) return ''
+    return url.toString()
+  } catch {
+    return ''
+  }
+}
+
 /** 平台站内通知（含 AIworkin 社交通知）→ 统一消息项。 */
-function platformItem(row: Json): MessageCenterItem | null {
+function platformItem(row: Json, base: string): MessageCenterItem | null {
   const source = text(row.source) === 'sns' ? 'aiworkin' as const : 'platform' as const
   const external = text(row.externalId)
   const id = source === 'aiworkin'
@@ -80,14 +101,14 @@ function platformItem(row: Json): MessageCenterItem | null {
     level: text(row.level) || 'info',
     title: text(row.title),
     body: text(row.body),
-    link: text(row.link),
+    link: openableLink(row.link, base),
     read: row.read === true,
     createdAt: text(row.createdAt) || new Date().toISOString(),
   }
 }
 
 /** AIPDD 消息中心的通知 → 统一消息项（字段口径与 AIworkin 通知一致）。 */
-function aipddItem(row: Json): MessageCenterItem | null {
+function aipddItem(row: Json, base: string): MessageCenterItem | null {
   const id = text(row.id).trim()
   if (!id) return null
   const payload = object(row.payload)
@@ -99,7 +120,7 @@ function aipddItem(row: Json): MessageCenterItem | null {
     level: text(row.level ?? payload.level) || 'info',
     title: (text(row.title) || 'AIPDD 消息').slice(0, 200),
     body: text(row.content ?? row.body ?? payload.message ?? payload.summary).slice(0, 500),
-    link: text(row.link ?? row.actionTarget ?? row.url ?? payload.link),
+    link: openableLink(row.link ?? row.actionTarget ?? row.url ?? payload.link, base),
     read: row.readAt != null || row.read === true,
     createdAt: text(row.createdAt) || new Date().toISOString(),
   }
@@ -128,7 +149,7 @@ async function readPlatform(link: LinkProfile): Promise<SourceRead> {
       return { items: [], state }
     }
     const list = Array.isArray(object(envelope.data).list) ? object(envelope.data).list as Json[] : []
-    const items = list.map(platformItem).filter((item): item is MessageCenterItem => item !== null)
+    const items = list.map(row => platformItem(row, link.baseUrl)).filter((item): item is MessageCenterItem => item !== null)
     const unread = items.filter(item => !item.read).length
     state.available = true
     state.unread = unread
@@ -159,7 +180,7 @@ async function readAipdd(ctx: Context): Promise<SourceRead> {
       return { items: [], state }
     }
     const list = Array.isArray(object(envelope.data).list) ? object(envelope.data).list as Json[] : []
-    const items = list.map(aipddItem).filter((item): item is MessageCenterItem => item !== null)
+    const items = list.map(row => aipddItem(row, base)).filter((item): item is MessageCenterItem => item !== null)
     let unread = items.filter(item => !item.read).length
     try {
       const count = await getJson(`${base}/api/v1/notifications/unread-count`, { authorization: `Bearer ${key}` })

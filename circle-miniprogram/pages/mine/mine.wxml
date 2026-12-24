@@ -17,6 +17,12 @@
     </view>
   </view>
 
+  <view class="card" wx:if="{{!loading && error}}">
+    <view class="empty" style="padding: 0 0 16rpx;">加载失败</view>
+    <view class="muted" style="text-align:center" wx:if="{{error !== '加载失败'}}">{{error}}</view>
+    <view class="btn" style="margin-top:24rpx;text-align:center" bindtap="retry">重试</view>
+  </view>
+
   <view class="card">
     <view class="row between">
       <view bindtap="openMyGroups">我的圈子</view>
@@ -36,5 +42,5 @@
     <view class="content">{{item.content}}</view>
   </view>
 
-  <view class="empty" wx:if="{{!loading && ((tab === 'posts' && !myPosts.length) || (tab === 'favorites' && !favorites.length))}}">还没有内容</view>
+  <view class="empty" wx:if="{{!loading && !error && ((tab === 'posts' && !myPosts.length) || (tab === 'favorites' && !favorites.length))}}">还没有内容</view>
 </view>

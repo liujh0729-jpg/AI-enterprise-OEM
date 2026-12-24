@@ -325,3 +325,27 @@ describe('excel manual editing', () => {
     expect(() => service.setCell(id, { sheet: '不存在', cell: 'A1', value: 'x' })).toThrow('工作表「不存在」不存在')
   })
 })
+
+describe('excel defined names', () => {
+  it('defines, updates, deletes and round-trips workbook names', async () => {
+    const id = await imported()
+    const created = await service.setDefinedName(id, '销售额', '订单!$D$2:$D$3')
+    expect(created.definedNames).toEqual({ 销售额: '订单!$D$2:$D$3' })
+    const updated = await service.setDefinedName(id, '销售额', '订单!$D$2')
+    expect(updated.definedNames).toEqual({ 销售额: '订单!$D$2' })
+    expect(updated.revision).toBe(2)
+    const read = readXlsx(service.exportXlsx(id).body as Uint8Array)
+    expect(read.definedNames).toEqual({ 销售额: '订单!$D$2' })
+    const removed = await service.setDefinedName(id, '销售额', '')
+    expect(removed.definedNames).toBeUndefined()
+  })
+
+  it('rejects invalid names and keeps names from an imported workbook', async () => {
+    const id = await imported()
+    expect(() => service.setDefinedName(id, 'A1', '订单!$A$1')).toThrow('单元格地址')
+    expect(() => service.setDefinedName(id, '1x', '订单!$A$1')).toThrow('名称必须')
+    const withNames = buildXlsx(fixture(), { 明细: '订单!$A$1:$D$3' })
+    const project = await service.importXlsx({ bytes: withNames, filename: '带名称.xlsx' })
+    expect(project.definedNames).toEqual({ 明细: '订单!$A$1:$D$3' })
+  })
+})

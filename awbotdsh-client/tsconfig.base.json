@@ -30,7 +30,6 @@
     "paths": {
       "@aipdd/dsh-awbotdsh-aipdd": ["./packages/client/awbotdsh-aipdd/src/index.ts"],
       "@aipdd/dsh-awbotdsh-api-link": ["./packages/client/awbotdsh-api-link/src/index.ts"],
-      "@aipdd/dsh-awbotdsh-local-compute": ["./packages/client/awbotdsh-local-compute/src/index.ts"],
       "@aipdd/dsh-awbotdsh-host-kit": ["./packages/host/awbotdsh-host-kit/src/index.ts"],
       "@aipdd/dsh-awbotdsh-intelligent-ecosystem": ["./packages/client/awbotdsh-intelligent-ecosystem/src/index.ts"],
       "@aipdd/dsh-awbotdsh-intelligent-ecosystem/client": ["./packages/client/awbotdsh-intelligent-ecosystem/src/client/index.ts"],

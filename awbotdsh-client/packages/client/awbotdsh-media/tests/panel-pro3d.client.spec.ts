@@ -88,14 +88,19 @@ function click(selector: string): void {
   node.dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
 }
 
-describe('3D 导演台入口', () => {
-  it('直接给出项目选择、能力说明与打开导演台入口，不再有白模与预演页签', () => {
+describe('3D 入口', () => {
+  it('直接给出项目选择、能力说明与打开 3D 入口，不再有白模与预演页签，也不再有在画布中查看项目按钮', () => {
     const { dp } = boot()
     openPro3d(dp)
 
     const text = document.body.textContent ?? ''
     expect(text).toContain('项目一')
     expect(text).toContain('相机关键帧')
+    expect(text).toContain('3D')
+    expect(text).not.toContain('3D 导演台')
+    expect(text).not.toContain('3D导演台')
+    expect(text).not.toContain('在画布中查看项目')
+    expect(document.querySelector('[data-act="pro3d-open-canvas"]')).toBeNull()
     expect(text).not.toContain('白模与预演')
     expect(text).not.toContain('导入白模视频')
     expect(text).not.toContain('环境说明')
@@ -104,7 +109,7 @@ describe('3D 导演台入口', () => {
     expect(document.querySelector('[data-act="pro3d-import"]')).toBeNull()
     const open = document.querySelector('[data-act="open-stage"]')
     expect(open).not.toBeNull()
-    expect(open?.textContent).toContain('打开 3D 导演台')
+    expect(open?.textContent).toContain('打开 3D 编辑器')
   })
 
   it('切换项目后入口面板立即指向新项目', () => {

@@ -3662,6 +3662,12 @@ abstract class L10n {
   /// **'已断开连接'**
   String get awbotUnbound;
 
+  /// No description provided for @awbotUnbindFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'断开连接失败：{message}'**
+  String awbotUnbindFailed(String message);
+
   /// No description provided for @awbotCommandsEmpty.
   ///
   /// In zh, this message translates to:
@@ -3907,6 +3913,30 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'断开直连'**
   String get awbotDirectUnpair;
+
+  /// No description provided for @awbotDirectUnpairTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'断开与这台电脑的直连？'**
+  String get awbotDirectUnpairTitle;
+
+  /// No description provided for @awbotDirectUnpairBody.
+  ///
+  /// In zh, this message translates to:
+  /// **'断开后这台电脑的指令台账会被删除、当前连接会断开，之后需要重新扫码配对。'**
+  String get awbotDirectUnpairBody;
+
+  /// No description provided for @awbotDirectUnpaired.
+  ///
+  /// In zh, this message translates to:
+  /// **'已断开与这台电脑的直连'**
+  String get awbotDirectUnpaired;
+
+  /// No description provided for @awbotDirectUnpairFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'断开直连失败：{message}'**
+  String awbotDirectUnpairFailed(String message);
 
   /// No description provided for @awbotDirectEmpty.
   ///

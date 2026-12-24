@@ -20,6 +20,13 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
     var formatTime = kit.formatTime
     var render = kit.render
     var showModal = kit.showModal
+    var confirmDialog = kit.confirmDialog
+
+    /** 是否在右栏「AI 处理」页面里：Agent 工具改完文档后据此自动刷新。 */
+    var IN_AI_SIDE = (function () {
+      try { return new URLSearchParams(window.location.search).get('aiSurface') === 'side' } catch (error) { return false }
+    })()
+    var SIDE_REFRESH_MS = 3000
 
     /** 共享图标：图标库未加载时退回原字符/文案，保证脚本单独可用。 */
     function iconOr (name: string, fallback: string): any {
@@ -64,6 +71,11 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
       presentFade: false,
       presenterMode: false,
       presentTimer: null,
+      // 排练计时：每页停留秒数，按演示 id 存在 localStorage；画笔只在放映时生效。
+      rehearsal: null,
+      slideEnteredAt: null,
+      penMode: false,
+      penColor: '#e11d48',
       newSlideTemplate: 'title',
       dragSlideId: '',
       presentNode: null,
@@ -88,8 +100,11 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
 
     /* ------------------------------------------------------------ 通用 */
 
+    /** 错误提示统一格式：消息 + 服务端给的可行动建议（guidance）。 */
     function errorText (error: any): string {
-      return error && error.message ? String(error.message) : String(error)
+      var message = error && error.message ? String(error.message) : String(error)
+      var guidance = error && error.guidance ? String(error.guidance) : ''
+      return guidance && message.indexOf(guidance) < 0 ? message + ' ' + guidance : message
     }
 
     /**
@@ -114,6 +129,7 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
       return h('div', { class: 'notice error has-actions', role: 'alert' },
         h('div', { class: 'notice-text' }, D.error),
         h('div', { class: 'notice-actions' },
+          D.deck ? h('button', { class: 'btn small', onclick: function () { D.error = ''; openDeck(D.deck.id) } }, t('common.retry')) : null,
           h('button', { class: 'btn small ghost', 'aria-label': t('common.close'), onclick: function () { D.error = ''; render() } }, '×')))
     }
 
@@ -264,9 +280,87 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
       reader.readAsDataURL(file)
     }
 
-    function removeDeck (deck: any): void {
+    /**
+     * 从本地 .pptx 提取主题（配色与字体）保存为自定义风格，并把当前演示切到该风格。
+     * 独立风格存在服务端，风格下拉与新建演示都能继续选用。
+     */
+    function importStyleFile (file: any): void {
+      if (!file || D.busy || !D.deck) return
+      var name = String(file.name || '')
+      if (!/\.pptx?$/i.test(name)) { toast(t('pp2.styleImportFailed'), 'error'); return }
+      var deckId = D.deck.id
+      D.busy = true
+      D.error = ''
+      render()
+      var reader = new FileReader()
+      reader.onerror = function () {
+        D.busy = false
+        D.error = t('pp2.styleImportFailed')
+        render()
+      }
+      reader.onload = function () {
+        var dataUrl = String(reader.result || '')
+        var base64 = dataUrl.slice(dataUrl.indexOf(',') + 1)
+        api('style/import', { base64: base64, name: name.replace(/\.[^.]+$/, ''), filename: name }).then(function (result: any) {
+          var newStyle = result && result.style ? result.style : null
+          return apiGet('styles').then(function (rows: any) {
+            D.styles = Array.isArray(rows) ? rows : []
+            if (newStyle && newStyle.id) {
+              return api('project/update', { id: deckId, styleId: newStyle.id }).then(function (deck: any) {
+                if (deck && Array.isArray(deck.slides)) D.deck = deck
+              })
+            }
+          })
+        }).then(function () {
+          D.busy = false
+          toast(t('pp2.styleImported'), 'ok')
+          render()
+        }).catch(function (error) {
+          D.busy = false
+          D.error = errorText(error)
+          reportError(error)
+          render()
+        })
+      }
+      reader.readAsDataURL(file)
+    }
+
+    /** 删除当前自定义风格，并切回默认风格。 */
+    function removeCustomStyle (): void {
+      if (!D.deck || D.busy) return
+      var deckId = D.deck.id
+      var styleId = String(D.deck.styleId || '')
+      if (styleId.indexOf('custom-') !== 0) return
+      if (!window.confirm(t('pp2.styleRemoveConfirm'))) return
+      D.busy = true
+      D.error = ''
+      render()
+      api('style/remove', { id: styleId }).then(function () {
+        return apiGet('styles')
+      }).then(function (rows: any) {
+        D.styles = Array.isArray(rows) ? rows : []
+        // 优先切回默认内置风格（与后端 pptStyleOf 的缺省一致）；列表里找不到时退到最后一个内置风格。
+        var fallback = ''
+        var builtins = D.styles.filter(function (style: any) { return style && String(style.id || '').indexOf('custom-') !== 0 })
+        var defaultStyle = builtins.filter(function (style: any) { return String(style.id) === 'swiss-minimal' })[0]
+        var picked = defaultStyle || builtins[0] || D.styles[D.styles.length - 1]
+        if (picked) fallback = String(picked.id)
+        return fallback ? api('project/update', { id: deckId, styleId: fallback }) : null
+      }).then(function (deck: any) {
+        if (deck && Array.isArray(deck.slides)) D.deck = deck
+        toast(t('pp2.styleRemoved'), 'ok')
+      }).catch(function (error) {
+        D.error = errorText(error)
+        reportError(error)
+      }).finally(function () {
+        D.busy = false
+        render()
+      })
+    }
+
+    async function removeDeck (deck: any): Promise<void> {
       if (!deck) return
-      if (!window.confirm(t('pp2.deleteConfirm'))) return
+      if (!(await confirmDialog(t('pp2.deleteConfirm'), { confirmLabel: t('common.delete') }))) return
       api('project/remove', { id: deck.id }).then(function () {
         D.decks = null
         ensureList()
@@ -290,6 +384,12 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
         { title: t('common.actions'), render: function (row: any) {
           return h('div', { class: 'pp2-row-actions' },
             h('button', { class: 'btn small', onclick: function () { openDeck(row.id) } }, t('pp2.open')),
+            h('button', { class: 'btn small', onclick: function () {
+              var raw = window.prompt(t('pp2.mergeInto'))
+              var otherId = Number(raw)
+              if (!otherId) return
+              api('merge', { id: row.id, otherId: otherId }).then(function () { D.decks = null; render() }).catch(reportError)
+            } }, t('pp2.merge')),
             h('button', { class: 'btn small danger', onclick: function () { removeDeck(row) } }, t('common.delete')))
         } },
       ]
@@ -338,6 +438,7 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
         var list = slides()
         D.slideId = list.length ? list[0].id : ''
         render()
+        scheduleSideRefresh()
       }).catch(function (error) {
         D.error = errorText(error)
         reportError(error)
@@ -345,8 +446,36 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
       })
     }
 
+    /**
+     * 右栏「AI 处理」页面里定时检查当前演示是否有外部修改（Agent 通过工具改完后自动刷新）。
+     * 只在右栏、页面可见、没有弹窗且不忙时轮询；比较 updatedAt，变化时保留当前选中页。
+     */
+    function scheduleSideRefresh (): void {
+      if (!IN_AI_SIDE) return
+      if (D.sideRefreshTimer) clearInterval(D.sideRefreshTimer)
+      D.sideRefreshTimer = setInterval(function () {
+        if (!D.deck || D.page !== 'ppt-project' || D.busy || D.presenting || D.presentNode || D.editingElement) return
+        if (document.hidden) return
+        var modalRoot = document.getElementById('modal-root')
+        if (modalRoot && modalRoot.childElementCount > 0) return
+        var deckId = D.deck.id
+        var knownUpdatedAt = D.deck.updatedAt
+        apiGet('project', { id: deckId }).then(function (fresh: any) {
+          if (!D.deck || D.deck.id !== deckId || !fresh || !Array.isArray(fresh.slides)) return
+          if (fresh.updatedAt === knownUpdatedAt) return
+          var slideId = D.slideId
+          D.deck = fresh
+          D.slideId = fresh.slides.some(function (slide: any) { return slide.id === slideId })
+            ? slideId
+            : (fresh.slides.length ? fresh.slides[0].id : '')
+          render()
+        }).catch(function () { /* 轮询失败不打扰用户，下一轮再试。 */ })
+      }, SIDE_REFRESH_MS)
+    }
+
     function back (): boolean {
       if (D.page === 'ppt-project') {
+        if (D.sideRefreshTimer) { clearInterval(D.sideRefreshTimer); D.sideRefreshTimer = null }
         D.page = 'ppt'
         D.deck = null
         D.slideId = ''
@@ -466,8 +595,70 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
       { id: 'blank', kind: 'blank' },
     ]
 
-    /** 按所选模板新建一页：先建空页，再播种元素与页型。 */
-    function addSlide (): void {
+    /**
+     * 把 Markdown 大纲追加成新页面：`## 标题` 或 `## N. 标题` 开一页，
+     * 其后的普通行作正文要点，`> 备注：` 写进演讲者备注。
+     */
+    function importOutlineIntoDeck (markdown: string): void {
+      if (!D.deck || D.busy) return
+      var pages: Array<{ title: string; bullets: string[]; notes: string }> = []
+      var current: { title: string; bullets: string[]; notes: string } | null = null
+      String(markdown).replace(/\r\n?/g, '\n').split('\n').forEach(function (line: string) {
+        var heading = /^##\s+(?:\d+[.、]\s*)?(.+)$/.exec(line.trim())
+        if (heading) {
+          current = { title: (heading[1] || '').trim().slice(0, 120), bullets: [], notes: '' }
+          pages.push(current)
+          return
+        }
+        if (!current) return
+        var note = /^>\s*备注[：:]\s*(.*)$/.exec(line.trim())
+        if (note) { current.notes = (current.notes ? current.notes + '\n' : '') + (note[1] || ''); return }
+        var text = line.replace(/^(?:[-*+]|\d+[.)])\s+/, '').trim()
+        if (text && !/^#\s/.test(line) && !/^---$/.test(text)) current.bullets.push(text)
+      })
+      if (!pages.length) { toast(t('pp2.outlineImportEmpty'), 'error'); return }
+      var deckId = D.deck.id
+      D.busy = true
+      D.error = ''
+      render()
+      var chain = Promise.resolve()
+      pages.slice(0, 60).forEach(function (page) {
+        chain = chain.then(function () {
+          return api('slide/add', { id: deckId }).then(function (deck: any) {
+            applyDeck(deck)
+            var list = slides()
+            var added: any = list.length ? list[list.length - 1] : null
+            if (!added) return
+            var elements: any[] = [{
+              type: 'text', x: 64, y: 48, w: 832, h: 64, text: page.title,
+              style: { fontSize: 32, bold: true, italic: false, underline: false, align: 'left', color: '#1A1A1A' },
+            }]
+            if (page.bullets.length) {
+              elements.push({
+                type: 'text', x: 64, y: 140, w: 832, h: 320, text: page.bullets.join('\n'),
+                style: { fontSize: 18, bold: false, italic: false, underline: false, align: 'left', color: '#333333' },
+              })
+            }
+            return api('slide/update', {
+              id: deckId, slideId: added.id, kind: 'content',
+              ...(page.notes ? { speakerNotes: page.notes } : {}),
+              elements: elements,
+            }).then(function (next: any) { applyDeck(next); D.slideId = added.id })
+          })
+        })
+      })
+      chain.then(function () {
+        toast(t('pp2.outlineImported', { count: pages.length }), 'ok')
+      }).catch(function (error) {
+        D.error = errorText(error)
+        reportError(error)
+      }).finally(function () {
+        D.busy = false
+        render()
+      })
+    }
+
+    /** 按所选模板新建一页：先建空页，再播种元素与页型。 */    function addSlide (): void {
       if (!D.deck || D.busy) return
       var template = D.newSlideTemplate || 'blank'
       var seed: any[] = []
@@ -500,9 +691,9 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
       })
     }
 
-    function removeSlide (): void {
+    async function removeSlide (): Promise<void> {
       if (!D.slideId) return
-      if (!window.confirm(t('pp2.removeSlideConfirm'))) return
+      if (!(await confirmDialog(t('pp2.removeSlideConfirm'), { confirmLabel: t('common.delete') }))) return
       act('slide/remove', { slideId: D.slideId })
     }
 
@@ -634,10 +825,10 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
     /**
      * 把当前演示文稿导出到会话工作区并交给原生 Office 编辑器打开；原生修改不回写模型。
      */
-    function openNative (): void {
+    async function openNative (): Promise<void> {
       if (!D.deck) return
       if (!D.sessionId) { toast(t('pp2.syncNeedSession'), 'error'); return }
-      if (!window.confirm(t('pp2.nativeConfirm'))) return
+      if (!(await confirmDialog(t('pp2.nativeConfirm'), { confirmLabel: t('common.actionOverwrite') }))) return
       exportToWorkspace()
     }
 
@@ -700,6 +891,24 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
       }))
     }
 
+    /**
+     * 点击功能区「AI」：把当前演示交给宿主的三栏 AI Agent 并预填提示词。
+     * 独立打开面板（没有宿主）时返回 false，调用方退回页内 AI 助手侧栏。
+     */
+    function askHostAi (): boolean {
+      if (!D.deck) { toast(t('pp2.noDeck'), 'error'); return true }
+      var prompt = t('pp2.aiAgentPrompt', { title: D.deck.title || '', id: D.deck.id })
+      if (kit.askAiAgent && kit.askAiAgent({ kind: 'daily-ppt', title: t('daily.pptTitle'), prompt: prompt, what: 'ppt', id: D.deck.id })) return true
+      return false
+    }
+
+    /** 切换页内 AI 助手侧栏。 */
+    function toggleLocalAi (): void {
+      D.aiOpen = !D.aiOpen
+      render()
+      if (D.aiOpen) loadRevisions()
+    }
+
     function ribbonButton (label: string, title: string, onclick: () => void, disabledOrOpts?: any): any {
       var options = disabledOrOpts && typeof disabledOrOpts === 'object' ? disabledOrOpts : { disabled: Boolean(disabledOrOpts) }
       var children: any[] = []
@@ -739,6 +948,15 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
           ribbonButton('', t('pp2.moveDown'), function () { act('slide/move', { slideId: D.slideId, direction: 'down' }) }, { disabled: busy || !hasSlide, icon: 'arrowDown', iconFallback: '↓' }),
         ]))
         groups.push(ribbonGroup(t('pp2.export'), [
+          ribbonButton(t('pp2.present'), t('pp2.presentTitle'), function () {
+            D.presenting = true
+            D.presentStartedAt = Date.now()
+            D.slideEnteredAt = Date.now()
+            D.rehearsal = loadRehearsal()
+            var list = slides()
+            if (!D.slideId && list.length) D.slideId = list[0].id
+            render()
+          }, { disabled: busy || !hasSlide, icon: 'play', iconFallback: '▶' }),
           ribbonButton(t('pp2.exportPptx'), t('pp2.exportPptx'), function () { exportDeck('pptx') }, { disabled: busy || D.exporting, icon: 'download', iconFallback: '' }),
           ribbonButton(t('pp2.exportMd'), t('pp2.exportMd'), function () { exportDeck('markdown') }, { disabled: busy || D.exporting, icon: 'download', iconFallback: '' }),
           ribbonButton(t('pp2.exportPatch'), t('pp2.exportPatch'), function () { exportDeck('pptx', true) }, { disabled: busy || D.exporting, icon: 'download', iconFallback: '' }),
@@ -798,7 +1016,10 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
         ]))
       } else if (D.ribbonTab === 'ai') {
         groups.push(ribbonGroup(t('pp2.ai'), [
-          ribbonButton(t('pp2.ai'), t('pp2.ai'), function () { D.aiOpen = !D.aiOpen; render(); if (D.aiOpen) loadRevisions() }, { active: D.aiOpen, icon: 'spark', iconFallback: '✦' }),
+          ribbonButton(t('pp2.aiButton'), t('pp2.aiAgentHint'), function () {
+            if (!askHostAi()) toggleLocalAi()
+          }, { disabled: busy || !D.deck, icon: 'spark', iconFallback: '' }),
+          ribbonButton(t('pp2.ai'), t('pp2.ai'), toggleLocalAi, { active: D.aiOpen, disabled: busy || !D.deck, icon: 'spark', iconFallback: '' }),
           ribbonButton(t('pp2.checkLayout'), t('pp2.checkLayout'), function () { runPptCheck() }, { disabled: busy || !D.deck, icon: 'search', iconFallback: '' }),
           ribbonButton(t('pp2.fixLayout'), t('pp2.fixLayout'), function () { fixPptLayout() }, { disabled: busy || !D.deck, icon: 'brush', iconFallback: '' }),
         ]))
@@ -1137,7 +1358,7 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
 
     function loadRevisions (): void {
       if (!D.deck) return
-      apiGet('revisions', { id: D.deck.id }).then(function (rows) {
+      api('revisions', { id: D.deck.id }).then(function (rows) {
         D.revisions = Array.isArray(rows) ? rows : []
         render()
       }).catch(reportError)
@@ -1235,13 +1456,25 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
           h('button', { class: 'pp2-slide-action', title: t('pp2.moveUp'), 'aria-label': t('pp2.moveUp'), disabled: busy || !hasSlide, onclick: function () { act('slide/move', { slideId: D.slideId, direction: 'up' }) } }, iconOr('arrowUp', '↑')),
           h('button', { class: 'pp2-slide-action', title: t('pp2.moveDown'), 'aria-label': t('pp2.moveDown'), disabled: busy || !hasSlide, onclick: function () { act('slide/move', { slideId: D.slideId, direction: 'down' }) } }, iconOr('arrowDown', '↓'))),
         isOutline
-          ? h('div', { class: 'pp2-outline-list' }, list.map(function (slide: any, index: number) {
-            var level = slide && slide.kind === 'section' ? 1 : 0
-            return h('button', {
-              class: 'pp2-outline-item' + (slide && slide.id === D.slideId ? ' active' : '') + (level ? ' level1' : ''),
-              onclick: function () { D.slideId = slide.id; render() },
-            }, String(index + 1) + '. ' + (slideText(slide) || t('pp2.emptySlide')))
-          }))
+          ? h('div', { class: 'pp2-outline-wrap' },
+            h('div', { class: 'pp2-outline-tools' },
+              h('button', {
+                class: 'btn small', disabled: busy || !D.deck,
+                title: t('pp2.outlineImportTitle'),
+                onclick: function () {
+                  if (!D.deck) return
+                  var raw = window.prompt(t('pp2.outlineImportHint'), '')
+                  if (!raw || !raw.trim()) return
+                  importOutlineIntoDeck(raw)
+                },
+              }, t('pp2.outlineImport'))),
+            h('div', { class: 'pp2-outline-list' }, list.map(function (slide: any, index: number) {
+              var level = slide && slide.kind === 'section' ? 1 : 0
+              return h('button', {
+                class: 'pp2-outline-item' + (slide && slide.id === D.slideId ? ' active' : '') + (level ? ' level1' : ''),
+                onclick: function () { D.slideId = slide.id; render() },
+              }, String(index + 1) + '. ' + (slideText(slide) || t('pp2.emptySlide')))
+            })))
           : list.map(function (slide: any, index: number) {
             return h('button', {
               class: 'pp2-strip-thumb' + (slide && slide.id === D.slideId ? ' active' : ''),
@@ -1287,6 +1520,9 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
       var master = D.deck && D.deck.master ? D.deck.master : null
       if (master && master.background) colors.background = master.background
       if (master && master.accentColor) colors.accent = master.accentColor
+      if (master && master.primaryColor) colors.primary = master.primaryColor
+      if (master && master.secondaryColor) colors.secondary = master.secondaryColor
+      if (master && master.textColor) colors.text = master.textColor
       return colors
     }
 
@@ -1899,41 +2135,68 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
       ])
     }
 
-    /** 母版编辑弹窗。 */
+    /**
+     * 母版编辑弹窗：背景、主题配色、标题/正文字体、页脚与标识。
+     * 修改立即应用到所有页面与 PPTX 导出；「恢复默认」清空母版覆盖。
+     */
     function openMasterDialog (): void {
       if (!D.deck) return
       var master = D.deck.master || {}
-      var background = h('input', { type: 'color', value: String(master.background || '#ffffff'), 'aria-label': t('pp2.masterBackground') })
-      var accent = h('input', { type: 'color', value: String(master.accentColor || styleColors().accent || '#e0322b'), 'aria-label': t('pp2.masterAccent') })
-      var headingFont = h('input', { type: 'text', class: 'pp2-ribbon-select', value: String(master.headingFont || ''), 'aria-label': t('pp2.masterHeadingFont') })
-      var bodyFont = h('input', { type: 'text', class: 'pp2-ribbon-select', value: String(master.bodyFont || ''), 'aria-label': t('pp2.masterBodyFont') })
+      var style = currentStyle() || {}
+      var styleColorsMap = style.colors || {}
+      var colorInput = function (key: string, label: string, fallback: string): any {
+        return h('label', { class: 'field' }, h('span', { class: 'field-label' }, label),
+          h('input', { type: 'color', value: String(master[key] || fallback), 'aria-label': label }))
+      }
+      var background = colorInput('background', t('pp2.masterBackground'), styleColorsMap.background || '#ffffff')
+      var primary = colorInput('primaryColor', t('pp2.masterPrimary'), styleColorsMap.primary || '#111111')
+      var secondary = colorInput('secondaryColor', t('pp2.masterSecondary'), styleColorsMap.secondary || '#555555')
+      var accent = colorInput('accentColor', t('pp2.masterAccent'), styleColorsMap.accent || '#e0322b')
+      var textColor = colorInput('textColor', t('pp2.masterText'), styleColorsMap.text || '#1a1a1a')
+      var headingFont = h('input', { type: 'text', class: 'pp2-ribbon-select', value: String(master.headingFont || style.fonts?.heading || ''), 'aria-label': t('pp2.masterHeadingFont') })
+      var bodyFont = h('input', { type: 'text', class: 'pp2-ribbon-select', value: String(master.bodyFont || style.fonts?.body || ''), 'aria-label': t('pp2.masterBodyFont') })
       var footer = h('input', { type: 'text', class: 'pp2-ribbon-select', value: String(master.footer || ''), 'aria-label': t('pp2.masterFooter') })
       var logo = h('input', { type: 'text', class: 'pp2-ribbon-select', value: String(master.logoText || ''), 'aria-label': t('pp2.masterLogo') })
       var showFooter = h('input', { type: 'checkbox', checked: master.showFooter !== false })
-      var field = function (label: string, control: any): any {
-        return h('label', { class: 'field' }, h('span', { class: 'field-label' }, label), control)
+      var modal: { close?: () => void } | null = null
+      var save = function (patch: Record<string, any>, closeAfter?: boolean): void {
+        D.busy = true
+        render()
+        api('master', Object.assign({ id: D.deck.id }, patch)).then(function (deck: any) {
+          applyDeck(deck)
+          toast(t('pp2.masterSaved'), 'ok')
+          if (closeAfter && modal && typeof modal.close === 'function') modal.close()
+        }).catch(reportError).finally(function () { D.busy = false; render() })
       }
-      showModal(t('pp2.masterTitle'), h('div', { class: 'office-modal-grid' },
-        field(t('pp2.masterBackground'), background),
-        field(t('pp2.masterAccent'), accent),
-        field(t('pp2.masterHeadingFont'), headingFont),
-        field(t('pp2.masterBodyFont'), bodyFont),
-        field(t('pp2.masterFooter'), footer),
-        field(t('pp2.masterLogo'), logo),
-        h('label', { class: 'office-check-row-inline' }, showFooter, ' ', t('pp2.masterShowFooter'))), [
+      modal = showModal(t('pp2.masterTitle'), h('div', { class: 'office-modal-grid' },
+        h('span', { class: 'field-label' }, t('pp2.masterColors')),
+        background, primary, secondary, accent, textColor,
+        headingFont, bodyFont, footer, logo,
+        h('label', { class: 'office-check-row-inline' }, showFooter, ' ', t('pp2.masterShowFooter')),
+        h('div', { class: 'toolbar' },
+          h('button', { class: 'btn small', onclick: function () {
+            save({
+              background: String(styleColorsMap.background || ''), primaryColor: String(styleColorsMap.primary || ''),
+              secondaryColor: String(styleColorsMap.secondary || ''), accentColor: String(styleColorsMap.accent || ''),
+              textColor: String(styleColorsMap.text || ''),
+              headingFont: String(style.fonts?.heading || ''), bodyFont: String(style.fonts?.body || ''),
+            }, true)
+          } }, t('pp2.masterApplyStyle')),
+          h('button', { class: 'btn small danger', onclick: function () {
+            save({ background: '', accentColor: '', primaryColor: '', secondaryColor: '', textColor: '', headingFont: '', bodyFont: '', footer: '', logoText: '' }, true)
+          } }, t('pp2.masterReset')))), [
         { label: t('common.cancel'), onClick: function (close: () => void) { close() } },
         { label: t('common.save'), kind: 'primary', onClick: function (close: () => void) {
           close()
-          D.busy = true
-          render()
-          api('master', {
-            id: D.deck.id, background: String(background.value), accentColor: String(accent.value),
+          save({
+            background: String(background.querySelector('input')?.value || ''),
+            primaryColor: String(primary.querySelector('input')?.value || ''),
+            secondaryColor: String(secondary.querySelector('input')?.value || ''),
+            accentColor: String(accent.querySelector('input')?.value || ''),
+            textColor: String(textColor.querySelector('input')?.value || ''),
             headingFont: String(headingFont.value || ''), bodyFont: String(bodyFont.value || ''),
             footer: String(footer.value || ''), logoText: String(logo.value || ''), showFooter: showFooter.checked,
-          }).then(function (deck: any) {
-            applyDeck(deck)
-            toast(t('pp2.masterSaved'), 'ok')
-          }).catch(reportError).finally(function () { D.busy = false; render() })
+          })
         } },
       ])
     }
@@ -2194,6 +2457,23 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
     }
 
     /** 画布：按容器宽度缩放 960x540，元素绝对定位。 */
+    /** 母版元素在当前画布上的预览：左上标识与底部页脚（导出 PPTX 时也会写入每页）。 */
+    function masterOverlay (): any[] {
+      var master = D.deck && D.deck.master ? D.deck.master : null
+      if (!master) return []
+      var nodes: any[] = []
+      if (String(master.logoText || '').trim()) {
+        nodes.push(h('div', {
+          class: 'pp2-master-overlay pp2-master-logo',
+          style: css({ color: master.accentColor || styleColors().accent || '#e0322b' }),
+        }, String(master.logoText)))
+      }
+      if (String(master.footer || '').trim() && master.showFooter !== false) {
+        nodes.push(h('div', { class: 'pp2-master-overlay pp2-master-footer' }, String(master.footer)))
+      }
+      return nodes
+    }
+
     function canvas (): any {
       var slide = currentSlide()
       if (!slide) return h('div', { class: 'pp2-canvas-wrap' }, h('div', { class: 'pp2-canvas-empty' }, t('pp2.noSlide')))
@@ -2209,7 +2489,7 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
           }),
           onclick: function () { if (D.selected) { D.selected = ''; render() } },
           onkeydown: canvasKeydown,
-        }, elements.map(elementNode)))
+        }, elements.map(elementNode), masterOverlay()))
     }
 
     /**
@@ -2292,7 +2572,20 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
               onchange: function (event: any) { setDeckStyle(String(event.target.value)) },
             }, (D.styles || []).map(function (style: any) {
               return h('option', { value: style.id, title: style.desc || '', selected: D.deck.styleId === style.id }, style.name || style.id)
-            })))),
+            })),
+            h('label', { class: 'btn small ghost pp2-style-import', title: t('pp2.styleImportHint') },
+              t('pp2.styleImport'),
+              h('input', {
+                type: 'file', accept: '.pptx,.ppt', class: 'file-input-hidden', 'aria-label': t('pp2.styleImport'),
+                onchange: function (event: any) {
+                  var file = event.target.files && event.target.files[0]
+                  importStyleFile(file)
+                  event.target.value = ''
+                },
+              })),
+            String(D.deck.styleId || '').indexOf('custom-') === 0
+              ? h('button', { class: 'btn small danger', disabled: D.busy, title: t('pp2.styleRemoveConfirm'), onclick: removeCustomStyle }, t('pp2.styleRemove'))
+              : null)),
         ribbon(),
         notice(),
         h('div', { class: 'pp2-main' }, slideStrip(), h('div', { class: 'pp2-canvas-column' },
@@ -2306,8 +2599,157 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
     /* ------------------------------------------------------------ 出口 */
 
     function page (): any {
+      if (D.presenting) return presentPage()
       if (D.page === 'ppt-project') return deckPage()
       return listPage()
+    }
+
+    /** 排练计时存在本机：键是演示 id，值是每页累计秒数。 */
+    function rehearsalKey (): string {
+      return 'pp2.rehearsal.' + String(D.deck ? D.deck.id : '')
+    }
+
+    function loadRehearsal (): Record<string, number> {
+      try {
+        var raw = window.localStorage.getItem(rehearsalKey())
+        var parsed = raw ? JSON.parse(raw) : null
+        return parsed && typeof parsed === 'object' ? parsed : {}
+      } catch (error) {
+        return {}
+      }
+    }
+
+    function saveRehearsal (record: Record<string, number>): void {
+      try { window.localStorage.setItem(rehearsalKey(), JSON.stringify(record)) } catch (error) { /* 隐私模式下写不进也不影响放映。 */ }
+    }
+
+    /** 把当前页停留的时间累加进排练计时（切换页或退出前调用）。 */
+    function commitSlideTime (): void {
+      if (!D.slideEnteredAt || !D.slideId || !D.rehearsal) return
+      var seconds = Math.max(0, Math.round((Date.now() - D.slideEnteredAt) / 1000))
+      D.rehearsal[D.slideId] = (D.rehearsal[D.slideId] || 0) + seconds
+      D.slideEnteredAt = Date.now()
+      saveRehearsal(D.rehearsal)
+    }
+
+    /**
+     * 放映模式：全屏画布 + 键盘翻页 + 演讲者视图（备注、下一页预览、计时）。
+     * Esc 退出，←/→ 或 PageUp/PageDown 翻页；排练计时按页累计并保存在本机，画笔可圈画重点。
+     */
+    function presentPage (): any {
+      var list = slides()
+      var index = Math.max(0, list.findIndex(function (slide: any) { return slide.id === D.slideId }))
+      var slide = list[index]
+      if (!slide) { D.presenting = false; return deckPage() }
+      if (D.rehearsal === null) D.rehearsal = loadRehearsal()
+      if (!D.slideEnteredAt) D.slideEnteredAt = Date.now()
+      var next = list[index + 1]
+      var stage = function (target: any, className: string): any {
+        if (!target) return h('div', { class: className + ' pp2-present-empty' }, t('pp2.endOfDeck'))
+        var colors = styleColors()
+        var elements = elementsOf(target).sort(function (a: any, b: any) { return (Number(a.z) || 0) - (Number(b.z) || 0) })
+        return h('div', {
+          class: className,
+          style: css({ background: target.background || colors.background || '#ffffff', color: colors.text || '#111' }),
+        }, elements.map(elementNode))
+      }
+      var goTo = function (target: any): void {
+        if (!target) return
+        commitSlideTime()
+        D.slideId = target.id
+        D.penMode = false
+        render()
+      }
+      var exit = function (): void {
+        commitSlideTime()
+        D.presenting = false
+        D.slideEnteredAt = null
+        D.penMode = false
+        render()
+      }
+      var elapsed = Math.max(0, Math.round((Date.now() - (D.presentStartedAt || Date.now())) / 1000))
+      var recorded = D.rehearsal[slide.id] || 0
+      var recordedTotal = Object.keys(D.rehearsal).reduce(function (sum: number, key: string) { return sum + (D.rehearsal[key] || 0) }, 0)
+      var transition = slide.transition || 'none'
+      var penOverlay = function (): any {
+        return h('canvas', {
+          class: 'pp2-pen-layer' + (D.penMode ? ' active' : ''),
+          onpointerdown: function (event: any) {
+            if (!D.penMode) return
+            var canvas: any = event.target
+            var rect = canvas.getBoundingClientRect()
+            var context = canvas.getContext('2d')
+            canvas.width = Math.round(rect.width)
+            canvas.height = Math.round(rect.height)
+            context.strokeStyle = D.penColor
+            context.lineWidth = 3
+            context.lineCap = 'round'
+            context.beginPath()
+            context.moveTo(event.clientX - rect.left, event.clientY - rect.top)
+            canvas.__drawing = true
+          },
+          onpointermove: function (event: any) {
+            var canvas: any = event.target
+            if (!D.penMode || !canvas.__drawing) return
+            var rect = canvas.getBoundingClientRect()
+            var context = canvas.getContext('2d')
+            context.lineTo(event.clientX - rect.left, event.clientY - rect.top)
+            context.stroke()
+          },
+          onpointerup: function (event: any) { event.target.__drawing = false },
+        })
+      }
+      return h('div', {
+        class: 'pp2-present',
+        tabindex: 0,
+        onkeydown: function (event: any) {
+          if (event.key === 'Escape') { event.preventDefault(); exit(); return }
+          if (event.key === 'ArrowRight' || event.key === 'PageDown' || event.key === ' ') {
+            event.preventDefault()
+            goTo(next)
+            return
+          }
+          if (event.key === 'ArrowLeft' || event.key === 'PageUp') {
+            event.preventDefault()
+            goTo(list[index - 1])
+          }
+        },
+      },
+      h('div', { class: 'pp2-present-main' },
+        h('div', { class: 'pp2-present-stage-wrap' + (transition !== 'none' ? ' pp2-transition-' + transition : '') },
+          stage(slide, 'pp2-present-stage'),
+          penOverlay())),
+      h('aside', { class: 'pp2-present-side' },
+        h('div', { class: 'pp2-present-head' },
+          h('strong', null, t('pp2.presenting', { current: index + 1, total: list.length })),
+          h('span', { class: 'muted' }, formatClock(elapsed)),
+          h('button', { class: 'btn small', onclick: exit }, t('pp2.exitPresent'))),
+        h('div', { class: 'pp2-present-timing' },
+          h('div', { class: 'row-between' },
+            h('span', { class: 'muted' }, t('pp2.rehearsalThis', { time: formatClock(recorded) })),
+            h('span', { class: 'muted' }, t('pp2.rehearsalTotal', { time: formatClock(recordedTotal) }))),
+          h('div', { class: 'row' },
+            h('button', { class: 'btn small' + (D.penMode ? ' primary' : ''), onclick: function () { D.penMode = !D.penMode; render() } }, t('pp2.pen')),
+            h('input', {
+              type: 'color', value: D.penColor, title: t('pp2.penColor'), 'aria-label': t('pp2.penColor'),
+              onchange: function (event: any) { D.penColor = String(event.target.value) },
+            }),
+            h('button', { class: 'btn small ghost', onclick: function () { D.rehearsal = {}; saveRehearsal({}); render() } }, t('pp2.rehearsalReset')))),
+        h('div', { class: 'pp2-present-notes' },
+          h('h4', null, t('pp2.speakerNotes')),
+          h('div', null, slide.speakerNotes || t('pp2.noNotes'))),
+        h('div', { class: 'pp2-present-next' },
+          h('h4', null, t('pp2.nextSlide')),
+          stage(next, 'pp2-present-thumb'))),
+      h('div', { class: 'pp2-present-controls' },
+        h('button', { class: 'btn small', disabled: index === 0, onclick: function () { goTo(list[index - 1]) } }, '←'),
+        h('span', null, t('pp2.presenting', { current: index + 1, total: list.length })),
+        h('button', { class: 'btn small', disabled: !next, onclick: function () { goTo(next) } }, '→')))
+    }
+
+    function formatClock (seconds: number): string {
+      var minutes = Math.floor(seconds / 60)
+      return (minutes < 10 ? '0' : '') + minutes + ':' + (seconds % 60 < 10 ? '0' : '') + (seconds % 60)
     }
 
     /**

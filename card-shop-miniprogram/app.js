@@ -9,6 +9,16 @@ const session = require("./utils/session");
 const DEFAULT_THEME = "#3370ff";
 const DEFAULT_SITE_NAME = "卡密商城";
 
+/** 暗色模式下保留 app.json + theme.json 的暗色变量，不再用品牌色覆盖导航栏。 */
+function isDarkTheme() {
+  try {
+    const info = wx.getAppBaseInfo ? wx.getAppBaseInfo() : wx.getSystemInfoSync();
+    return !!(info && info.theme === "dark");
+  } catch (e) {
+    return false;
+  }
+}
+
 /** 主题色可深可浅：导航栏前景按亮度取黑/白，避免标题看不见。 */
 function frontColorOf(hex) {
   const color = String(hex || "").replace("#", "");
@@ -35,6 +45,7 @@ App({
   },
 
   onLaunch() {
+    this.bindThemeChange();
     this.apply(session.getBootstrap(), true);
     this.globalData.ready = this.loadBootstrap();
     // 顾客令牌只服务「我的订单」；失败不打扰浏览。
@@ -71,14 +82,31 @@ App({
     this.globalData.slogan = (data && data.slogan) || "";
     this.globalData.toggles = (data && data.toggles) || {};
 
+    this.applyChrome(themeColor);
+    wx.setNavigationBarTitle({ title: siteName });
+  },
+
+  /** 浅色下用品牌色覆盖导航栏；暗色保留 theme.json 的暗色变量。 */
+  applyChrome(color, forceLight) {
+    if (color) this._chromeColor = color;
+    if (!this._chromeColor) return;
+    if (!forceLight && isDarkTheme()) return;
     wx.setNavigationBarColor({
-      frontColor: frontColorOf(themeColor),
-      backgroundColor: themeColor,
+      frontColor: frontColorOf(this._chromeColor),
+      backgroundColor: this._chromeColor,
       fail: function () {
         /* 页面自定义导航时忽略 */
       },
     });
-    wx.setNavigationBarTitle({ title: siteName });
+  },
+
+  /** 系统主题切换时只恢复浅色品牌色；切到暗色交给 theme.json。 */
+  bindThemeChange() {
+    if (this._themeChangeBound || !wx.onThemeChange) return;
+    this._themeChangeBound = true;
+    wx.onThemeChange((res) => {
+      if (res && res.theme === "light") this.applyChrome("", true);
+    });
   },
 
   ensureReady() {

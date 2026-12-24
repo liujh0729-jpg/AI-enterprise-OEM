@@ -302,7 +302,9 @@ describe('FileSystemSkillProvider', () => {
     await rm(join(root, 'flat-skill.md'))
 
     expect(listedBeforeDelete.map(skill => skill.name)).toEqual([
+      'Bad_Name',
       'flat-skill',
+      'missing-description',
       'model-only-skill',
       'no-trailing-body',
       'rich-skill',
@@ -326,7 +328,9 @@ describe('FileSystemSkillProvider', () => {
       invocation: { modelInvocable: true, userInvocable: true },
       metadata: { owner: 'tests' },
     })
-    expect(await ctx.skills.get('Bad_Name')).toBeUndefined()
+    // Non-kebab-case names and empty descriptions are reported, not dropped.
+    expect(await ctx.skills.get('Bad_Name')).toMatchObject({ name: 'Bad_Name' })
+    expect(await ctx.skills.get('missing-description')).toMatchObject({ name: 'missing-description', description: '' })
   })
 
   it('accepts the documented boolean spellings for invocation frontmatter', async () => {

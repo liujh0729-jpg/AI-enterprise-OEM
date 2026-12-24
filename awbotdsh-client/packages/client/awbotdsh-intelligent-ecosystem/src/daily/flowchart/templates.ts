@@ -4,6 +4,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import type { FlowDoc, FlowEdge, FlowNode } from './types.ts'
+import { compileStructured } from './structured.ts'
 
 export interface FlowTemplate {
   id: string
@@ -18,6 +19,10 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
   { id: 'swimlane', name: { zh: '泳道流程', en: 'Swimlane flow' }, desc: { zh: '按角色分泳道的跨部门流程', en: 'Cross-team flow split by lanes' } },
   { id: 'sequence', name: { zh: '顺序步骤', en: 'Sequential steps' }, desc: { zh: '线性的多步骤流程', en: 'A linear multi-step process' } },
   { id: 'system', name: { zh: '系统交互', en: 'System interaction' }, desc: { zh: '用户与系统之间的请求响应', en: 'Request/response between user and system' } },
+  { id: 'layered-arch', name: { zh: '分层架构图', en: 'Layered architecture' }, desc: { zh: '接入、业务、数据、基础设施四层', en: 'Access, business, data and infrastructure layers' } },
+  { id: 'erp-domains', name: { zh: '企业域分层', en: 'Enterprise domain layers' }, desc: { zh: '按业务域分层的企业架构', en: 'Enterprise architecture grouped by domain' } },
+  { id: 'approval-swimlane', name: { zh: '跨角色审批泳道', en: 'Cross-role approval lanes' }, desc: { zh: '申请、审批、财务、归档四泳道', en: 'Applicant, approver, finance and archive lanes' } },
+  { id: 'capability-matrix', name: { zh: '能力矩阵', en: 'Capability matrix' }, desc: { zh: '平台能力 × 终端形态对照表', en: 'Capabilities against client forms' } },
 ]
 
 export const FLOW_TEMPLATE_IDS = FLOW_TEMPLATES.map(item => item.id)
@@ -107,6 +112,61 @@ export function applyFlowTemplate(doc: FlowDoc, template: string): void {
       edge('user', 'ui'), edge('ui', 'api'), edge('api', 'db'),
       edge('db', 'api', '读取'), edge('api', 'ok', '成功'), edge('api', 'err', '失败'), edge('ok', 'user'),
     ]
+    return
+  }
+  if (template === 'layered-arch') {
+    Object.assign(doc, compileStructured({
+      kind: 'layered', title: '分层架构图',
+      layers: [
+        { name: '接入层', items: [{ label: 'Web 前端' }, { label: '移动端' }, { label: '开放 API' }], color: '#eef4ff' },
+        { name: '业务层', items: [{ label: '订单服务' }, { label: '用户服务' }, { label: '支付服务' }, { label: '通知服务' }], color: '#f0fbf4' },
+        { name: '数据层', items: [{ label: '主数据库' }, { label: '缓存' }, { label: '对象存储' }], color: '#fff7ee' },
+        { name: '基础设施', items: [{ label: '日志监控' }, { label: '消息队列' }, { label: '任务调度' }], color: '#f7f0ff' },
+      ],
+      links: [{ from: 'Web 前端', to: '订单服务' }, { from: '订单服务', to: '主数据库' }, { from: '订单服务', to: '消息队列' }],
+    }, doc))
+    return
+  }
+  if (template === 'erp-domains') {
+    Object.assign(doc, compileStructured({
+      kind: 'layered', title: '企业域分层',
+      layers: [
+        { name: '前端门户', items: [{ label: '管理后台' }, { label: '员工门户' }, { label: '客户门户' }], color: '#eef4ff' },
+        { name: '业务域', items: [{ label: '人力资源' }, { label: '财务' }, { label: '供应链' }, { label: '销售' }, { label: '客服' }, { label: '研发' }], color: '#f0fbf4' },
+        { name: '共享平台', items: [{ label: '工作流' }, { label: '权限中心' }, { label: '消息中心' }, { label: '主数据' }], color: '#fff7ee' },
+        { name: '数据底座', items: [{ label: '数据仓库' }, { label: '报表分析' }, { label: 'AI 模型' }], color: '#f7f0ff' },
+      ],
+    }, doc))
+    return
+  }
+  if (template === 'approval-swimlane') {
+    Object.assign(doc, compileStructured({
+      kind: 'swimlane', title: '跨角色审批泳道',
+      lanes: [
+        { name: '申请人', items: [{ id: 'submit', label: '提交申请' }, { id: 'resubmit', label: '补充材料' }] },
+        { name: '审批人', items: [{ id: 'review', label: '初审' }, { id: 'decide', label: '审批决定' }] },
+        { name: '财务', items: [{ id: 'pay', label: '付款' }] },
+        { name: '归档', items: [{ id: 'archive', label: '归档' }] },
+      ],
+      links: [
+        { from: 'submit', to: 'review' }, { from: 'review', to: 'decide' },
+        { from: 'decide', to: 'pay', label: '通过' }, { from: 'decide', to: 'resubmit', label: '退回' },
+        { from: 'pay', to: 'archive' },
+      ],
+    }, doc))
+    return
+  }
+  if (template === 'capability-matrix') {
+    Object.assign(doc, compileStructured({
+      kind: 'matrix', title: '能力矩阵',
+      columns: ['桌面端', 'Web', '移动端', '开放 API'],
+      rows: [
+        { name: '文档编辑', cells: ['完整', '基础', '查看', '否'] },
+        { name: 'AI 对话', cells: ['是', '是', '是', '是'] },
+        { name: '实时协作', cells: ['是', '是', '否', '否'] },
+        { name: '本地数据', cells: ['是', '受限', '是', '否'] },
+      ],
+    }, doc))
     return
   }
   // basic：沿用 newFlowDoc 的默认内容。

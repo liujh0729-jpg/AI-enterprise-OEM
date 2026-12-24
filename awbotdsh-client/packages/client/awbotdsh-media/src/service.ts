@@ -4,11 +4,18 @@ import type { IncomingMessage } from 'node:http'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type { DramaSettings, ProjectState, WhiteModelAsset } from './types.js'
+import type {
+  GarmentArtifact, GarmentDocument, GarmentEnvReport, GarmentExportFormat, GarmentSimulateInput, GarmentSimulateSummary,
+  GarmentStageProp, GarmentSummary,
+} from './contract/garment.js'
+import type { Generate3dInput, Generate3dResult, Model3dCatalog } from './contract/model3d.js'
+import type { StageActor, StageDocument } from './contract/stage.js'
 import type { JobStarter } from './jobs-adapters.js'
 import { JobProjects, jobSummary } from './jobs-adapters.js'
 import type { JobEventLog } from './jobs/event-log.js'
 import { JobStepJournal } from './jobs/step-journal.js'
 import { createLlmRunner, type LlmRunner } from './llm.js'
+import { assistPrompt, type PromptAssistInput, type PromptAssistResult } from './toolbox/prompt-assist.js'
 import { loadSettingsReport, pluginRoot } from './settings.js'
 import { bindRoot } from './tools/vectcut/paths.js'
 import { DramaToolbox } from './toolbox/service.js'
@@ -28,6 +35,7 @@ import { HarnessService } from './app/harness-service.js'
 import { ModelService } from './app/model-service.js'
 import { ProjectService } from './app/project-service.js'
 import { StageService } from './app/stage-service.js'
+import { GarmentService } from './app/garment-service.js'
 import { SystemService, type DramaState } from './app/system-service.js'
 import { ToolboxService } from './app/toolbox-service.js'
 import { VectcutService } from './app/vectcut-service.js'
@@ -62,6 +70,7 @@ export class CreationService {
   harnessCache: HarnessService | undefined
   private systemCache: SystemService | undefined
   private stageCache: StageService | undefined
+  private garmentCache: GarmentService | undefined
 
   private constructor(
     private readonly ctx: Context,
@@ -89,7 +98,9 @@ export class CreationService {
     const toolTasks = new ToolTaskManager(join(pluginRoot(), 'tool-tasks.json'), jobs ?? null, ctx.logger)
     await toolTasks.init()
     const service = new CreationService(ctx, jobs ?? null, toolTasks, settings, warnings)
-    if (options.harnessCollectionsDir !== undefined) service.harnessCache = new HarnessService({ collectionsDir: options.harnessCollectionsDir })
+    if (options.harnessCollectionsDir !== undefined) {
+      service.harnessCache = new HarnessService({ collectionsDir: options.harnessCollectionsDir })
+    }
     return service
   }
 
@@ -120,6 +131,11 @@ export class CreationService {
   /** `/api/creation/v1/jobs/{id}/events` 复用同一份事件日志；单测桩可能没有该入口。 */
   jobEventLog(): JobEventLog {
     return this.jobJournal.log()
+  }
+
+  /** 提示词助手：优化、反向词或按平台语法适配草稿。 */
+  promptAssist(input: PromptAssistInput): Promise<PromptAssistResult> {
+    return assistPrompt(this.llm, input)
   }
 
   private deps(): DramaDeps {
@@ -188,6 +204,11 @@ export class CreationService {
     return this.stageCache
   }
 
+  private get garment(): GarmentService {
+    this.garmentCache ??= new GarmentService(this.deps())
+    return this.garmentCache
+  }
+
   /** 3D 导演台列表（索引视图）。 */
   async stageList(projectId: string): Promise<Record<string, unknown>> {
     return this.stage.listStages(projectId)
@@ -223,6 +244,18 @@ export class CreationService {
     return this.stage.planStage(projectId, stageId, prompt)
   }
 
+  /** 图片生成 3D 可用的模型目录（DSH 模型网关里的模型 + 当前默认）。 */
+  async model3dCatalog(): Promise<Model3dCatalog> {
+    return this.garment.model3dCatalog()
+  }
+
+  /** 图片生成 3D 并加入导演台活动镜头。 */
+  async stageGenerate3d(
+    input: Generate3dInput & { stageId: string },
+  ): Promise<Generate3dResult & { stage?: StageDocument; actor?: StageActor }> {
+    return this.stage.generate3d(input)
+  }
+
   /** Blender 可用性检查。 */
   async blenderStatus(blenderBin?: string): Promise<{ available: boolean; version?: string }> {
     return this.stage.blenderStatus(blenderBin)
@@ -231,6 +264,76 @@ export class CreationService {
   /** 把 .blend 转成项目内 GLB。 */
   async importBlend(projectId: string, blendPath: string, blenderBin?: string): Promise<{ file: string; elapsedMs: number }> {
     return this.stage.importBlend(projectId, blendPath, blenderBin)
+  }
+
+  /** 3D 服装设计：环境总报告（内置引擎始终就绪，无需外部软件）。 */
+  async garmentEnv(): Promise<GarmentEnvReport> {
+    return this.garment.envReport()
+  }
+
+  /** 3D 服装设计：内置版型模板列表。 */
+  garmentTemplates(): Array<{ id: string; name: string; nameEn: string; pieceCount: number }> {
+    return this.garment.templates()
+  }
+
+  /** 3D 服装设计：项目款式列表。 */
+  async garmentList(projectId: string): Promise<{ garments: GarmentSummary[]; broken: string[] }> {
+    return this.garment.listGarments(projectId)
+  }
+
+  /** 3D 服装设计：读取单个款式文档。 */
+  async garmentOf(projectId: string, garmentId: string): Promise<GarmentDocument> {
+    return this.garment.getGarment(projectId, garmentId)
+  }
+
+  /** 3D 服装设计：新建款式（可按版型模板）。 */
+  async createGarment(projectId: string, title: string, templateId?: string): Promise<GarmentDocument> {
+    return this.garment.createGarment(projectId, title, templateId ?? '')
+  }
+
+  /** 3D 服装设计：保存款式文档。 */
+  async saveGarment(document: unknown): Promise<GarmentDocument> {
+    return this.garment.saveGarment(document)
+  }
+
+  /** 3D 服装设计：上传图片生成 3D 模型并登记到款式（不传 garmentId 时新建款式）。 */
+  async garmentGenerate3d(
+    input: Generate3dInput & { garmentId?: string },
+  ): Promise<Generate3dResult & { garment?: GarmentDocument }> {
+    return this.garment.generate3d(input)
+  }
+
+  /** 3D 服装设计：删除款式（需 confirm）。 */
+  async deleteGarment(projectId: string, garmentId: string, confirm: boolean): Promise<{ deleted: string }> {
+    return this.garment.deleteGarment(projectId, garmentId, confirm)
+  }
+
+  /** 3D 服装设计：宿主端布料模拟（PBD 纯函数解算）。 */
+  async simulateGarment(input: GarmentSimulateInput): Promise<GarmentSimulateSummary> {
+    return this.garment.simulateGarment(input)
+  }
+
+  /** 3D 服装设计：导出模型 / 纸样 / 上传渲染的快照与视频。 */
+  /** 3D 服装设计：导入外部 3D 模型（GLB / GLTF / FBX）并登记为舞台物件。 */
+  async garmentImportModel(input: {
+    readonly projectId: string
+    readonly garmentId: string
+    readonly base64: string
+    readonly format: string
+    readonly name?: string
+  }): Promise<{ readonly prop: GarmentStageProp; readonly garment: GarmentDocument }> {
+    return this.garment.importGarmentModel(input)
+  }
+
+  async exportGarment(input: {
+    projectId: string
+    garmentId: string
+    format: GarmentExportFormat
+    frame?: number
+    base64?: string
+    text?: string
+  }): Promise<GarmentArtifact> {
+    return this.garment.exportGarment(input)
   }
 
   /** 接收导演台导出文件并登记为白模素材。 */
@@ -262,6 +365,18 @@ export class CreationService {
 
   async replanVectcutSegment(body: Record<string, unknown>): Promise<Record<string, unknown>> {
     return this.vectcut.replanVectcutSegment(body)
+  }
+
+  async vectcutEditorAction(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.vectcut.vectcutEditorAction(body)
+  }
+
+  async vectcutEditorPolish(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.vectcut.vectcutEditorPolish(body)
+  }
+
+  async vectcutEditorAgent(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.vectcut.vectcutEditorAgent(body)
   }
 
   async startVectcutAutomation(body: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -327,6 +442,20 @@ export class CreationService {
 
   async vectcutPresetAction(body: Record<string, unknown>): Promise<Record<string, unknown>> {
     return this.vectcut.vectcutPresetAction(body)
+  }
+
+  async vectcutNleExport(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.vectcut.vectcutNleExport(body)
+  }
+
+  /** 下载真实导出渲染的成品文件：id 与文件名都校验，越界或不存在返回 null。 */
+  vectcutEditorExportFile(documentId: string, file: string): string | null {
+    return this.vectcut.vectcutEditorExportFile(documentId, file)
+  }
+
+  /** 剪辑器预览用的本地媒体文件：只接受媒体扩展名的绝对路径。 */
+  vectcutEditorLocalMedia(path: string): string | null {
+    return this.vectcut.vectcutEditorLocalMedia(path)
   }
 
   vectcutToolBridge(): VectcutToolBridge {

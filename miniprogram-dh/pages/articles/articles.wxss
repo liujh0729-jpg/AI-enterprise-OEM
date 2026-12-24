@@ -16,7 +16,7 @@
 .article-summary {
   margin-top: 10rpx;
   font-size: 24rpx;
-  color: #8a8f99;
+  color: var(--text-muted, #8a8f99);
   line-height: 1.6;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -28,7 +28,7 @@
 .article-time {
   margin-top: 12rpx;
   font-size: 22rpx;
-  color: #b6bbc4;
+  color: var(--text-placeholder, #b6bbc4);
 }
 
 .article-cover {
@@ -36,6 +36,6 @@
   height: 120rpx;
   margin-left: 20rpx;
   border-radius: 12rpx;
-  background: #e8eaee;
+  background: var(--bg-placeholder, #e8eaee);
   flex: none;
 }

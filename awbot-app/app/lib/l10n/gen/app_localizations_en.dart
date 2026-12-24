@@ -2030,6 +2030,11 @@ class L10nEn extends L10n {
   String get awbotUnbound => 'Disconnected';
 
   @override
+  String awbotUnbindFailed(String message) {
+    return 'Disconnect failed: $message';
+  }
+
+  @override
   String get awbotCommandsEmpty => 'No platform commands yet.';
 
   @override
@@ -2160,6 +2165,21 @@ class L10nEn extends L10n {
 
   @override
   String get awbotDirectUnpair => 'Disconnect';
+
+  @override
+  String get awbotDirectUnpairTitle => 'Disconnect from this computer?';
+
+  @override
+  String get awbotDirectUnpairBody =>
+      'This deletes this computer\'s command history and ends the current connection; scan the code again to pair.';
+
+  @override
+  String get awbotDirectUnpaired => 'Disconnected from this computer';
+
+  @override
+  String awbotDirectUnpairFailed(String message) {
+    return 'Disconnect failed: $message';
+  }
 
   @override
   String get awbotDirectEmpty => 'No messages yet. Messages from the computer appear here.';

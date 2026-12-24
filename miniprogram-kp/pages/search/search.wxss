@@ -15,7 +15,7 @@
   height: 72rpx;
   padding: 0 20rpx;
   border-radius: 999rpx;
-  background: #fff;
+  background: var(--bg-card, #ffffff);
   box-sizing: border-box;
 }
 
@@ -26,7 +26,7 @@
 
 .search-clear {
   font-size: 22rpx;
-  color: #8a8f99;
+  color: var(--text-tertiary, #8a8f99);
   padding-left: 16rpx;
 }
 
@@ -56,8 +56,8 @@
   padding: 8rpx 24rpx;
   margin: 0 16rpx 16rpx 0;
   border-radius: 999rpx;
-  background: #f2f3f5;
-  color: #4e5561;
+  background: var(--bg-subtle, #f2f3f5);
+  color: var(--text-secondary, #4e5561);
   font-size: 24rpx;
 }
 
@@ -67,7 +67,7 @@
 
 .load-tip {
   text-align: center;
-  color: #8a8f99;
+  color: var(--text-tertiary, #8a8f99);
   font-size: 24rpx;
   padding: 20rpx 0 40rpx;
 }

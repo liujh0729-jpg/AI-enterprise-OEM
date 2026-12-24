@@ -2,8 +2,8 @@
   display: flex;
   align-items: center;
   padding: 20rpx 24rpx;
-  background: #fffbe6;
-  color: #8a6d1b;
+  background: var(--warning-bg, #fffbe6);
+  color: var(--warning-text, #8a6d1b);
   font-size: 24rpx;
   box-sizing: border-box;
 }

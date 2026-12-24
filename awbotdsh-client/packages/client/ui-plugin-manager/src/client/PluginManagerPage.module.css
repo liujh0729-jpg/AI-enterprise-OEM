@@ -1489,6 +1489,16 @@ label.registryOption {
   --dsw-alias-button-primary-hover: var(--dsw-alias-state-error-primary);
 }
 
+/* Uninstall impact: metadata description, declared feature rows, and live run state. */
+.confirmDesc { margin: 0 0 10px; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+.confirmFeatures { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.confirmFeaturesLabel { margin: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); }
+.confirmFeatureList { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.confirmFeature { display: flex; flex-direction: column; gap: 2px; font-size: 13px; line-height: 20px; }
+.confirmFeatureTitle { color: var(--dsw-alias-label-primary); overflow-wrap: anywhere; }
+.confirmFeatureDesc { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+.confirmRunning { margin: 12px 0 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-state-warn-primary); }
+
 .detail {
   display: flex;
   flex-direction: column;

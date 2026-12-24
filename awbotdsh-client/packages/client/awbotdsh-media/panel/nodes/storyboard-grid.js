@@ -575,26 +575,34 @@
     var size = TEMPLATE_DIMS[S.template] ? S.template : '4'
     var shape = TEMPLATE_DIMS[size]
     var hasResult = taskIds().some(function (id) { return Boolean(id) })
-    if (hasResult && typeof window.confirm === 'function' && !window.confirm(DP.t('node.storyboardGridConfirmTemplate'))) return
-    if (S.running) {
-      S.error = DP.t('node.storyboardGridBusy')
+    var run = function () {
+      if (S.running) {
+        S.error = DP.t('node.storyboardGridBusy')
+        render()
+        return
+      }
+      stopTimer()
+      S.running = false
+      S.cancelRequested = false
+      S.previewIndex = -1
+      S.error = ''
+      store('rows', String(shape.rows))
+      store('cols', String(shape.cols))
+      store('template', size)
+      store('prompts', templateTexts(size))
+      store('taskIds', [])
+      S.cells = []
+      cellsNow()
+      S.note = DP.t('node.storyboardGridApplied', { count: size })
       render()
+    }
+    if (hasResult) {
+      DP.confirm(DP.t('node.storyboardGridConfirmTemplate'), { confirmLabel: DP.t('action.apply') }).then(function (yes) {
+        if (yes) run()
+      })
       return
     }
-    stopTimer()
-    S.running = false
-    S.cancelRequested = false
-    S.previewIndex = -1
-    S.error = ''
-    store('rows', String(shape.rows))
-    store('cols', String(shape.cols))
-    store('template', size)
-    store('prompts', templateTexts(size))
-    store('taskIds', [])
-    S.cells = []
-    cellsNow()
-    S.note = DP.t('node.storyboardGridApplied', { count: size })
-    render()
+    run()
   }
 
   function changeDim(key, value) {

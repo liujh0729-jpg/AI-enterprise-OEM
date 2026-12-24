@@ -14,7 +14,10 @@
     <view class="content">{{item.intro}}</view>
   </view>
 
-  <view class="empty" wx:if="{{!loading && !groups.length}}">还没有圈子</view>
+  <view class="empty" wx:if="{{!loading && !groups.length}}">
+    <view>还没有圈子</view>
+    <view class="btn" style="margin-top:24rpx;text-align:center" bindtap="applyGroup">创建圈子</view>
+  </view>
   <view class="empty" wx:if="{{loading}}">正在加载…</view>
 </view>
 

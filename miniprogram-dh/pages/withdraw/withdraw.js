@@ -110,24 +110,48 @@ Page({
       amountCents: Math.round(yuan * 100),
       method: this.data.method,
     };
+    let targetText = "";
     if (this.data.method === "bank") {
       payload.accountName = this.data.accountName;
       payload.accountNo = this.data.accountNo;
       payload.bankName = this.data.bankName;
+      const parts = [];
+      if (payload.bankName) parts.push(payload.bankName);
+      if (payload.accountName) parts.push("收款人 " + payload.accountName);
+      if (payload.accountNo) parts.push("卡号 " + payload.accountNo);
+      targetText = parts.join("，");
     } else {
       payload.qrUrl = this.data.qrUrl;
+      targetText = payload.qrUrl ? "已上传收款码" : "尚未上传收款码";
     }
-    this.setData({ submitting: true });
-    api
-      .withdrawApply(payload)
-      .then(() => {
-        this.setData({ submitting: false, amount: "" });
-        wx.showToast({ title: "已提交，等待审核" });
-        return this.reload();
-      })
-      .catch((error) => {
-        this.setData({ submitting: false });
-        auth.showError(error);
-      });
+    const methodText = payload.method === "bank" ? "银行卡" : "收款码";
+    const content =
+      "提现金额：" +
+      format.money(payload.amountCents) +
+      "\n收款方式：" +
+      methodText +
+      (targetText ? "（" + targetText + "）" : "") +
+      "\n提交后对应佣金立即冻结，需等待站点审核通过后打款；提交后不可撤销，请核对金额与收款信息。";
+    wx.showModal({
+      title: "确认提现申请",
+      content: content,
+      confirmText: "确认提交",
+      cancelText: "再检查",
+      success: (res) => {
+        if (!res.confirm) return;
+        this.setData({ submitting: true });
+        api
+          .withdrawApply(payload)
+          .then(() => {
+            this.setData({ submitting: false, amount: "" });
+            wx.showToast({ title: "已提交，等待审核" });
+            return this.reload();
+          })
+          .catch((error) => {
+            this.setData({ submitting: false });
+            auth.showError(error);
+          });
+      },
+    });
   },
 });

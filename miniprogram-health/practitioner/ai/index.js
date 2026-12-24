@@ -128,7 +128,7 @@ Page({
     api
       .staffAiEnabled({ enabled })
       .then(() => {
-        wx.showToast({ title: enabled ? "已开启 AI 医护" : "已关闭 AI 医护" });
+        wx.showToast({ title: enabled ? "已开启 AI 医护" : "已关闭 AI 医护", icon: "none" });
         return this.load();
       })
       .catch((error) => {

@@ -1,5 +1,5 @@
 {
   "navigationBarTitleText": "我获取的课程",
   "enablePullDownRefresh": true,
-  "backgroundColor": "#f5f6f8"
+  "backgroundColor": "@bgColor"
 }

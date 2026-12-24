@@ -57,7 +57,10 @@ Page({
     api
       .staffConsultAction({ id, action, reason: reason || "" })
       .then(() => {
-        wx.showToast({ title: action === "ACCEPT" ? "已接诊" : "已处理" });
+        wx.showToast({
+          title: action === "ACCEPT" ? "已接诊" : "已处理",
+          icon: action === "ACCEPT" ? "success" : "none",
+        });
         this.load();
       })
       .catch((error) => staff.handleError(error, "操作失败"));

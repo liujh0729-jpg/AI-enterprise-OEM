@@ -9,7 +9,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { MarketDownloadResult, MarketPage, MarketQuery, MarketWorkflowCard, MarketWorkflowDetail } from '../contract/market.js'
 import { categoryTabs, filterCategory, filterMarket, paginate, sortMarket } from './domain/catalog.js'
-import { LocalWorkflowSource, type ComfyRequester } from './adapters/local-source.js'
+import { LocalWorkflowSource, encodeUserDataPath, type ComfyRequester } from './adapters/local-source.js'
 import { CloudWorkflowSource } from './adapters/cloud-source.js'
 import { mediaLabel, mediaTypeOf, type MarketSourcePort, type WorkflowFile } from './adapters/workflow-files.js'
 import { resolveCloudKey } from './cloud-key.js'
@@ -81,7 +81,7 @@ export class WorkflowMarketService {
   }
 
   /**
-   * 下载：把来源工作流写进本机 ComfyUI 的 workflows 目录，随后在 ComfyUI 工作流浏览器里可见。
+   * 下载：把云端（或本机其他目录）的工作流写进本机 ComfyUI 的 workflows 目录，随后在 ComfyUI 工作流浏览器里可见。
    * 文件名 `AIPDD-<标题>-<时间戳>.json`，重名不覆盖。
    * @param source - 来源。
    * @param id - 工作流路径（来自列表）。
@@ -95,7 +95,13 @@ export class WorkflowMarketService {
     const stamp = Date.now().toString(36)
     const safeTitle = doc.title.replace(/[\\/:*?"<>|\s]+/g, '-').slice(0, 60) || 'workflow'
     const target = `workflows/AIPDD-${safeTitle}-${stamp}.json`
-    const res = await this.comfy.fetch(`/userdata/${target}?overwrite=${overwrite ? 'true' : 'false'}`, {
+    // 本机来源已在 workflows 目录：不必复制到自身；云端才写入。
+    if (source === 'local' && id === target) return { path: target, overwritten: false }
+    if (source === 'local' && id.startsWith('workflows/')) {
+      // 本机已在 workflows 下：返回原路径，让调用方直接在 ComfyUI 里打开。
+      return { path: id, overwritten: false }
+    }
+    const res = await this.comfy.fetch(`/userdata/${encodeUserDataPath(target)}?overwrite=${overwrite ? 'true' : 'false'}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(doc.graph),
@@ -105,13 +111,19 @@ export class WorkflowMarketService {
     return { path: target, overwritten: overwrite }
   }
 
+  /** 列表卡片缓存：本机来源按文件路径+修改时间失效，避免每次翻页都重读全部工作流。 */
+  private readonly cardCache = new Map<string, { signature: string; card: MarketWorkflowCard }>()
+
   /** 把文件清单读成卡片；单个文件失败时跳过，不让一条坏文件拖垮整个列表。 */
   private async cards(source: MarketSourcePort, files: readonly WorkflowFile[], signal?: AbortSignal): Promise<MarketWorkflowCard[]> {
     const rows = await Promise.all(files.map(async (file): Promise<MarketWorkflowCard | null> => {
+      const signature = `${file.path}|${file.modified}|${file.bytes}`
+      const cached = this.cardCache.get(file.path)
+      if (cached?.signature === signature) return cached.card
       try {
         const doc = await source.read(file.path, signal)
         const mediaType = mediaTypeOf(doc.graph)
-        return {
+        const card: MarketWorkflowCard = {
           id: doc.path,
           title: doc.title,
           summary: summarize(doc.graph),
@@ -127,6 +139,10 @@ export class WorkflowMarketService {
           likeCount: 0,
           updatedAt: file.modified,
         }
+        this.cardCache.set(file.path, { signature, card })
+        // 有界缓存：目录很大时只保留最近的条目。
+        if (this.cardCache.size > 2000) this.cardCache.delete(this.cardCache.keys().next().value as string)
+        return card
       } catch {
         return null
       }

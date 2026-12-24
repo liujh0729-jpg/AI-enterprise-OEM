@@ -1,12 +1,14 @@
-# API and platform connection
+# Local compute, API Plaza and multimodal model gateway
 
 English | [中文](README.zh.md)
 
 `@aipdd/dsh-awbotdsh-api-link`
 
+Plugin display name: 本地算力API 广场与多模态模型网关
+
 ## Summary
 
-AWBotDSH platform integration plugin: pairs with the AWBot platform (pairing code, account login, remote connection), syncs platform model channels, exposes AIPDD multimodal and API Plaza media endpoints, serves the local MCP endpoint, and since the merger with the standalone AI surface and Browser & RPA plugins it also owns the「AI 处理」(AI process) surface that moves any feature page into the right Sidebar and lets the Agent observe and operate it, plus the fingerprint browser, managed Chrome extensions, screenshots and unified RPA router.
+AWBotDSH platform integration plugin: pairs with the AWBot platform (pairing code, account login, remote connection), syncs platform model channels, exposes AIPDD multimodal and API Plaza media endpoints, serves the local MCP endpoint, and owns the「AI 处理」(AI process) surface that moves any feature page into the right Sidebar and lets the Agent observe and operate it, plus the fingerprint browser, managed Chrome extensions, screenshots and unified RPA router. It also merges the former `@aipdd/dsh-awbotdsh-local-compute` plugin: local Ollama / ComfyUI hosting, the bundled official `@aipdd/cli` shared-compute client and the「本地算力」settings card, sidebar entry and AI surface page. It also includes client error reporting with queued delivery and the self-heal bridge.
 
 ## Features
 
@@ -17,7 +19,8 @@ AWBotDSH platform integration plugin: pairs with the AWBot platform (pairing cod
 - **MCP gateway**: exposes DSH tools to external MCP clients through the local `/mcp` endpoint.
 - **Environment monitor and assets**: runtime probing and one-click installation, digital asset upload (local / cloud / P2P), and plugin package P2P fetching and seeding.
 - **Browser and RPA**: bundled fingerprint browser profiles, managed Chrome extensions (Automa and AIPDD), kernel management, screenshots, the Chrome extension bridge and the unified DOM/visual RPA router; profiles, screenshots, settings and kernels live under `$DSH_HOME/awbotdsh-browser` and no model keys are stored.
-- **Client cards**: account binding, app settings, task board, environment panels and the browser settings card under the host settings and sidebar slots.
+- **Client cards**: account binding, app settings, task board, environment panels, the browser settings card and the「本地算力」settings card/sidebar entry under the host settings and sidebar slots.
+- **Client error reporting and self-heal bridge**: `src/inbox/error-report.ts` `ErrorReportClient` normalizes and POSTs reports to `${apiRoot(baseUrl)}/enterprise/client-errors` with `Authorization: Bearer <userToken>` (body: `module`, `content`, `clientRequestId?`, `clientVersion?`, `platform?`, `stack?`, `detail?`; `module` ≤ 80, `content` ≤ 500, `stack` ≤ 8000, `detail` ≤ 16000, capped by `normalizeErrorReport`). When unbound (no `baseUrl` or `userToken`) or when the request fails, reports are queued in memory (max 50, oldest dropped) and flushed automatically on `init()`, `claim()`, paired `switchServer()` and `refreshProfile()` once bound; a 401 clears the profile. Host routes are `POST /api/platform/link/<action>`: `error-report`, `error-report-status` (returns `{ bound, pending, queued }`, never the token or base URL) and `error-fix-request` (validated like `normalizeErrorReport` and forwarded to the requester registered by the ecosystem plugin via `LinkStore.setFixRequester`; with none registered it returns `{ ok: false, message: '自动修复服务尚未就绪，请稍后在 Agent 对话框里手动描述问题' }`). The renderer capture in `src/client/error-capture.ts` (`installErrorCapture`) listens to `window` `error` (script and resource errors) and `unhandledrejection`, wraps `console.error` (always forwarding to the original, restored on dispose, never throwing), skips messages containing `awbotdsh-error-report:` to prevent self-report loops, dedupes identical `module + content` within 60 seconds, derives the module from a leading `[module]` prefix (falling back to `客户端`) and keeps the newest 20 issues in memory (`issueStore`). Reports are submitted automatically by the client as soon as an error is captured (no user click on a submit button): the capture callback pushes the issue into `issueStore` and calls `autoReportIssue`, which POSTs `/api/platform/link/error-report`; unbound or failed reports stay in a bounded in-memory auto queue and are retried on `flushAutoReported()` (also wired to the `awbotdsh-link-changed` event in `src/client/index.ts`). The settings-header action `awbotdsh-error-report` (order 0, next to the 提建议 lightbulb `awbotdsh-feedback` at order 1) opens a read-only list dialog showing each issue with its automatic report state (已自动上报 / 已暂存，绑定后自动上报 / 自动上报失败，将自动重试), a per-item 修复 button and the pending count from `error-report-status`; a `shell.overlay` entry `awbotdsh-error-fix-prompt` (order 60) shows 「是否要修复？」 for new issues after mount, where 「是」 calls `error-fix-request` and shows the returned message and 「否」 closes. The `awbotdshLink` service gained `reportError(input)`, `setFixRequester(fn | undefined)` and `requestFix(input)`; locale keys live under `errorReport.*` in `src/client/locales.ts` (zh and en).
 
 ## AI process surface
 
@@ -52,6 +55,30 @@ Reading pages for a model: `awbotdsh_browser_read` with `mode: 'markdown'` picks
 The Host also provides the `awbotdshBrowser` service, with `distribute` (publish one title and content to several platforms through the bundled AIPDD extension) and `cdpPublish` (fill and submit one platform publish page over CDP as a fallback), for other plugins such as multi-platform sending; neither is a model tool.
 
 Security: CDP connects only to `127.0.0.1`; proxy passwords are encrypted with AES-256-GCM; RPA executes only in local windows and asks for confirmation on sensitive actions; no model keys are stored.
+
+## Local compute
+
+Merged from the former `@aipdd/dsh-awbotdsh-local-compute` package (`src/local-compute/`, `src/client/local-compute/`, `comfyui/`, `cli/`, `locale/`). The front-end experience is unchanged: the settings card is still registered as `awbotdsh-local-compute` under `settings.app.application` (label「本地算力」, order 8), the sidebar entry stays `awbotdsh-local-compute` (order 53), the main slot key stays `awbotdsh-local-compute`, the AI surface page stays `local-compute`, and the control plane stays `/api/local-compute`. The locale namespace remains `awbotdshLocalCompute`.
+
+- **Bundled AIPDD CLI**: the official `@aipdd/cli` binary ships under `cli/<platform>-<arch>` (`cli/win32-x64/aipdd.exe` + `cli/manifest.json`). CLI owns login, environment setup (`setup`), capability listing, trial, start/stop accepting, status, logs and earnings; the plugin only forwards calls and displays JSON results. Login uses the shared `AIPDD_API_KEY` credential and goes through stdin only.
+- **Single source of truth**: acceptance status, account/device identity, last heartbeat (`last_contact`), capability readiness, recent events and data directory all come from the CLI. The old in-plugin acceptance loop, heartbeat, Redis task channel and evidence signer were removed.
+- **Model P2P sharing**: models inside the CLI capability catalog are the downloadable scope. When a capability is actively accepting, its local model files are automatically published as P2P assets and served in pieces on `/api/local-compute/models/serve/<sha256>/<piece>`; when accepting stops, piece serving stops immediately. Only the currently accepting model seeds. Environment setup tries P2P first (searching online accepting nodes by capability) and falls back to CLI `setup` on a miss. It uses the `p2pEnv` shared settings and the `awbotdshP2P` node from the intelligent ecosystem.
+- **Local runtimes**: probes Ollama (`127.0.0.1:11434`) and ComfyUI (`127.0.0.1:8188`), hosts them through `ctx.subprocess`, and exposes `ctx.awbotdshLocalCompute` with the ComfyUI runtime URL for the Creation plugin.
+- **Bundled ComfyUI source**: ships the ComfyUI source under `comfyui/` and installs it into `$DSH_HOME/awbotdsh-local-compute/runtimes/comfyui/source` on first use; supports existing ComfyUI installations in `external` mode and auto-detection.
+- **Four settings tabs**: Overview (key, unified AIPDD key / shared-compute CLI card, device identity, invocation addresses), Compute setup (Ollama / ComfyUI and custom nodes), Model capabilities (acceptance panel, shared-compute switch, CLI capability table), Accepting log (CLI events and diagnostics).
+
+Local compute configuration lives in the same `awbotdsh-api-link` namespace:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `ollamaUrl` | `http://127.0.0.1:11434` | Ollama URL; loopback only |
+| `comfyuiUrl` | `http://127.0.0.1:8188` | ComfyUI URL; loopback only |
+| `comfyuiMode` | `bundled` | `bundled` uses the plugin-managed source; `external` uses the user's existing ComfyUI |
+| `defaultModel` | `qwen2.5:0.5b` | Default model for local inference |
+| `funasrUrl` / `lightx2vUrl` / `vectcutUrl` | Loopback defaults | Local service URLs; loopback only |
+| `comfyuiDir` | Empty | Existing ComfyUI install directory in `external` mode; when empty it is auto-detected |
+
+Local compute adds the `awbotdshLocalCompute` service and the tools `awbotdsh_local_compute_status`, `awbotdsh_local_infer`, `awbotdsh_local_compute_control` and `awbotdsh_local_compute_diagnostics`. Points are computed by the platform; the plugin never calculates or displays them locally.
 
 ## License
 
@@ -97,3 +124,6 @@ Does not invalidate reuse: tool schemas are stable across calls and the plugin a
 - Screenshots and browser profiles stay under `$DSH_HOME/awbotdsh-browser`, and sensitive actions require confirmation or explicit user authorization.
 - Bundled Automa and AIPDD extensions are loaded as real directories; the desktop installer must leave `bundled-extensions` unpacked outside asar.
 - Platform shared-compute and plaza backend endpoints follow the platform release; changes are tracked in this package rather than negotiated per call.
+- Local compute requires the bundled CLI binary for the current platform; the repository currently ships only `cli/win32-x64/aipdd.exe`. Device score and reputation score are not returned by the CLI yet, so the acceptance panel shows placeholders for them.
+- The bundled ComfyUI source and CLI are unpacked outside asar by the desktop packager under `@aipdd/dsh-awbotdsh-api-link/{comfyui,cli}`; the distributed client must rebuild after changing them.
+- Model P2P seeding requires the `awbotdshP2P` node service from the intelligent ecosystem and a reachable seed endpoint (configure `p2pEnv.advertiseEndpoint` when the local web origin is not reachable by other hosts). Only the capability currently accepting through the CLI seeds, and download lookup only covers CLI-returned capabilities.

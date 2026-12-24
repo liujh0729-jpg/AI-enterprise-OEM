@@ -1,5 +1,5 @@
 .link {
-  color: #1f6feb;
+  color: var(--brand, #1f6feb);
   font-size: 26rpx;
 }
 .addr {
@@ -7,7 +7,7 @@
   align-items: center;
   gap: 16rpx;
   padding: 20rpx 0;
-  border-bottom: 1rpx solid #f2f3f5;
+  border-bottom: 1rpx solid var(--border-light, #f2f3f5);
 }
 .addr:last-child {
   border-bottom: none;
@@ -16,9 +16,9 @@
   display: grid;
   gap: 8rpx;
   text-align: right;
-  color: #1f6feb;
+  color: var(--brand, #1f6feb);
   font-size: 24rpx;
 }
 .danger {
-  color: #dc2626;
+  color: var(--danger, #dc2626);
 }

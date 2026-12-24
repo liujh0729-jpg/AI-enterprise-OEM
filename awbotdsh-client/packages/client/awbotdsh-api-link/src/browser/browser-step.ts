@@ -2,9 +2,9 @@
 
 export type Step =
   | { op: 'fill'; selectors: readonly string[]; value: string }
-  | { op: 'click' | 'focus'; selectors: readonly string[] }
+  | { op: 'click' | 'focus' | 'hover' | 'dblclick' | 'rightclick'; selectors: readonly string[] }
   | { op: 'press'; key?: string; selectors?: string[]; options?: Record<string, unknown> }
-  | { op: 'read'; selectors: readonly string[]; mode?: 'last' | 'all' | 'count' | 'text' | 'attribute' | 'markdown'; attribute?: string; maxChars?: number; main?: boolean }
+  | { op: 'read'; selectors: readonly string[]; mode?: 'last' | 'all' | 'count' | 'text' | 'attribute' | 'markdown' | 'bbox'; attribute?: string; maxChars?: number; main?: boolean }
   | { op: 'wait'; selectors: readonly string[]; gone?: boolean; visible?: boolean; timeoutMs?: number }
   | { op: 'count'; selectors: readonly string[] }
   | { op: 'snapshot'; selectors: readonly string[]; maxElements?: number }
@@ -48,6 +48,8 @@ export interface StepResult {
   count?: number
   tag?: string
   elapsedMs?: number
+  /** read mode=bbox：元素视口矩形，取整并有界。 */
+  bbox?: { x: number; y: number; width: number; height: number }
   elements?: SnapshotElement[]
   fingerprint?: StepFingerprint
   candidates?: Array<{ selector: string; fingerprint: StepFingerprint }>
@@ -134,6 +136,47 @@ export const STEP_RUNNER = String.raw`async function (step) {
       try { el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window })); } catch (_) {}
     }
     try { el.click && el.click(); } catch (_) {}
+  };
+  // 指针动作：与 click 一样先滚入视口，再在元素上派发成对的 pointer/mouse 事件。
+  // 事件构造取自元素自己的 window（document.defaultView），不依赖全局 window：
+  // 注入脚本里的全局 window 在第三方页面与测试环境里未必存在。
+  // hover 只发移入/悬停；dblclick 连发两轮按下抬起并带 detail；rightclick 用右键（button=2）
+  // 再发 contextmenu，页面靠后者弹出菜单。
+  const pointer = (el, kind) => {
+    const view = (el.ownerDocument && el.ownerDocument.defaultView) || (typeof window === 'undefined' ? null : window);
+    try { el.scrollIntoView({ block: 'center', inline: 'center' }); } catch (_) {}
+    try { el.focus && el.focus(); } catch (_) {}
+    const fire = (type, init) => { try { el.dispatchEvent(new ((view && view.MouseEvent) || MouseEvent)(type, Object.assign({ bubbles: true, cancelable: true, view }, init))); } catch (_) {} };
+    const firePointer = (type, init) => {
+      const Pointer = view && view.PointerEvent;
+      if (Pointer) { try { el.dispatchEvent(new Pointer(type, Object.assign({ bubbles: true, cancelable: true, view, pointerType: 'mouse' }, init))); return; } catch (_) {} }
+      fire(type === 'pointerdown' ? 'mousedown' : type === 'pointerup' ? 'mouseup' : type.replace('pointer', 'mouse'), init);
+    };
+    if (kind === 'hover') {
+      firePointer('pointerover', {});
+      firePointer('pointerenter', {});
+      fire('mouseover', {});
+      fire('mouseenter', {});
+      fire('mousemove', {});
+      return;
+    }
+    const button = kind === 'rightclick' ? 2 : 0;
+    const rounds = kind === 'dblclick' ? 2 : 1;
+    for (let round = 1; round <= rounds; round += 1) {
+      firePointer('pointerdown', { button, buttons: button === 2 ? 2 : 1 });
+      fire('mousedown', { button, buttons: button === 2 ? 2 : 1, detail: round });
+      firePointer('pointerup', { button });
+      fire('mouseup', { button, detail: round });
+      fire('click', { button, detail: round });
+      if (round === 2) fire('dblclick', { button, detail: 2 });
+    }
+    if (kind === 'rightclick') fire('contextmenu', { button: 2 });
+  };
+  const bboxOf = (el) => {
+    const rect = el.getBoundingClientRect ? el.getBoundingClientRect() : { x: 0, y: 0, width: 0, height: 0 };
+    // 圆整并夹到有界范围：坐标可正可负（元素在视口外），尺寸只取非负。
+    const bound = (value, limit) => Math.max(-limit, Math.min(limit, Math.round(Number(value) || 0)));
+    return { x: bound(rect.x != null ? rect.x : rect.left, 100000), y: bound(rect.y != null ? rect.y : rect.top, 100000), width: bound(rect.width, 100000), height: bound(rect.height, 100000) };
   };
   const press = (el, key, options) => {
     const target = el || document.activeElement || document.body;
@@ -392,6 +435,11 @@ export const STEP_RUNNER = String.raw`async function (step) {
       return { ok: true, matched: true, value: markdown.slice(0, end).trimEnd(), truncated: true };
     }
     const nodes = matchAll(step.selectors); const values = [];
+    if (mode === 'bbox') {
+      const first = nodes[0];
+      if (!first) return { ok: false, matched: false, error: '页面没有匹配元素' };
+      return { ok: true, matched: true, bbox: bboxOf(first), count: nodes.length };
+    }
     for (const el of nodes) {
       if (values.length >= 100) break;
       const text = clip(textOf(el), 20000);
@@ -447,6 +495,10 @@ export const STEP_RUNNER = String.raw`async function (step) {
   }
   if (op === 'fill') { fill(found.el, String(step.value == null ? '' : step.value)); return { ok: true, matched: true, tag: found.el.tagName, contentEditable: Boolean(found.el.isContentEditable) }; }
   if (op === 'click') { click(found.el); return { ok: true, matched: true, tag: found.el.tagName, text: textOf(found.el).slice(0, 200) }; }
+  if (op === 'hover' || op === 'dblclick' || op === 'rightclick') {
+    pointer(found.el, op);
+    return { ok: true, matched: true, tag: found.el.tagName, text: textOf(found.el).slice(0, 200) };
+  }
   return { ok: false, matched: false, error: '不支持的动作：' + op };
 }`
 

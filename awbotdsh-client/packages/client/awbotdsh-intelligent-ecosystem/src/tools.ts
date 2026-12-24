@@ -46,7 +46,7 @@ export function insightTools(service: InsightService): ToolDefinition[] {
       name: 'intelligent_work_overview',
       description: '查看智慧分析当前状态：数据源、订阅、最近采集批次与热点/趋势摘要。中文：先调用它了解本机已有哪些采集配置和数据；没有数据时再决定配数据源或手动导入。英文：Show local insight sources, subscriptions, recent runs, and hotspot/trend summaries before collecting or reporting.',
       parameters: {
-        scope: { type: 'string' as const, enum: ['hotspot', 'trend'], description: 'hotspot=全域内容热点分析；trend=流行趋势分析。默认 hotspot。' },
+        scope: { type: 'string' as const, enum: ['hotspot', 'trend'], description: 'hotspot=全域内容热点分析；trend=时尚趋势分析。默认 hotspot。' },
         days: { type: 'number' as const, description: '统计窗口天数；热点默认 7，趋势默认 30。' },
       },
       output,

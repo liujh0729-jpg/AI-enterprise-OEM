@@ -18,11 +18,11 @@
   box-sizing: border-box;
   padding: 20rpx 24rpx;
   margin-bottom: 16rpx;
-  background: #fff;
+  background: var(--bg-card, #fff);
   border-radius: 16rpx;
   display: flex;
   flex-direction: column;
-  box-shadow: 0 2rpx 12rpx rgba(31, 35, 41, 0.04);
+  box-shadow: 0 2rpx 12rpx var(--shadow, rgba(31, 35, 41, 0.04));
 }
 
 .stat-value {
@@ -34,7 +34,7 @@
 .stat-hint {
   margin-top: 6rpx;
   font-size: 22rpx;
-  color: #a6a9b0;
+  color: var(--text-muted, #a6a9b0);
 }
 
 .entry {
@@ -42,7 +42,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 24rpx 0;
-  border-bottom: 1rpx solid #f0f1f5;
+  border-bottom: 1rpx solid var(--divider, #f0f1f5);
 }
 
 .entry:last-child {
@@ -60,12 +60,12 @@
 }
 
 .entry-arrow {
-  color: #c0c4cc;
+  color: var(--text-muted, #c0c4cc);
   font-size: 36rpx;
 }
 
 .link {
-  color: #3370ff;
+  color: var(--brand, #3370ff);
   font-size: 26rpx;
 }
 

@@ -36,11 +36,18 @@ export interface ReleaseAsset {
   readonly size: number
 }
 
+/** Upper bound on stored release-note text; dialogs show a shorter summary. */
+const MAX_RELEASE_NOTES_CHARS = 4_000
+/** Characters kept from the start of release notes in one dialog or notification. */
+export const RELEASE_NOTES_SUMMARY_CHARS = 600
+
 /** Newest published release of the configured repository. */
 export interface LatestRelease {
   readonly tag: string
   readonly pageUrl: string
   readonly assets: readonly ReleaseAsset[]
+  /** Release-note body published with the release, when the repository supplied text. */
+  readonly releaseNotes?: string
 }
 
 /** Installed surface a release asset can replace. */
@@ -125,7 +132,44 @@ export function parseLatestRelease(value: unknown): LatestRelease | undefined {
     const size = typeof entry.size === 'number' && Number.isSafeInteger(entry.size) && entry.size >= 0 ? entry.size : 0
     assets.push({ name: entry.name, downloadUrl, size })
   }
-  return { tag, pageUrl, assets }
+  const notes = normalizeReleaseNotes(value.body)
+  return {
+    tag,
+    pageUrl,
+    assets,
+    ...(notes === undefined ? {} : { releaseNotes: notes }),
+  }
+}
+
+/** Cut text to a character budget without leaving half of a surrogate pair behind. */
+function sliceText(text: string, limit: number): string {
+  return text.slice(0, limit).replace(/[\uD800-\uDBFF]$/u, '')
+}
+
+/**
+ * Normalize release-note text from a release document or updater feed.
+ * @param value - Candidate note text.
+ * @returns Trimmed, newline-normalized text bounded to the stored limit, or undefined when empty.
+ */
+export function normalizeReleaseNotes(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const normalized = value.replace(/\r\n?/gu, '\n').trim()
+  if (normalized === '') return undefined
+  return normalized.length <= MAX_RELEASE_NOTES_CHARS ? normalized : sliceText(normalized, MAX_RELEASE_NOTES_CHARS)
+}
+
+/**
+ * Compress published release notes into a short plain-text summary for one dialog or notification.
+ * @param notes - Release-note text from GitHub or the updater feed.
+ * @param limit - Maximum characters kept; longer text ends with an ellipsis.
+ * @returns Trimmed summary, or undefined when no usable notes were supplied.
+ */
+export function releaseNotesSummary(notes: string | undefined, limit = RELEASE_NOTES_SUMMARY_CHARS): string | undefined {
+  if (notes === undefined) return undefined
+  const normalized = notes.replace(/\r\n?/gu, '\n').trim()
+  if (normalized === '') return undefined
+  if (normalized.length <= limit) return normalized
+  return `${sliceText(normalized, limit).trimEnd()}…`
 }
 
 function assetVersion(pattern: RegExp, name: string): string | undefined {

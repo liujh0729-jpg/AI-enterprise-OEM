@@ -162,13 +162,13 @@ describe('首页入口', () => {
     window.localStorage.clear()
   })
 
-  it('只有「图像与音视频」一区，有标题、说明与 6 张卡片', () => {
+  it('「图像与音视频」与「专业服务」两区，各有标题、说明与卡片', () => {
     const { dp } = boot()
     renderHome(dp)
 
     const sections = [...document.querySelectorAll('#app .card-group')]
-    expect(sections).toHaveLength(1)
-    expect(sections.map(section => section.querySelector('.group-title')?.textContent)).toEqual(['图像与音视频'])
+    expect(sections).toHaveLength(2)
+    expect(sections.map(section => section.querySelector('.group-title')?.textContent)).toEqual(['图像与音视频', '专业服务'])
     for (const section of sections) {
       expect(section.querySelector('.group-head .muted')?.textContent?.trim()).not.toBe('')
       expect(section.querySelectorAll('.feature-card').length).toBeGreaterThan(0)
@@ -180,7 +180,25 @@ describe('首页入口', () => {
 
     // 板块标题本身也是按钮（折叠）；这里只看卡片里的动作。
     const mediaActs = [...sections[0]!.querySelectorAll('.feature-card [data-act]')].map(node => node.getAttribute('data-act'))
-    expect(mediaActs).toEqual(['open-image-editor', 'open-tools', 'open-canvas', 'open-vectcut-ai', 'open-pro3d', 'open-comfyui', 'open-compute-settings'])
+    expect(mediaActs).toEqual(['open-image-editor', 'open-tools', 'open-canvas', 'open-vectcut-ai', 'open-pro3d', 'open-comfyui', 'open-comfy-market', 'open-compute-settings'])
+    const professionalCard = [...sections[1]!.querySelectorAll('.feature-card [data-act]')].map(node => node.getAttribute('data-act'))
+    expect(professionalCard).toEqual(['open-garment'])
+  })
+
+  it('首页展示「专业服务」板块与「3D 服装设计」卡片', () => {
+    const { dp } = boot()
+    renderHome(dp)
+
+    const professional = [...document.querySelectorAll('#app .card-group')].find(section => section.getAttribute('data-group') === 'professional')
+    expect(professional).toBeDefined()
+    expect(professional!.querySelector('.group-title')?.textContent).toBe('专业服务')
+    expect(professional!.querySelector('.group-head .muted')?.textContent).toContain('面向专业设计与生产场景')
+    const card = professional!.querySelector('.feature-card')
+    expect(card).not.toBeNull()
+    expect(card!.querySelector('.tagline')?.textContent).toBe('PRO')
+    expect(card!.querySelector('h3')?.textContent).toBe('3D 服装设计')
+    expect(card!.querySelector('p')?.textContent).toContain('内置 3D 服装设计引擎')
+    expect(card!.querySelector('[data-act="open-garment"]')).not.toBeNull()
   })
 
   it('ComfyUI 卡片：未安装设置时「启动」置灰，就绪后可用并展示进行中状态，设置发往共享算力', () => {
@@ -196,6 +214,11 @@ describe('首页入口', () => {
     initial.click()
     // 置灰时点击不发打开消息。
     expect(postedItems.filter(post => post.data.type === 'awbotdsh-media:open-comfyui')).toHaveLength(0)
+
+    const market = document.querySelector('#app [data-act="open-comfy-market"]') as HTMLButtonElement
+    expect(market.textContent).toBe('工作流市场')
+    market.click()
+    expect(posted.at(-1)).toEqual({ data: { type: 'awbotdsh-media:open-comfy-market' }, origin: window.location.origin })
 
     const settings = document.querySelector('#app [data-act="open-compute-settings"]') as HTMLButtonElement
     expect(settings.textContent).toBe('设置')

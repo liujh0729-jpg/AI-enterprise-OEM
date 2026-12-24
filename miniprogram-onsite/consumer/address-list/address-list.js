@@ -175,7 +175,7 @@ Page({
         api
           .removeAddress(item.id)
           .then(() => {
-            wx.showToast({ title: "已删除", icon: "success" });
+            wx.showToast({ title: "已删除", icon: "none" });
             self.load();
           })
           .catch((error) => {

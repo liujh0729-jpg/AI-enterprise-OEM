@@ -13,6 +13,13 @@
   var mounted = null
   var saveTimer = null
   var pendingSave = null
+  var saveVersion = 0
+  var savedVersion = 0
+  var configDirty = false
+  var configSaveError = ''
+  var configRetrying = false
+  var saveInFlight = 0
+  var saveErrorNode = null
   var assetCache = null
   var assetOpen = false
   var assetFolder = 'all'
@@ -272,34 +279,215 @@
     }).filter(Boolean)
   }
 
+  /** 保存失败时常驻在页面顶部的可关闭错误条；复用面板的 message/btn 样式，不随整页重绘消失。 */
+  function ensureSaveErrorBar() {
+    if (saveErrorNode) return saveErrorNode
+    if (typeof document === 'undefined' || !document.body) return null
+    var bar = document.createElement('div')
+    bar.className = 'message error'
+    bar.setAttribute('role', 'alert')
+    bar.style.cssText = 'position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:120;display:flex;align-items:center;gap:8px;max-width:min(680px,80vw);padding:8px 10px;box-shadow:0 8px 24px rgba(0,0,0,.35)'
+    var text = document.createElement('span')
+    text.setAttribute('data-save-error-text', '')
+    var retry = document.createElement('button')
+    retry.type = 'button'
+    retry.className = 'btn small'
+    retry.setAttribute('data-save-retry', '')
+    retry.textContent = tr('canvas.assetRetry', '重试')
+    var dismiss = document.createElement('button')
+    dismiss.type = 'button'
+    dismiss.className = 'btn small'
+    dismiss.setAttribute('data-save-dismiss', '')
+    dismiss.textContent = '×'
+    dismiss.setAttribute('aria-label', tr('canvas.assetClose', '关闭'))
+    bar.appendChild(text)
+    bar.appendChild(retry)
+    bar.appendChild(dismiss)
+    bar.hidden = true
+    bar.style.display = 'none'
+    bar.addEventListener('click', function (event) {
+      var target = event.target
+      if (!target || !target.closest) return
+      if (target.closest('[data-save-retry]')) { retryConfigSave(); return }
+      if (target.closest('[data-save-dismiss]')) {
+        configSaveError = ''
+        paintSaveBar()
+      }
+    })
+    document.body.appendChild(bar)
+    saveErrorNode = bar
+    return bar
+  }
+
+  function paintSaveBar() {
+    if (!configSaveError) {
+      if (saveErrorNode) {
+        saveErrorNode.hidden = true
+        saveErrorNode.style.display = 'none'
+      }
+      return
+    }
+    var bar = ensureSaveErrorBar()
+    if (!bar) return
+    bar.hidden = false
+    bar.style.display = 'flex'
+    var text = bar.querySelector('[data-save-error-text]')
+    if (text) text.textContent = configSaveError
+    var retry = bar.querySelector('[data-save-retry]')
+    if (retry) {
+      retry.disabled = configRetrying
+      retry.textContent = configRetrying ? tr('canvas.styleSaving', '保存中…') : tr('canvas.assetRetry', '重试')
+    }
+  }
+
+  function saveFailureText(error) {
+    var message = error && error.message ? error.message : (error === undefined || error === null ? '' : String(error))
+    if (DP.runtimeText) message = DP.runtimeText(message)
+    return tr('canvas.styleSaveFailed', '保存失败：{error}', { error: message })
+  }
+
+  function showConfigSaveError(error) {
+    configSaveError = saveFailureText(error)
+    paintSaveBar()
+  }
+
+  function hideConfigSaveError() {
+    configSaveError = ''
+    configRetrying = false
+    paintSaveBar()
+  }
+
+  function createSaveBatch(projectId) {
+    var batch = { projectId: projectId || DP.state.currentId || '', sent: false, version: 0 }
+    batch.promise = new Promise(function (resolve, reject) {
+      batch.resolve = resolve
+      batch.reject = reject
+    })
+    // 保存结果在此统一落到常驻错误条；调用方不接结果时也兜住未处理的 rejection。
+    batch.promise.then(function (result) {
+      if (batch.version > savedVersion) savedVersion = batch.version
+      configRetrying = false
+      if (savedVersion >= saveVersion) {
+        configDirty = false
+        hideConfigSaveError()
+      } else paintSaveBar()
+      return result
+    }, function (error) {
+      configRetrying = false
+      if (batch.version >= savedVersion) {
+        configDirty = true
+        showConfigSaveError(error)
+      } else paintSaveBar()
+    })
+    return batch
+  }
+
+  function sendSaveBatch(batch) {
+    if (!batch || batch.sent) return
+    batch.sent = true
+    var projectId = batch.projectId || DP.state.currentId || ''
+    if (!projectId) {
+      configDirty = false
+      configRetrying = false
+      hideConfigSaveError()
+      batch.resolve(null)
+      return
+    }
+    batch.version = saveVersion
+    saveInFlight += 1
+    DP.api('/configs', { projectId: projectId, configs: batch.configs || DP.state.configs || {} }).then(function (result) {
+      saveInFlight -= 1
+      batch.resolve(result)
+    }, function (error) {
+      saveInFlight -= 1
+      batch.reject(error)
+    })
+  }
+
+  /** 立即发送挂起批次；页面隐藏时调用，避免去抖窗口里的修改随关窗丢失。 */
+  function flushConfigsNow() {
+    if (saveTimer !== null) {
+      clearTimeout(saveTimer)
+      saveTimer = null
+    }
+    if (pendingSave) {
+      var batch = pendingSave
+      pendingSave = null
+      sendSaveBatch(batch)
+      return true
+    }
+    if (configDirty && saveInFlight === 0) {
+      sendSaveBatch(createSaveBatch(DP.state.currentId))
+      return true
+    }
+    return false
+  }
+
+  /** 常驻错误条上的「重试」：立即写入当前 configs，成功后收条。 */
+  function retryConfigSave() {
+    if (configRetrying) return
+    if (!configDirty && !configSaveError) return
+    configRetrying = true
+    paintSaveBar()
+    if (!flushConfigsNow()) {
+      configRetrying = false
+      paintSaveBar()
+    }
+  }
+
+  function hasUnflushedConfigs() {
+    return configDirty || saveTimer !== null || pendingSave !== null
+  }
+
+  /** 配置层之外的兜底直写失败时也接入同一条错误条；重试会经统一入口重写当前 configs。 */
+  DP.reportConfigSaveFailure = function (error) {
+    configDirty = true
+    showConfigSaveError(error)
+  }
+
   /**
    * 画布节点配置的唯一落盘入口：所有调用方只改本地 state，
-   * 由这里合并成一次去抖的全量 /configs 写入。
+   * 由这里合并成一次去抖的全量 /configs 写入。失败时统一展示常驻错误条与重试，
+   * 并在关窗/卸载前对未落盘批次给出提示。
    * @returns {Promise} 本批写入的结果；只关心提示的节点可以接上 then / catch。
    */
   function persistConfigs() {
-    if (saveTimer !== null) clearTimeout(saveTimer)
-    if (!pendingSave) {
-      pendingSave = {}
-      pendingSave.promise = new Promise(function (resolve, reject) {
-        pendingSave.resolve = resolve
-        pendingSave.reject = reject
-      })
-      // 不关心保存结果的调用方不该产生未处理的 rejection。
-      pendingSave.promise.catch(function () {})
-    }
+    var projectId = DP.state.currentId || ''
+    if (pendingSave && pendingSave.projectId && projectId && pendingSave.projectId !== projectId) {
+      // 项目已切换：旧项目的挂起批次先立即落盘，避免新项目的 configs 写到旧项目。
+      if (saveTimer !== null) {
+        clearTimeout(saveTimer)
+        saveTimer = null
+      }
+      var previous = pendingSave
+      pendingSave = null
+      sendSaveBatch(previous)
+    } else if (saveTimer !== null) clearTimeout(saveTimer)
+    saveVersion += 1
+    configDirty = true
+    if (!pendingSave) pendingSave = createSaveBatch(projectId)
     var batch = pendingSave
+    batch.configs = DP.state.configs || {}
     saveTimer = setTimeout(function () {
       saveTimer = null
       pendingSave = null
-      var projectId = DP.state.currentId
-      if (!projectId) {
-        batch.resolve(null)
-        return
-      }
-      DP.api('/configs', { projectId: projectId, configs: DP.state.configs || {} }).then(batch.resolve, batch.reject)
+      sendSaveBatch(batch)
     }, SAVE_DEBOUNCE_MS)
     return batch.promise
+  }
+
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('beforeunload', function (event) {
+      if (!hasUnflushedConfigs()) return
+      event.preventDefault()
+      event.returnValue = ''
+    })
+    window.addEventListener('pagehide', flushConfigsNow)
+  }
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', function () {
+      if (typeof document.hidden === 'boolean' && document.hidden && hasUnflushedConfigs()) flushConfigsNow()
+    })
   }
 
   function positionOf(nodeId) {
@@ -477,6 +665,26 @@
     input.id = controlId
     input.setAttribute('aria-label', DP.t(field.label))
     wrap.appendChild(input)
+    // 提示词框旁的即时检查：只提示、不拦截，绝不清空用户输入。
+    if (field.type === 'textarea' && typeof DP.checkPromptText === 'function') {
+      var advice = el('div', 'dp-prompt-advice')
+      advice.hidden = true
+      var updateAdvice = function () {
+        var findings = DP.checkPromptText(input.value)
+        advice.hidden = findings.length === 0
+        advice.textContent = ''
+        findings.forEach(function (finding) {
+          var row = el('div', 'dp-prompt-advice-row')
+          row.dataset.rule = finding.rule
+          row.textContent = '· ' + finding.title + '：' + finding.detail
+          row.title = finding.fix
+          advice.appendChild(row)
+        })
+      }
+      input.addEventListener('input', updateAdvice)
+      updateAdvice()
+      wrap.appendChild(advice)
+    }
     if (field.note) {
       var note = el('span', 'dp-field-source')
       var liveSettings = (DP.state.data && DP.state.data.settings) || {}
@@ -1440,10 +1648,11 @@
       return
     }
     if (target.closest('.dp-asset-newfolder')) {
-      var name = window.prompt(DP.t('canvas.assetNewFolderPrompt'))
-      if (!name || !name.trim()) return
-      DP.api('/asset-folders', { projectId: DP.state.currentId, name: name.trim() }).then(function () { return reloadAssets() }).catch(function (error) {
-        DP.setMessage('error', error.message)
+      DP.prompt(DP.t('canvas.assetNewFolderPrompt'), '').then(function (name) {
+        if (!name || !String(name).trim()) return
+        return DP.api('/asset-folders', { projectId: DP.state.currentId, name: String(name).trim() }).then(function () { return reloadAssets() }).catch(function (error) {
+          DP.setMessage('error', error.message)
+        })
       })
       return
     }
@@ -1455,9 +1664,11 @@
     if (target.closest('.dp-asset-file')) return
     var deleteFolder = target.closest('[data-folder-delete]')
     if (deleteFolder) {
-      if (!window.confirm(DP.t('canvas.assetDeleteFolderConfirm'))) return
-      DP.api('/asset-folders/delete', { projectId: DP.state.currentId, id: deleteFolder.getAttribute('data-folder-delete') }).then(function () { return reloadAssets() }).catch(function (error) {
-        DP.setMessage('error', error.message)
+      DP.confirm(DP.t('canvas.assetDeleteFolderConfirm'), { confirmLabel: DP.t('action.delete') }).then(function (yes) {
+        if (!yes) return
+        DP.api('/asset-folders/delete', { projectId: DP.state.currentId, id: deleteFolder.getAttribute('data-folder-delete') }).then(function () { return reloadAssets() }).catch(function (error) {
+          DP.setMessage('error', error.message)
+        })
       })
       return
     }

@@ -41,6 +41,24 @@ export type ToolKind =
   | 'image-product-shot'
   | 'image-id-photo'
   | 'image-sketch-to-image'
+  | 'image-watermark-batch'
+  | 'image-slice'
+  | 'image-collage'
+  | 'image-expression'
+  | 'image-watermark-stamp'
+  | 'image-text-translate'
+  | 'image-ask'
+  | 'image-compare'
+  | 'poster'
+  | 'short-video-plan'
+  | 'char-sheet'
+  | 'novel-storyboard'
+  | 'novel-evaluate'
+  | 'edit-workbench'
+  | 'color-motion-preset'
+  | 'publish-review'
+  | 'pixelate'
+  | 'depth-stack'
   | 'video-restore'
   | 'dynamic-captions'
   | 'viral-template'
@@ -55,6 +73,7 @@ export type ToolKind =
   | 'beat-cut'
   | 'comment-sticker'
   | 'highlight-clip'
+  | 'branding'
   | 'audio-enhance'
 
 /** Model catalog a tool form reads its picker from. */
@@ -131,6 +150,24 @@ export const TOOLS: readonly ToolDef[] = [
   { kind: 'image-product-shot', titleKey: 'toolbox.tool.image-product-shot.title', descKey: 'toolbox.tool.image-product-shot.desc', modelKind: 'image', accept: 'image', taskTypes: ['freezone_edit'], category: 'image' },
   { kind: 'image-id-photo', titleKey: 'toolbox.tool.image-id-photo.title', descKey: 'toolbox.tool.image-id-photo.desc', modelKind: 'image', accept: 'image', taskTypes: ['freezone_edit'], category: 'image' },
   { kind: 'image-sketch-to-image', titleKey: 'toolbox.tool.image-sketch-to-image.title', descKey: 'toolbox.tool.image-sketch-to-image.desc', modelKind: 'image', accept: 'image', taskTypes: ['freezone_edit'], category: 'image' },
+  { kind: 'image-watermark-batch', titleKey: 'toolbox.tool.image-watermark-batch.title', descKey: 'toolbox.tool.image-watermark-batch.desc', modelKind: 'image', accept: 'image', taskTypes: ['freezone_watermark_batch'], category: 'image' },
+  { kind: 'image-slice', titleKey: 'toolbox.tool.image-slice.title', descKey: 'toolbox.tool.image-slice.desc', modelKind: 'image', accept: 'image', taskTypes: ['freezone_slice'], category: 'image' },
+  { kind: 'image-collage', titleKey: 'toolbox.tool.image-collage.title', descKey: 'toolbox.tool.image-collage.desc', modelKind: 'image', accept: 'image', taskTypes: ['freezone_collage'], category: 'image' },
+  { kind: 'image-expression', titleKey: 'toolbox.tool.image-expression.title', descKey: 'toolbox.tool.image-expression.desc', modelKind: 'image', accept: 'image', taskTypes: ['freezone_edit'], category: 'image' },
+  { kind: 'image-watermark-stamp', titleKey: 'toolbox.tool.image-watermark-stamp.title', descKey: 'toolbox.tool.image-watermark-stamp.desc', modelKind: 'image', accept: 'image', taskTypes: ['freezone_stamp'], category: 'image' },
+  { kind: 'image-text-translate', titleKey: 'toolbox.tool.image-text-translate.title', descKey: 'toolbox.tool.image-text-translate.desc', modelKind: 'vision', accept: 'image', taskTypes: ['freezone_edit'], category: 'image' },
+  { kind: 'image-ask', titleKey: 'toolbox.tool.image-ask.title', descKey: 'toolbox.tool.image-ask.desc', modelKind: 'vision', accept: 'image', taskTypes: ['freezone_image_ask'], category: 'image' },
+  { kind: 'image-compare', titleKey: 'toolbox.tool.image-compare.title', descKey: 'toolbox.tool.image-compare.desc', modelKind: 'image', accept: 'image', taskTypes: ['freezone_compare'], category: 'image' },
+  { kind: 'poster', titleKey: 'toolbox.tool.poster.title', descKey: 'toolbox.tool.poster.desc', accept: null, taskTypes: [], category: 'image' },
+  { kind: 'short-video-plan', titleKey: 'toolbox.tool.short-video-plan.title', descKey: 'toolbox.tool.short-video-plan.desc', modelKind: 'text', accept: null, taskTypes: ['freezone_short_video_plan'] },
+  { kind: 'char-sheet', titleKey: 'toolbox.tool.char-sheet.title', descKey: 'toolbox.tool.char-sheet.desc', modelKind: 'image', accept: null, taskTypes: ['freezone_edit'], category: 'image' },
+  { kind: 'novel-storyboard', titleKey: 'toolbox.tool.novel-storyboard.title', descKey: 'toolbox.tool.novel-storyboard.desc', accept: null, taskTypes: [] },
+  { kind: 'novel-evaluate', titleKey: 'toolbox.tool.novel-evaluate.title', descKey: 'toolbox.tool.novel-evaluate.desc', modelKind: 'text', accept: null, taskTypes: ['freezone_novel_evaluate'] },
+  { kind: 'edit-workbench', titleKey: 'toolbox.tool.edit-workbench.title', descKey: 'toolbox.tool.edit-workbench.desc', accept: 'video', taskTypes: [] },
+  { kind: 'color-motion-preset', titleKey: 'toolbox.tool.color-motion-preset.title', descKey: 'toolbox.tool.color-motion-preset.desc', accept: null, taskTypes: [] },
+  { kind: 'publish-review', titleKey: 'toolbox.tool.publish-review.title', descKey: 'toolbox.tool.publish-review.desc', accept: null, taskTypes: [] },
+  { kind: 'pixelate', titleKey: 'toolbox.tool.pixelate.title', descKey: 'toolbox.tool.pixelate.desc', accept: 'image', taskTypes: [], category: 'image' },
+  { kind: 'depth-stack', titleKey: 'toolbox.tool.depth-stack.title', descKey: 'toolbox.tool.depth-stack.desc', modelKind: 'image', accept: 'image', taskTypes: ['freezone_edit'], category: 'image' },
   { kind: 'oral-script', titleKey: 'toolbox.tool.oral-script.title', descKey: 'toolbox.tool.oral-script.desc', modelKind: 'audio', accept: null, taskTypes: ['freezone_oral_script'] },
   { kind: 'article-video', titleKey: 'toolbox.tool.article-video.title', descKey: 'toolbox.tool.article-video.desc', modelKind: 'audio', accept: null, taskTypes: ['freezone_article_write'], group: 'content-creation' },
   { kind: 'channel-short-video', titleKey: 'toolbox.tool.channel-short-video.title', descKey: 'toolbox.tool.channel-short-video.desc', modelKind: 'audio', accept: null, taskTypes: ['freezone_channel_short_video'], group: 'content-creation' },
@@ -166,6 +203,7 @@ export const TOOLS: readonly ToolDef[] = [
   { kind: 'audio-enhance', titleKey: 'toolbox.tool.audio-enhance.title', descKey: 'toolbox.tool.audio-enhance.desc', accept: 'video-or-image', taskTypes: [] },
   { kind: 'comment-sticker', titleKey: 'toolbox.tool.comment-sticker.title', descKey: 'toolbox.tool.comment-sticker.desc', accept: null, taskTypes: [] },
   { kind: 'highlight-clip', titleKey: 'toolbox.tool.highlight-clip.title', descKey: 'toolbox.tool.highlight-clip.desc', modelKind: 'asr', accept: 'video', taskTypes: ['freezone_video_gen'] },
+  { kind: 'branding', titleKey: 'toolbox.tool.branding.title', descKey: 'toolbox.tool.branding.desc', accept: 'video', taskTypes: [] },
 ]
 
 function buildToolNav(tools: readonly ToolDef[]): ToolNavEntry[] {
@@ -215,6 +253,7 @@ export type CreationToolContext =
   | 'creation_library'
   | 'creation_models'
   | 'creation_stage'
+  | 'creation_garment'
   | 'creation_tools'
 
 /** 按上下文暴露的别名工具名；路由与执行仍在 tools.ts，旧 `drama_*` 名不变。 */
@@ -267,6 +306,7 @@ export const TOOL_CONTEXTS: Readonly<Record<string, CreationToolContext>> = {
   [TOOL_GROUP_ALIAS]: 'creation_tools',
   ...Object.fromEntries(CONTEXT_TOOL_ALIASES.map(name => [name, name])),
   creation_stage: 'creation_stage',
+  creation_garment: 'creation_garment',
   // 直接注册的 creation_* 工具：与同名上下文分组对应，别名工具仍只列旧名。
   creation_style: 'creation_project',
   creation_prompt_preset: 'creation_project',

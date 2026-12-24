@@ -24,6 +24,7 @@ if (!(window as any).AwbotdshInsightWordEditor) (function () {
       try { renderRaw() } finally { D.tearingDown = false }
     }
     var showModal = kit.showModal
+    var confirmDialog = kit.confirmDialog
 
     /** 共享图标：图标库未加载时退回原字符/文案，保证脚本单独可用。 */
     function iconOr (name: string, fallback: string): any {
@@ -105,6 +106,28 @@ if (!(window as any).AwbotdshInsightWordEditor) (function () {
       aiPreview: null,
       aiFailures: [],
       aiQueue: [],
+      // 小说创作：6 问定位、规划结果、写章提示词与机检结果；只存在面板状态里。
+      novelOpen: false,
+      novelGene: { emotion: '', genre: '', lead: '', twist: '', conflict: '', targetWords: 150000 },
+      novelPlan: null,
+      novelChapter: 1,
+      novelOutline: '',
+      novelPrevious: '',
+      novelPrompt: '',
+      novelCheck: null,
+      novelMarkdown: '',
+      // 小说工作流：故事圣经、卷规划与九维审查的最近结果；只存在面板状态里。
+      novelBible: '',
+      novelVolume: '',
+      novelVolumeFrom: 1,
+      novelVolumeTo: 10,
+      novelReview: null,
+      // 写作工具箱：输入、结果与忙碌标记；只存在面板状态里。
+      writerAction: 'summarize',
+      writerText: '',
+      writerInput: {},
+      writerResult: null,
+      writerBusy: false,
       checkIssues: [],
       checkCounts: null,
       checkDone: false,
@@ -164,10 +187,10 @@ if (!(window as any).AwbotdshInsightWordEditor) (function () {
      * 把当前文档导出到会话工作区并交给原生 Office 编辑器打开。
      * 原生修改保存在工作区文件里，不回写本插件的模型，因此要单独提示。
      */
-    function openNative (): void {
+    async function openNative (): Promise<void> {
       if (!D.doc) return
       if (!D.sessionId) { toast(t('wrd.syncNeedSession'), 'error'); return }
-      if (!window.confirm(t('wrd.nativeConfirm'))) return
+      if (!(await confirmDialog(t('wrd.nativeConfirm'), { confirmLabel: t('common.actionOverwrite') }))) return
       D.busy = true
       render()
       kit.api('export-to-workspace', { sessionId: D.sessionId, what: 'word', id: D.doc.id }).then(function () {
@@ -209,8 +232,11 @@ if (!(window as any).AwbotdshInsightWordEditor) (function () {
 
     /* ------------------------------------------------------------ 通用 */
 
+    /** 错误提示统一格式：消息 + 服务端给的可行动建议（guidance）。 */
     function errorText (error: any): string {
-      return error && error.message ? String(error.message) : String(error)
+      var message = error && error.message ? String(error.message) : String(error)
+      var guidance = error && error.guidance ? String(error.guidance) : ''
+      return guidance && message.indexOf(guidance) < 0 ? message + ' ' + guidance : message
     }
 
     function findBlock (blockId: string): any {
@@ -256,6 +282,7 @@ if (!(window as any).AwbotdshInsightWordEditor) (function () {
       return h('div', { class: 'notice error has-actions', role: 'alert' },
         h('div', { class: 'notice-text' }, D.error),
         h('div', { class: 'notice-actions' },
+          D.doc ? h('button', { class: 'btn small', onclick: function () { D.error = ''; openProject(D.doc.id) } }, t('common.retry')) : null,
           h('button', { class: 'btn small ghost', 'aria-label': t('common.close'), onclick: function () { D.error = ''; render() } }, '×')))
     }
 
@@ -1077,11 +1104,38 @@ if (!(window as any).AwbotdshInsightWordEditor) (function () {
         D.selected = doc && Array.isArray(doc.blocks) && doc.blocks.length ? doc.blocks[0].id : ''
         D.saveState = t('wrd.saved')
         render()
+        scheduleSideRefresh()
       }).catch(function (error) {
         D.error = errorText(error)
         reportError(error)
         render()
       })
+    }
+
+    /**
+     * 右栏「AI 处理」页面里定时检查当前文档是否有外部修改（Agent 通过工具改完后自动刷新）。
+     * 只在右栏、页面可见、没有弹窗、没有本地未保存修改且不忙时轮询；比较 updatedAt。
+     */
+    function scheduleSideRefresh (): void {
+      if (!IN_AI_SIDE) return
+      if (D.sideRefreshTimer) clearInterval(D.sideRefreshTimer)
+      D.sideRefreshTimer = setInterval(function () {
+        if (!D.doc || D.page !== 'word-project' || D.busy || D.docDirty || D.writerBusy) return
+        if (document.hidden) return
+        var modalRoot = document.getElementById('modal-root')
+        if (modalRoot && modalRoot.childElementCount > 0) return
+        var docId = D.doc.id
+        var knownUpdatedAt = D.doc.updatedAt
+        apiGet('project', { id: docId }).then(function (fresh: any) {
+          if (!D.doc || D.doc.id !== docId || !fresh || !Array.isArray(fresh.blocks)) return
+          if (fresh.updatedAt === knownUpdatedAt) return
+          var selected = D.selected
+          adoptDoc(fresh)
+          if (selected && fresh.blocks.some(function (block: any) { return block.id === selected })) D.selected = selected
+          D.saveState = t('wrd.saved')
+          render()
+        }).catch(function () { /* 轮询失败不打扰用户，下一轮再试。 */ })
+      }, 3000)
     }
 
     /** 读导入文件：HTML 先转成 Markdown 文本，其余按原样进文本框。 */
@@ -1173,8 +1227,14 @@ if (!(window as any).AwbotdshInsightWordEditor) (function () {
         { title: t('common.actions'), render: function (row: any) {
           return h('div', { class: 'wrd-row-actions' },
             h('button', { class: 'btn small', onclick: function () { openProject(row.id) } }, t('wrd.open')),
-            h('button', { class: 'btn small danger', onclick: function () {
-              if (!window.confirm(t('wrd.deleteConfirm'))) return
+            h('button', { class: 'btn small', onclick: function () {
+              var raw = window.prompt(t('wrd.mergeInto'))
+              var otherId = Number(raw)
+              if (!otherId) return
+              api('merge', { id: row.id, otherId: otherId }).then(function () { D.projects = null; render() }).catch(reportError)
+            } }, t('wrd.merge')),
+            h('button', { class: 'btn small danger', onclick: async function () {
+              if (!(await confirmDialog(t('wrd.deleteConfirm'), { confirmLabel: t('common.delete') }))) return
               api('project/remove', { id: row.id }).then(function () { D.projects = null; render() }).catch(reportError)
             } }, t('common.delete')))
         } },
@@ -1211,6 +1271,7 @@ if (!(window as any).AwbotdshInsightWordEditor) (function () {
         captureActiveEdit()
         void flushDirty()
         clearSaveTimer()
+        if (D.sideRefreshTimer) { clearInterval(D.sideRefreshTimer); D.sideRefreshTimer = null }
         D.page = 'word'
         D.doc = null
         D.savedBlocks = null
@@ -1500,8 +1561,8 @@ if (!(window as any).AwbotdshInsightWordEditor) (function () {
         }, '＋'),
         h('button', {
           class: 'wrd-block-tool danger', title: t('common.delete'),
-          onclick: function () {
-            if (!window.confirm(t('wrd.deleteBlockConfirm'))) return
+          onclick: async function () {
+            if (!(await confirmDialog(t('wrd.deleteBlockConfirm'), { confirmLabel: t('common.delete') }))) return
             act('block/remove', { id: D.doc.id, blockId: block.id })
           },
         }, '×'))
@@ -3666,10 +3727,134 @@ if (!(window as any).AwbotdshInsightWordEditor) (function () {
           ribbonButton('', t('wrd.hyperlink'), insertHyperlink, { icon: 'link', iconFallback: '🔗' }),
           ribbonButton(t('wrd.insertImage'), t('wrd.insertImage'), pickImage, { icon: 'image', iconFallback: '' }),
           ribbonButton(t('wrd.insertDiagram'), t('wrd.insertDiagram'), insertMindmapImage),
+          ribbonButton(t('wrd.insertFootnote'), t('wrd.insertFootnote'), openFootnoteDialog, { icon: 'text', iconFallback: '' }),
+          ribbonButton(t('wrd.insertBookmark'), t('wrd.insertBookmark'), openBookmarkDialog, { icon: 'link', iconFallback: '' }),
+          ribbonButton(t('wrd.fieldManager'), t('wrd.fieldManager'), openFieldManager, { icon: 'list', iconFallback: '' }),
         ]),
         ribbonGroup(t('wrd.importTitle'), [
           ribbonButton(t('wrd.importMd'), t('wrd.importMd'), openImportModal, { icon: 'upload', iconFallback: '' }),
         ]))
+    }
+
+    /** 插入脚注：正文写脚注引用块，脚注正文交给服务保存。 */
+    function openFootnoteDialog (): void {
+      if (!D.doc) return
+      var textarea = h('textarea', { class: 'wrd-ai-input', rows: 4, placeholder: t('wrd.footnotePlaceholder') })
+      showModal(t('wrd.insertFootnote'), h('div', { class: 'wrd-modal' }, textarea), [
+        { label: t('common.cancel'), kind: 'ghost' },
+        {
+          label: t('wrd.insertFootnote'),
+          kind: 'primary',
+          onClick: function (close: () => void) {
+            var value = String(textarea.value || '').trim()
+            if (!value) { toast(t('wrd.footnoteRequired'), 'error'); return }
+            api('footnote/add', { id: D.doc.id, text: value, index: blockIndex(D.selected) + 1 }).then(function (doc: any) {
+              if (doc && Array.isArray(doc.blocks)) adoptDoc(doc)
+              close()
+              render()
+            }).catch(reportError)
+          },
+        },
+      ])
+    }
+
+    /** 插入书签，或对已有书签插入交叉引用。 */
+    function openBookmarkDialog (): void {
+      if (!D.doc) return
+      var names = (D.doc.blocks || []).filter(function (block: any) { return block.type === 'bookmark' && !block.target }).map(function (block: any) { return block.name })
+      var nameInput = h('input', { type: 'text', placeholder: '书签名（字母开头）', value: '' })
+      var targetSelect = h('select', null, h('option', { value: '' }, t('wrd.bookmarkDefineOnly')), names.map(function (name: string) { return h('option', { value: name }, name) }))
+      showModal(t('wrd.insertBookmark'), h('div', { class: 'wrd-modal' },
+        h('label', { class: 'field' }, h('span', null, t('wrd.bookmarkName')), nameInput),
+        h('label', { class: 'field' }, h('span', null, t('wrd.crossReference')), targetSelect)), [
+        { label: t('common.cancel'), kind: 'ghost' },
+        {
+          label: t('wrd.insertBookmark'),
+          kind: 'primary',
+          onClick: function (close: () => void) {
+            var name = String(nameInput.value || '').trim()
+            var target = String(targetSelect.value || '')
+            api('bookmark/add', { id: D.doc.id, name: name, target: target || undefined, index: blockIndex(D.selected) + 1 }).then(function (doc: any) {
+              if (doc && Array.isArray(doc.blocks)) adoptDoc(doc)
+              close()
+              render()
+            }).catch(reportError)
+          },
+        },
+      ])
+    }
+
+    /** 域名管理器：列出脚注与书签，可定位、改脚注正文、重命名书签或删除。 */
+    function openFieldManager (): void {
+      if (!D.doc) return
+      var docId = D.doc.id
+      var root: any = h('div', { class: 'stack' })
+      var reload = function (): void {
+        api('fields', { id: docId }).then(function (fields: any) {
+          root.replaceChildren()
+          var footnotes = (fields && fields.footnotes) || []
+          var bookmarks = (fields && fields.bookmarks) || []
+          root.appendChild(h('h4', null, t('wrd.footnoteList', { count: footnotes.length })))
+          if (!footnotes.length) root.appendChild(h('div', { class: 'muted' }, t('wrd.noFootnotes')))
+          footnotes.forEach(function (item: any) {
+            var input = h('input', {
+              type: 'text', value: item.text,
+              onchange: function (event: any) {
+                api('footnote/update', { id: docId, footnoteId: item.footnoteId, text: event.target.value }).then(function (doc: any) {
+                  if (doc && Array.isArray(doc.blocks)) adoptDoc(doc)
+                  toast(t('msg.saved'), 'ok')
+                  reload()
+                }).catch(reportError)
+              },
+            })
+            root.appendChild(h('div', { class: 'row' },
+              h('button', { class: 'btn small ghost', title: t('wrd.locate'), onclick: function () { D.selected = item.blockId; render() } }, '[' + item.number + ']'),
+              input,
+              h('button', {
+                class: 'btn small danger',
+                onclick: function () {
+                  api('footnote/remove', { id: docId, footnoteId: item.footnoteId }).then(function (doc: any) {
+                    if (doc && Array.isArray(doc.blocks)) adoptDoc(doc)
+                    reload()
+                  }).catch(reportError)
+                },
+              }, t('common.delete'))))
+          })
+          root.appendChild(h('h4', null, t('wrd.bookmarkList', { count: bookmarks.length })))
+          if (!bookmarks.length) root.appendChild(h('div', { class: 'muted' }, t('wrd.noBookmarks')))
+          bookmarks.forEach(function (item: any) {
+            root.appendChild(h('div', { class: 'row' },
+              h('button', { class: 'btn small ghost', title: t('wrd.locate'), onclick: function () { D.selected = item.blockId; render() } }, item.target ? '↗' : '#'),
+              h('span', null, item.name + (item.target ? ' → ' + item.target : '')),
+              !item.target
+                ? h('button', {
+                  class: 'btn small',
+                  onclick: function () {
+                    var next = window.prompt(t('wrd.bookmarkName'), item.name)
+                    if (!next || next === item.name) return
+                    api('bookmark/rename', { id: docId, name: item.name, next: next }).then(function (doc: any) {
+                      if (doc && Array.isArray(doc.blocks)) adoptDoc(doc)
+                      reload()
+                    }).catch(reportError)
+                  },
+                }, t('wrd.rename'))
+                : null,
+              h('button', {
+                class: 'btn small danger',
+                onclick: function () {
+                  api('block/remove', { id: docId, blockId: item.blockId }).then(function (doc: any) {
+                    if (doc && Array.isArray(doc.blocks)) adoptDoc(doc)
+                    reload()
+                  }).catch(reportError)
+                },
+              }, t('common.delete'))))
+          })
+        }).catch(reportError)
+      }
+      reload()
+      showModal(t('wrd.fieldManager'), h('div', { class: 'wrd-modal' }, h('p', { class: 'muted' }, t('wrd.fieldManagerHint')), root), [
+        { label: t('common.close'), kind: 'ghost' },
+      ])
     }
 
     /** 选一张本地图片并插入为图片块。 */
@@ -3751,11 +3936,33 @@ if (!(window as any).AwbotdshInsightWordEditor) (function () {
         ]))
     }
 
-    /** 「AI」页签：助手开关与一键审阅。 */
+    /**
+     * 点击功能区「AI」：把当前文档交给宿主的三栏 AI Agent 并预填提示词。
+     * 独立打开面板（没有宿主）时返回 false，调用方退回页内 AI 助手侧栏。
+     */
+    function askHostAi (): boolean {
+      if (!D.doc) { toast(t('wrd.needDoc'), 'error'); return true }
+      var prompt = t('wrd.aiAgentPrompt', { title: D.doc.title || '', id: D.doc.id })
+      if (kit.askAiAgent && kit.askAiAgent({ kind: 'daily-word', title: t('daily.wordTitle'), prompt: prompt, what: 'word', id: D.doc.id })) return true
+      return false
+    }
+
+    /** 切换页内 AI 助手侧栏（写作工具箱、小说、属性也在这个侧栏里）。 */
+    function toggleLocalAi (): void {
+      D.aiOpen = !D.aiOpen
+      D.sideTab = 'ai'
+      render()
+      if (D.aiOpen) loadRevisions()
+    }
+
+    /** 「AI」页签：宿主 AI Agent 入口、页内助手开关与一键审阅。 */
     function aiTabGroups (): any {
       return h('div', { class: 'wrd-ribbon-groups' },
         ribbonGroup(t('wrd.ai'), [
-          ribbonButton('', t('wrd.ai'), function () { D.aiOpen = !D.aiOpen; D.sideTab = 'ai'; render(); if (D.aiOpen) loadRevisions() }, { active: D.aiOpen, icon: 'spark', iconFallback: '✦' }),
+          ribbonButton(t('wrd.aiButton'), t('wrd.aiAgentHint'), function () {
+            if (!askHostAi()) toggleLocalAi()
+          }, { icon: 'spark', iconFallback: '' }),
+          ribbonButton(t('wrd.ai'), t('wrd.ai'), toggleLocalAi, { active: D.aiOpen, icon: 'spark', iconFallback: '' }),
           ribbonButton(t('wrd.checkDoc'), t('wrd.checkDoc'), function () { runDocCheck() }, { icon: 'search', iconFallback: '' }),
           ribbonButton(t('wrd.formatDocument'), t('wrd.formatDocument'), openFormatDialog, { icon: 'spark', iconFallback: '' }),
           ribbonButton(t('wrd.aiTone'), t('wrd.aiTone'), openAiToneDialog, { icon: 'spark', iconFallback: '✦' }),
@@ -3865,6 +4072,420 @@ if (!(window as any).AwbotdshInsightWordEditor) (function () {
         revisionsBox())
     }
 
+    /* ------------------------------------------------------ 写作工具箱 */
+
+    /** 当前输入：优先用文本框内容，空则取整篇文档正文。 */
+    function writerSource (): string {
+      var typed = String(D.writerText || '')
+      if (typed.trim()) return typed
+      var blocks = (D.doc && Array.isArray(D.doc.blocks)) ? D.doc.blocks : []
+      return blocks.map(function (block: any) {
+        if (block.type === 'paragraph') return (block.runs || []).map(function (r: any) { return r.text }).join('')
+        if (block.type === 'table') return (block.rows || []).map(function (r: any) { return r.join(' | ') }).join('\n')
+        return ''
+      }).filter(Boolean).join('\n\n')
+    }
+
+    /**
+     * 写作工具箱：一个动作下拉 + 输入区 + 运行按钮 + 结果区。
+     * 所有动作都走本机 daily/word 接口，不引入外部服务。
+     */
+    function writerPanel (): any {
+      var action = D.writerAction || 'summarize'
+      var input = D.writerInput || {}
+      var result = D.writerResult
+      var setInput = function (key: string, value: any): void { D.writerInput = Object.assign({}, D.writerInput, { [key]: value }) }
+      var runWriter = function (): void {
+        if (D.writerBusy) return
+        var source = writerSource()
+        var body: any = { id: D.doc ? D.doc.id : 0 }
+        var target = ''
+        if (action === 'summarize') {
+          body.text = source
+          if (input.format) body.format = input.format
+          if (input.focus) body.focus = input.focus
+          target = 'summarize'
+        } else if (action === 'cleanup') {
+          body.text = source
+          target = 'text-cleanup'
+        } else if (action === 'key-points') {
+          body.text = source
+          if (input.limit) body.limit = Number(input.limit)
+          target = 'key-points'
+        } else if (action === 'gongwen') {
+          if (!D.doc) { toast(t('wrd.needDoc'), 'error'); return }
+          D.writerBusy = true
+          render()
+          kit.api('daily/office/gongwen/apply', { id: D.doc.id })
+            .then(function (data: any) {
+              if (data && data.doc) adoptDoc(data.doc)
+              D.writerResult = { kind: 'gongwen', data: (data && data.layout) || {} }
+            })
+            .catch(function (error: any) { D.writerResult = { kind: 'error', data: errorText(error) } })
+            .then(function () { D.writerBusy = false; render() })
+          return
+        } else if (action === 'sensitive') {
+          body.text = source
+          target = 'sensitive-preview'
+        } else if (action === 'article-review') {
+          body.title = input.title || (D.doc ? D.doc.title : '')
+          body.body = source
+          target = 'article/review'
+        } else if (action === 'article-prompt') {
+          body.topic = input.topic || (D.doc ? D.doc.title : '')
+          body.angle = input.angle || ''
+          target = 'article/prompt'
+        } else if (action === 'legal') {
+          body.details = input.details || {}
+          body.description = source.slice(0, 4000)
+          target = 'legal/draft'
+        } else if (action === 'academic') {
+          var values = String(input.values || '1,2,3').split(/[,，\s]+/).map(Number).filter(function (value: number) { return Number.isFinite(value) })
+          var categories = String(input.categories || '').split(/[,，]/).map(function (item: string) { return item.trim() }).filter(Boolean)
+          body.figure = {
+            type: input.chart || 'bar',
+            categories: categories.length ? categories : values.map(function (_: number, index: number) { return String(index + 1) }),
+            series: [{ name: input.seriesName || '数据', values: values }],
+            ...(input.journal ? { journal: input.journal } : {}),
+            ...(input.cjk === true ? { cjk: true } : {}),
+          }
+          target = 'academic/figure'
+        } else if (action === 'article-generate') {
+          var topic = String(input.topic || (D.doc ? D.doc.title : '')).trim()
+          if (!topic) { toast(t('wrd.needTopic'), 'error'); return }
+          D.writerBusy = true
+          render()
+          kit.api('daily/article/generate', { topic: topic, angle: input.angle || '' })
+            .then(function (data: any) {
+              if (data && data.doc) adoptDoc(data.doc)
+              D.writerResult = { kind: 'article-generate', data: data || {} }
+            })
+            .catch(function (error: any) { D.writerResult = { kind: 'error', data: errorText(error) } })
+            .then(function () { D.writerBusy = false; render() })
+          return
+        } else if (action === 'search' || action === 'ask') {
+          var query = input.query || source
+          if (!query.trim()) { toast(t('wrd.needText'), 'error'); return }
+          D.writerBusy = true
+          render()
+          kit.apiGet(action === 'search' ? 'daily/office/search' : 'daily/office/ask', action === 'search' ? { q: query, limit: 20 } : { q: query, limit: 12 })
+            .then(function (data: any) { D.writerResult = { kind: action, data: data } })
+            .catch(function (error: any) { D.writerResult = { kind: 'error', data: errorText(error) } })
+            .then(function () { D.writerBusy = false; render() })
+          return
+        }
+        D.writerBusy = true
+        render()
+        kit.api('daily/word/' + target, body)
+          .then(function (data: any) { D.writerResult = { kind: action, data: data } })
+          .catch(function (error: any) { D.writerResult = { kind: 'error', data: errorText(error) } })
+          .then(function () { D.writerBusy = false; render() })
+      }
+      var actions = [
+        ['summarize', t('wrd.writerSummarize')],
+        ['cleanup', t('wrd.writerCleanup')],
+        ['key-points', t('wrd.writerKeyPoints')],
+        ['gongwen', t('wrd.writerGongwen')],
+        ['sensitive', t('wrd.writerSensitive')],
+        ['article-review', t('wrd.writerArticleReview')],
+        ['article-prompt', t('wrd.writerArticlePrompt')],
+        ['article-generate', t('wrd.writerArticleGenerate')],
+        ['legal', t('wrd.writerLegal')],
+        ['academic', t('wrd.writerAcademic')],
+        ['search', t('wrd.writerSearch')],
+        ['ask', t('wrd.writerAsk')],
+      ]
+      var field = function (key: string, label: string, control?: any): any {
+        return h('label', { class: 'wrd-ai-scope' }, label, control === undefined ? null : control)
+      }
+      var options: any[] = []
+      if (action === 'summarize') {
+        options.push(field(t('wrd.writerFormat'), h('select', { onchange: function (event: any) { setInput('format', event.target.value) } },
+          ['', 'bullets', 'tldr', 'takeaways', 'action-items', 'executive', 'meeting', 'email', 'thread', 'chapter', 'eli5', 'progressive'].map(function (value) {
+            return h('option', { value: value, selected: input.format === value }, value || t('wrd.writerAuto'))
+          }))))
+        options.push(field(t('wrd.writerFocus'), h('input', { type: 'text', value: input.focus || '', placeholder: '风险、数字…', oninput: function (event: any) { setInput('focus', event.target.value) } })))
+      } else if (action === 'key-points') {
+        options.push(field(t('wrd.writerLimit'), h('input', { type: 'number', min: '1', max: '30', value: String(input.limit || 10), oninput: function (event: any) { setInput('limit', event.target.value) } })))
+      } else if (action === 'article-review' || action === 'article-prompt' || action === 'article-generate') {
+        options.push(field(t('wrd.writerTitle'), h('input', { type: 'text', value: input.title || '', oninput: function (event: any) { setInput('title', event.target.value) } })))
+        if (action === 'article-prompt' || action === 'article-generate') {
+          options.push(field(t('wrd.writerTopic'), h('input', { type: 'text', value: input.topic || '', oninput: function (event: any) { setInput('topic', event.target.value) } })))
+          options.push(field(t('wrd.writerAngle'), h('input', { type: 'text', value: input.angle || '', oninput: function (event: any) { setInput('angle', event.target.value) } })))
+        }
+      } else if (action === 'academic') {
+        options.push(field(t('wrd.writerChart'), h('select', { onchange: function (event: any) { setInput('chart', event.target.value) } },
+          ['bar', 'line', 'scatter', 'box', 'heatmap', 'km', 'roc', 'forest'].map(function (value) {
+            return h('option', { value: value, selected: input.chart === value }, value)
+          }))))
+        options.push(field(t('wrd.writerValues'), h('input', { type: 'text', value: input.values || '1,2,3', placeholder: '1,2,3', oninput: function (event: any) { setInput('values', event.target.value) } })))
+        options.push(field(t('wrd.writerCategories'), h('input', { type: 'text', value: input.categories || '', placeholder: 'A,B,C', oninput: function (event: any) { setInput('categories', event.target.value) } })))
+        options.push(field(t('wrd.writerJournal'), h('select', { onchange: function (event: any) { setInput('journal', event.target.value) } },
+          ['generic', 'nature', 'science', 'lancet', 'cell', 'nejm', 'jama', 'ieee', 'cma'].map(function (value) {
+            return h('option', { value: value, selected: input.journal === value }, value)
+          }))))
+      } else if (action === 'search' || action === 'ask') {
+        options.push(field(t('wrd.writerQuery'), h('input', { type: 'text', value: input.query || '', placeholder: t('wrd.writerQueryHint'), oninput: function (event: any) { setInput('query', event.target.value) } })))
+      }
+      var resultBox = function (): any {
+        if (!result) return null
+        if (result.kind === 'error') return h('div', { class: 'notice error' }, String(result.data))
+        var data = result.data || {}
+        if (result.kind === 'summarize') {
+          return h('div', { class: 'wrd-ai-summary' },
+            h('strong', null, t('wrd.writerResult')),
+            h('div', null, String(data.summary || '')),
+            data.plan ? h('div', { class: 'muted' }, String(data.plan.format) + ' · ' + String(data.plan.targetWords) + ' ' + t('wrd.writerWords')) : null)
+        }
+        if (result.kind === 'cleanup') {
+          return h('div', { class: 'wrd-ai-summary' },
+            h('strong', null, t('wrd.writerResult')),
+            h('div', null, String(data.text || '')),
+            h('div', { class: 'muted' }, (data.changes || []).map(function (item: any) { return item.kind + ' × ' + item.count }).join('、')))
+        }
+        if (result.kind === 'key-points') {
+          return h('div', { class: 'wrd-ai-summary' },
+            h('strong', null, t('wrd.writerResult')),
+            (Array.isArray(data) ? data : []).map(function (item: any) { return h('div', null, '· ' + String(item.text) + '（' + String(item.score) + '）') }))
+        }
+        if (result.kind === 'sensitive') {
+          return h('div', { class: 'wrd-ai-summary' },
+            h('strong', null, t('wrd.writerResult')),
+            h('div', null, t('wrd.writerSensitiveCount', { count: data.total || 0 })),
+            h('div', { class: 'muted' }, Object.keys(data.byRule || {}).map(function (key) { return key + ' × ' + data.byRule[key] }).join('、')),
+            h('pre', { class: 'wrd-writer-pre' }, String(data.masked || '')))
+        }
+        if (result.kind === 'gongwen') {
+          return h('div', { class: 'wrd-ai-summary' },
+            h('strong', null, t('wrd.writerResult') + ' · ' + String(data.standard || '') + (data.docType ? ' · ' + data.docType : '')),
+            (data.paragraphs || []).slice(0, 30).map(function (item: any) {
+              return h('div', null, '[' + item.role + '] ' + item.size + ' / ' + item.font + ' · ' + String(item.text || '').slice(0, 30))
+            }))
+        }
+        if (result.kind === 'article-review') {
+          return h('div', { class: 'wrd-ai-summary' },
+            h('strong', null, t('wrd.writerScore', { score: data.score || 0, words: data.words || 0 })),
+            (data.issues || []).slice(0, 20).map(function (issue: any) {
+              return h('div', null, '[' + issue.severity + '] ' + issue.kind + '：' + issue.detail)
+            }))
+        }
+        if (result.kind === 'article-prompt') {
+          return h('div', { class: 'wrd-ai-summary' }, h('strong', null, t('wrd.writerResult')), h('pre', { class: 'wrd-writer-pre' }, String(data.prompt || '')))
+        }
+        if (result.kind === 'article-generate') {
+          return h('div', { class: 'wrd-ai-summary' },
+            h('strong', null, t('wrd.writerArticleGenerated', { words: data.words || 0 })),
+            h('div', { class: 'muted' }, data.doc ? String(data.doc.title || '') : ''))
+        }
+        if (result.kind === 'legal') {
+          return h('div', { class: 'wrd-ai-summary' },
+            h('strong', null, t('wrd.writerResult') + ' · ' + String(data.cause || '')),
+            h('div', { class: 'muted' }, (data.issues || []).map(function (issue: any) { return '[' + issue.severity + '] ' + issue.kind + '：' + issue.detail }).join('；')),
+            h('pre', { class: 'wrd-writer-pre' }, String(data.text || '')))
+        }
+        if (result.kind === 'academic') {
+          return h('div', { class: 'wrd-ai-summary' },
+            h('strong', null, t('wrd.writerResult') + ' · ' + String((data.spec || {}).journal || '') + ' ' + String((data.spec || {}).widthMm || '') + 'mm'),
+            h('div', { class: 'wrd-figure-preview', dangerouslySetInnerHTML: { __html: String(data.svg || '') } }),
+            (data.warnings || []).map(function (warning: string) { return h('div', { class: 'muted' }, warning) }))
+        }
+        if (result.kind === 'search') {
+          return h('div', { class: 'wrd-ai-summary' },
+            h('strong', null, t('wrd.writerResult') + ' · ' + String(data.total || 0)),
+            (data.items || []).map(function (item: any) {
+              return h('div', null, '[' + item.kind + ' #' + item.id + '] ' + String(item.title || '') + ' · ' + String(item.location || '') + '：' + String(item.snippet || ''))
+            }))
+        }
+        if (result.kind === 'ask') {
+          return h('div', { class: 'wrd-ai-summary' },
+            h('strong', null, t('wrd.writerResult')),
+            h('div', null, String(data.answer || '')),
+            (data.citations || []).map(function (item: any) {
+              return h('div', { class: 'muted' }, '[' + item.ref + '] ' + item.kind + ' #' + item.id + ' ' + String(item.title || '') + ' · ' + String(item.location || ''))
+            }))
+        }
+        return h('pre', { class: 'wrd-writer-pre' }, JSON.stringify(data, null, 2).slice(0, 4000))
+      }
+      /** 可回写的纯文本结果：摘要、清洗、公文、文章提示词、法律文书。 */
+      var writableText = function (): string {
+        if (!result || result.kind === 'error') return ''
+        var data = result.data || {}
+        if (result.kind === 'summarize') return String(data.summary || '')
+        if (result.kind === 'cleanup') return String(data.text || '')
+        if (result.kind === 'gongwen') return (data.paragraphs || []).map(function (item: any) { return String(item.text || '') }).join('\n')
+        if (result.kind === 'article-prompt') return String(data.prompt || '')
+        if (result.kind === 'legal') return String(data.text || '')
+        return ''
+      }
+      /** 把结果写到文档：追加到末尾，或替换全文。 */
+      var writeBack = function (mode: 'append' | 'replace'): void {
+        if (!D.doc) { toast(t('wrd.needDoc'), 'error'); return }
+        var content = writableText()
+        if (!content.trim()) return
+        var paragraphs = content.split(/\n+/).map(function (line: string) {
+          return { type: 'paragraph', style: 'normal', runs: [{ text: line }] }
+        })
+        var blocks = mode === 'replace' ? paragraphs : (D.doc.blocks || []).concat(paragraphs)
+        api('blocks/replace', { id: D.doc.id, blocks: blocks }).then(function (doc: any) {
+          if (doc && Array.isArray(doc.blocks)) adoptDoc(doc)
+          toast(t('msg.saved'), 'ok')
+          render()
+        }).catch(reportError)
+      }
+      return h('aside', { class: 'wrd-ai' },
+        h('div', { class: 'wrd-ai-head' }, t('wrd.writer')),
+        h('p', { class: 'muted' }, t('wrd.writerHint')),
+        h('label', { class: 'wrd-ai-scope' }, t('wrd.writerAction'),
+          h('select', { onchange: function (event: any) { D.writerAction = event.target.value; D.writerResult = null; render() } },
+            actions.map(function (pair: any) { return h('option', { value: pair[0], selected: action === pair[0] }, pair[1]) }))),
+        h('textarea', {
+          class: 'wrd-ai-input', rows: 6, placeholder: t('wrd.writerPlaceholder'), value: D.writerText,
+          oninput: function (event: any) { D.writerText = event.target.value },
+        }),
+        options,
+        h('div', { class: 'wrd-ai-actions' },
+          h('button', { class: 'btn small primary', disabled: D.writerBusy, onclick: runWriter }, D.writerBusy ? t('common.loading') : t('wrd.writerRun')),
+          h('button', { class: 'btn small ghost', disabled: D.writerBusy, onclick: function () { D.writerText = writerSource(); render() } }, t('wrd.writerUseDoc')),
+          writableText()
+            ? h('button', { class: 'btn small', disabled: D.writerBusy, onclick: function () { writeBack('append') } }, t('wrd.writerAppend'))
+            : null,
+          writableText()
+            ? h('button', { class: 'btn small ghost', disabled: D.writerBusy, onclick: async function () {
+              if (!(await confirmDialog(t('wrd.writerReplaceConfirm'), { confirmLabel: t('common.actionReplace') }))) return
+              writeBack('replace')
+            } }, t('wrd.writerReplace'))
+            : null,
+          result ? h('button', { class: 'btn small ghost', onclick: function () { D.writerResult = null; render() } }, t('common.clear')) : null),
+        resultBox())
+    }
+
+    /* ------------------------------------------------------ 小说创作 */
+
+    /** 小说面板：定位 → 规划 → 写章提示词 → 体检 → 导入文档，全部走本机规则与宿主模型。 */
+    function novelPanel (): any {
+      var gene = D.novelGene || {}
+      var plan = D.novelPlan
+      var check = D.novelCheck
+      var setGene = function (key: string, value: any): void { D.novelGene = Object.assign({}, D.novelGene, { [key]: value }); render() }
+      var runNovel = function (body: any, done?: (result: any) => void): void {
+        var docId = D.doc ? D.doc.id : 0
+        run(kit.api('daily/word/novel', Object.assign({ wordId: docId }, body)), function (result) {
+          if (done) done(result)
+          render()
+        })
+      }
+      var emotionOptions = ['打脸爽文', '极致虐恋', '爆笑反套路', '悬疑惊悚', '治愈甜宠', '脑洞大开']
+      var genreOptions = ['悬疑推理', '现代言情', '古代言情', '奇幻玄幻', '科幻未来', '武侠仙侠', '历史架空', '都市现实']
+      var leadOptions = ['女主独角戏', '男主独角戏', '双主角', '群像']
+      var field = function (label: string, control: any): any {
+        return h('label', { class: 'wrd-ai-scope' }, label, control)
+      }
+      return h('aside', { class: 'wrd-ai' },
+        h('div', { class: 'wrd-ai-head' }, t('wrd.novel')),
+        h('p', { class: 'muted' }, t('wrd.novelHint')),
+        field(t('wrd.novelEmotion'), h('select', { onchange: function (event: any) { setGene('emotion', event.target.value) } },
+          h('option', { value: '' }, t('common.none')),
+          emotionOptions.map(function (value) { return h('option', { value: value, selected: gene.emotion === value }, value) }))),
+        field(t('wrd.novelGenre'), h('select', { onchange: function (event: any) { setGene('genre', event.target.value) } },
+          h('option', { value: '' }, t('common.none')),
+          genreOptions.map(function (value) { return h('option', { value: value, selected: gene.genre === value }, value) }))),
+        field(t('wrd.novelLead'), h('select', { onchange: function (event: any) { setGene('lead', event.target.value) } },
+          leadOptions.map(function (value) { return h('option', { value: value, selected: gene.lead === value }, value) }))),
+        field(t('wrd.novelTwist'), h('input', { type: 'text', value: gene.twist || '', placeholder: '扮猪吃虎 / 马甲掉落', oninput: function (event: any) { D.novelGene.twist = event.target.value } })),
+        field(t('wrd.novelConflict'), h('input', { type: 'text', value: gene.conflict || '', placeholder: '查明真相 / 复仇雪恨', oninput: function (event: any) { D.novelGene.conflict = event.target.value } })),
+        field(t('wrd.novelWords'), h('input', {
+          type: 'number', min: '20000', step: '10000', value: String(gene.targetWords || 150000),
+          oninput: function (event: any) { D.novelGene.targetWords = Number(event.target.value) || 150000 },
+        })),
+        h('div', { class: 'wrd-ai-actions' },
+          h('button', { class: 'btn small primary', disabled: D.busy, onclick: function () { runNovel({ action: 'plan', gene: D.novelGene }, function (result) { D.novelPlan = result }) } }, t('wrd.novelPlan'))),
+        plan
+          ? h('div', { class: 'wrd-ai-summary' },
+            h('strong', null, t('wrd.novelPlanned', { chapters: plan.chapters })),
+            h('div', null, plan.chapterWords.min + '-' + plan.chapterWords.max + ' ' + t('wrd.novelPerChapter')),
+            plan.openingIdeas.map(function (line: string) { return h('div', null, line) }))
+          : null,
+        h('hr', { class: 'wrd-divider' }),
+        field(t('wrd.novelChapterNo'), h('input', { type: 'number', min: '1', value: String(D.novelChapter), oninput: function (event: any) { D.novelChapter = Number(event.target.value) || 1 } })),
+        h('textarea', {
+          class: 'wrd-ai-input', rows: 3, placeholder: t('wrd.novelOutline'), value: D.novelOutline,
+          oninput: function (event: any) { D.novelOutline = event.target.value },
+        }),
+        h('textarea', {
+          class: 'wrd-ai-input', rows: 2, placeholder: t('wrd.novelPrevious'), value: D.novelPrevious,
+          oninput: function (event: any) { D.novelPrevious = event.target.value },
+        }),
+        h('div', { class: 'wrd-ai-actions' },
+          h('button', { class: 'btn small', disabled: D.busy || !plan, onclick: function () {
+            runNovel({
+              action: 'prompt', gene: D.novelGene, chapter: D.novelChapter,
+              outline: D.novelOutline, previousTail: D.novelPrevious,
+            }, function (result) { D.novelPrompt = result && result.prompt ? result.prompt : '' })
+          } }, t('wrd.novelPrompt')),
+          h('button', { class: 'btn small', disabled: D.busy || !D.novelPrompt, onclick: function () {
+            D.aiInstruction = D.novelPrompt
+            D.aiOpen = true
+            D.sideTab = 'ai'
+            render()
+          } }, t('wrd.novelUsePrompt'))),
+        D.novelPrompt
+          ? h('textarea', { class: 'wrd-ai-input', rows: 8, readonly: 'readonly', value: D.novelPrompt })
+          : null,
+        h('hr', { class: 'wrd-divider' }),
+        h('textarea', {
+          class: 'wrd-ai-input', rows: 4, placeholder: t('wrd.novelPaste'), value: D.novelMarkdown,
+          oninput: function (event: any) { D.novelMarkdown = event.target.value },
+        }),
+        h('div', { class: 'wrd-ai-actions' },
+          h('button', { class: 'btn small', disabled: D.busy || !String(D.novelMarkdown || '').trim(), onclick: function () {
+            runNovel({ action: 'check', markdown: D.novelMarkdown }, function (result) { D.novelCheck = result })
+          } }, t('wrd.novelCheck')),
+          h('button', { class: 'btn small primary', disabled: D.busy || !D.doc || !String(D.novelMarkdown || '').trim(), onclick: async function () {
+            if (!(await confirmDialog(t('wrd.novelImportConfirm'), { confirmLabel: t('common.actionImport') }))) return
+            runNovel({ action: 'import', markdown: D.novelMarkdown, title: D.doc ? D.doc.title : '' }, function (result) {
+              if (result && result.doc) adoptDoc(result.doc)
+              if (result && result.check) D.novelCheck = result.check
+              toast(t('wrd.saved'), 'ok')
+            })
+          } }, t('wrd.novelImport'))),
+        check
+          ? h('div', { class: 'wrd-ai-summary' },
+            h('strong', null, t('wrd.novelScore', { score: check.score, words: check.words })),
+            check.gates.map(function (gate: any) {
+              return h('div', { class: gate.ok ? 'novel-gate ok' : 'novel-gate' }, (gate.ok ? '✓ ' : '× ') + gate.label + ' · ' + gate.detail)
+            }),
+            check.aiMarkers.length
+              ? h('div', null, h('strong', null, t('wrd.novelAiMarkers')), check.aiMarkers.slice(0, 12).map(function (marker: any) {
+                return h('div', null, marker.kind + '：' + marker.detail)
+              }))
+              : h('div', null, t('wrd.novelNoAiMarkers')))
+          : null,
+        h('hr', { class: 'wrd-divider' }),
+        h('div', { class: 'wrd-ai-actions' },
+          h('button', { class: 'btn small', disabled: D.busy, title: t('wrd.novelBibleHint'), onclick: function () {
+            runNovel({ action: 'bible', title: D.doc ? D.doc.title : '' }, function (result) { D.novelBible = result && result.markdown ? result.markdown : '' })
+          } }, t('wrd.novelBible')),
+          h('button', { class: 'btn small', disabled: D.busy, onclick: function () {
+            runNovel({ action: 'volume', volume: 1, from: D.novelVolumeFrom, to: D.novelVolumeTo }, function (result) { D.novelVolume = result && result.markdown ? result.markdown : '' })
+          } }, t('wrd.novelVolumePlan')),
+          h('button', { class: 'btn small', disabled: D.busy || !String(D.novelMarkdown || '').trim(), title: t('wrd.novelReviewHint'), onclick: function () {
+            runNovel({ action: 'review', markdown: D.novelMarkdown, outline: D.novelOutline }, function (result) { D.novelReview = result })
+          } }, t('wrd.novelReview'))),
+        D.novelBible
+          ? h('textarea', { class: 'wrd-ai-input', rows: 6, readonly: 'readonly', value: D.novelBible })
+          : null,
+        D.novelVolume
+          ? h('textarea', { class: 'wrd-ai-input', rows: 6, readonly: 'readonly', value: D.novelVolume })
+          : null,
+        D.novelReview
+          ? h('div', { class: 'wrd-ai-summary' },
+            h('strong', null, t('wrd.novelReviewRating', { rating: D.novelReview.rating, warnings: D.novelReview.warnings })),
+            (D.novelReview.dimensions || []).map(function (item: any) {
+              return h('div', { class: item.ok ? 'novel-gate ok' : 'novel-gate' }, (item.ok ? '✓ ' : '× ') + item.id + '. ' + item.label + ' · ' + item.detail)
+            }))
+          : null)
+    }
+
     /** 把当前指令加入队列，稍后按需逐条执行。 */
     function addAiQueue (): void {
       var instruction = String(D.aiInstruction || '').trim()
@@ -3920,7 +4541,7 @@ if (!(window as any).AwbotdshInsightWordEditor) (function () {
 
     function loadRevisions (): void {
       if (!D.doc) return
-      apiGet('revisions', { id: D.doc.id }).then(function (rows) {
+      api('revisions', { id: D.doc.id }).then(function (rows) {
         D.revisions = Array.isArray(rows) ? rows : []
         render()
       }).catch(reportError)
@@ -4223,9 +4844,11 @@ if (!(window as any).AwbotdshInsightWordEditor) (function () {
       if (!D.aiOpen) return null
       var tabs = [
         { id: 'ai', label: t('wrd.ai') },
+        { id: 'writer', label: t('wrd.writer') },
+        { id: 'novel', label: t('wrd.novel') },
         { id: 'props', label: t('wrd.properties') },
       ]
-      var current = D.sideTab === 'props' ? 'props' : 'ai'
+      var current = D.sideTab === 'props' ? 'props' : D.sideTab === 'novel' ? 'novel' : D.sideTab === 'writer' ? 'writer' : 'ai'
       return h('aside', { class: 'wrd-side' },
         h('div', { class: 'wrd-side-tabs', role: 'tablist' }, tabs.map(function (tab: any) {
           return h('button', {
@@ -4234,7 +4857,10 @@ if (!(window as any).AwbotdshInsightWordEditor) (function () {
             onclick: function () { D.sideTab = tab.id; render(); if (tab.id === 'ai') loadRevisions() },
           }, tab.label)
         })),
-        current === 'props' ? propertiesPanel() : aiPanel())
+        current === 'props' ? propertiesPanel()
+          : current === 'novel' ? novelPanel()
+            : current === 'writer' ? writerPanel()
+              : aiPanel())
     }
 
     /** 属性页：页面设置与当前块信息，改完立即生效。 */

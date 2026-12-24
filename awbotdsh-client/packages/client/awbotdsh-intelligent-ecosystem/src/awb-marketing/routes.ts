@@ -7,6 +7,7 @@ import { createPanelHost, readJsonBody } from '@aipdd/dsh-awbotdsh-host-kit'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import type { MarketingService } from './service.ts'
+import { funnelMetrics, roiBreakdown, sentimentAlert } from './kpi.ts'
 import { handleCreator } from './creatorhub/routes.ts'
 import { CreatorService } from './creatorhub/service.ts'
 
@@ -36,11 +37,12 @@ const host = createPanelHost({
   // 营销面板资源是 panel/ 下的 .js 源文件（不经 build-panel 的 .ts→dist），用 marketing- 前缀区分。
   staticFiles: [
     'marketing-panel.css', 'marketing-locales.js', 'hub-core.js',
-    'hub-views-overview.js', 'hub-views-ai.js', 'hub-views-media.js', 'hub-views-accounts.js',
-    'hub-views-feed.js', 'hub-views-monitor.js', 'hub-views-hub.js', 'hub-views-growth.js',
+    'hub-views-overview.js', 'hub-views-media.js', 'hub-views-accounts.js',
+    'hub-views-hub.js', 'hub-views-growth.js',
     'hub-views-publish.js', 'hub-views-queue.js', 'hub-views-download.js', 'hub-views-risk.js',
     'hub-views-notify.js', 'hub-views-settings.js', 'hub-views-talent.js',
-    'hub-views-resource.js', 'hub-views-report.js',
+    'hub-views-leads.js', 'hub-views-video-package.js', 'hub-views-production-plan.js', 'hub-views-local-geo.js', 'hub-views-drafts.js', 'hub-leads-acq.js',
+    'hub-views-resource.js', 'hub-views-report.js', 'hub-views-playbooks.js',
     'marketing-app.js', 'marketing-icon.svg',
   ],
   csp: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self'; frame-ancestors 'self'",
@@ -60,6 +62,12 @@ async function sendMarketingPanel (res: ServerResponse, head: boolean): Promise<
 
 async function readBody (req: IncomingMessage): Promise<Record<string, unknown>> {
   return readJsonBody(req, MAX_BODY)
+}
+
+/** 请求体字段可能是任意 JSON：只接受有限数值，其余按 0 处理。 */
+function numAny (value: unknown): number {
+  const parsed = typeof value === 'number' ? value : typeof value === 'string' && value.trim() !== '' ? Number(value) : Number.NaN
+  return Number.isFinite(parsed) ? parsed : 0
 }
 
 function num (value: string | null): number {
@@ -212,6 +220,42 @@ export function registerRoutes (ctx: Context, service: MarketingService, creator
           : await readBody(req)
         if (typeof body.model === 'string' && body.model.trim()) await service.assertPlatformModel(body.model)
         if (action === 'settings') return reply(200, await service.updateSettings(body))
+        // 全链路指标与分维 ROI：纯计算，输入来自本请求体。
+        if (action === 'kpi/funnel') {
+          return reply(200, funnelMetrics({
+            spend: numAny(body.spend),
+            ...(body.impressions === undefined ? {} : { impressions: numAny(body.impressions) }),
+            ...(body.clicks === undefined ? {} : { clicks: numAny(body.clicks) }),
+            ...(body.orders === undefined ? {} : { orders: numAny(body.orders) }),
+            revenue: numAny(body.revenue),
+            ...(body.newCustomers === undefined ? {} : { newCustomers: numAny(body.newCustomers) }),
+            ...(body.grossProfit === undefined ? {} : { grossProfit: numAny(body.grossProfit) }),
+            ...(body.repeatOrders === undefined ? {} : { repeatOrders: numAny(body.repeatOrders) }),
+            ...(body.cohortStart === undefined ? {} : { cohortStart: numAny(body.cohortStart) }),
+            ...(body.cohortRetained === undefined ? {} : { cohortRetained: numAny(body.cohortRetained) }),
+          }))
+        }
+        if (action === 'kpi/roi-breakdown') {
+          const rows = Array.isArray(body.rows)
+            ? body.rows.map((item) => {
+              const row = item && typeof item === 'object' ? item as Record<string, unknown> : {}
+              return { dimension: String(row.dimension ?? ''), spend: numAny(row.spend), revenue: numAny(row.revenue), ...(row.grossProfit === undefined ? {} : { grossProfit: numAny(row.grossProfit) }) }
+            })
+            : []
+          return reply(200, roiBreakdown(rows))
+        }
+        if (action === 'kpi/sentiment-alert') {
+          const items = Array.isArray(body.items)
+            ? body.items.map((item) => {
+              const row = item && typeof item === 'object' ? item as Record<string, unknown> : {}
+              return { text: String(row.text ?? ''), score: numAny(row.score), ...(row.at === undefined ? {} : { at: String(row.at) }) }
+            })
+            : []
+          return reply(200, sentimentAlert(items, {
+            ...(body.negativeThreshold === undefined ? {} : { negativeThreshold: numAny(body.negativeThreshold) }),
+            ...(body.minSamples === undefined ? {} : { minSamples: numAny(body.minSamples) }),
+          }))
+        }
         if (action.startsWith('hub/')) {
           return reply(200, await service.hubApi().write(action.slice('hub/'.length), body))
         }

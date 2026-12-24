@@ -2,7 +2,7 @@ import type { ToolExecutor } from '../fields.js'
 import type { ToolFile, ToolRun } from '../run.js'
 import { fitBeatGrid, gridAccepts, tempoAmbiguity, type BeatGrid } from '../../pipeline/beat-grid.js'
 import { parseEbur128, type LoudnessSample } from '../../pipeline/audio.js'
-import { detectBeats, duckingEnvelope } from '../../studio/audio/mix.ts'
+import { detectBeats, duckingEnvelope, type GainPoint } from '../../studio/audio/mix.ts'
 import { count, flag, uploads } from './shared.js'
 
 /** 一轮卡点规划：第 index 段取哪个素材、从哪开始、多长。 */
@@ -203,9 +203,12 @@ async function runBeatCut(input: Record<string, unknown>, run: ToolRun): Promise
       ? await run.save(`ducking-${stamp}.txt`, Buffer.from(envelopeText, 'utf8'))
       : null
     if (envelopeFile) run.log(`闪避曲线已保存：${envelopeFile.relative}（${ducking.length} 个增益点）`)
+    // 把增益点写成 ffmpeg 音量表达式：保留原声时 BGM 随人声自动闪避，而不是一律压到固定值。
+    const duckExpr = keepAudio && ducking.length > 1 ? volumeExpression(ducking, bgmVolume) : ''
     const bgmFilter = keepAudio
-      // 原声在前景，BGM 压低作底；闪避曲线随结果返回，供后续精修。
-      ? `[1:a]volume=${(bgmVolume * 0.35).toFixed(2)}[m];[0:a][m]amix=inputs=2:duration=first:normalize=0[aout]`
+      ? duckExpr
+        ? `[1:a]volume='${duckExpr}':eval=frame[m];[0:a][m]amix=inputs=2:duration=first:normalize=0[aout]`
+        : `[1:a]volume=${(bgmVolume * 0.35).toFixed(2)}[m];[0:a][m]amix=inputs=2:duration=first:normalize=0[aout]`
       : `[1:a]volume=${bgmVolume.toFixed(2)},atrim=0:${totalSec.toFixed(3)}[aout]`
     await run.ffmpeg([
       '-y', '-i', joined.path, '-i', run.absolute(bgm.relative),
@@ -231,6 +234,29 @@ async function runBeatCut(input: Record<string, unknown>, run: ToolRun): Promise
     video_url: final.url,
     video_relative: final.relative,
   }
+}
+
+/**
+ * 增益点 → ffmpeg 的 `volume` 表达式（`eval=frame` 逐帧求值）。
+ *
+ * 用嵌套 if 表达分段线性插值：每个增益点一段，命中区间时线性过渡，否则落到下一段。
+ * 时间用 `t`（秒），增益乘上用户音量。
+ * @param points - 按时间排序的增益点。
+ * @param base - BGM 基础音量（0.05–1）。
+ */
+export function volumeExpression(points: readonly GainPoint[], base: number): string {
+  if (points.length < 2) return base.toFixed(2)
+  let expr = String(points[points.length - 1]?.gain ?? 1)
+  for (let index = points.length - 2; index >= 0; index -= 1) {
+    const from = points[index]
+    const to = points[index + 1]
+    if (from === undefined || to === undefined) continue
+    const span = to.timeSec - from.timeSec
+    const ratio = span > 0 ? (to.gain - from.gain) / span : 0
+    const segment = `${from.gain.toFixed(4)}+${ratio.toFixed(6)}*(t-${from.timeSec.toFixed(3)})`
+    expr = `if(lt(t,${to.timeSec.toFixed(3)}),${segment},${expr})`
+  }
+  return `(${expr})*${base.toFixed(2)}`
 }
 
 /** 卡点混剪：多素材按 BPM 等距切段并轮流取用，拼成踩拍成片。 */

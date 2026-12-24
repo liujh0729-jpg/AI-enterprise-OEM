@@ -10,6 +10,7 @@ import '../../../state/drawer_view_state.dart';
 import '../../../state/session_deletion_state.dart';
 import '../../../state/sessions_state.dart';
 import '../../common/app_dialog.dart';
+import '../../common/danger_confirm_dialog.dart';
 import '../../theme/app_icons.dart';
 import '../sessions_drawer.dart' show sessionTitle;
 
@@ -126,7 +127,7 @@ Future<void> deleteSessionsFlow(
   final titles = {for (final row in rows) row.sessionId: sessionTitle(row)};
   final confirmed = await showAppDialog<bool>(
     context: context,
-    builder: (dialog) => Consumer(
+    builder: (_) => Consumer(
       builder: (context, ref, _) {
         // Rebuild on capability/connection changes; confirmation itself still
         // checks the lease synchronously immediately before it returns consent.
@@ -143,31 +144,17 @@ Future<void> deleteSessionsFlow(
           ids: ids,
         );
         final current = owner.isCurrent(ref);
-        return AlertDialog(
+        return DangerConfirmDialog(
           key: const ValueKey('session-delete-confirmation'),
-          title: Text(
-            ids.length == 1
-                ? context.l10n.shellDeleteChatConfirmation(titles[ids.single] ?? ids.single)
-                : context.l10n.shellDeleteChatsConfirmation(ids.length),
-          ),
-          content: SingleChildScrollView(
-            child: Text(
-              current
-                  ? [context.l10n.shellDeleteWarning, ?reason].join('\n\n')
-                  : context.l10n.shellDeleteOwnerChanged,
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(dialog, false), child: Text(context.l10n.commonCancel)),
-            FilledButton(
-              key: const ValueKey('session-delete-confirm'),
-              style: FilledButton.styleFrom(backgroundColor: Theme.of(context).colorScheme.error),
-              onPressed: current && reason == null && scope?.readOnly == false
-                  ? () => Navigator.pop(dialog, owner.isCurrent(ref))
-                  : null,
-              child: Text(context.l10n.shellDeletePermanently),
-            ),
-          ],
+          title: ids.length == 1
+              ? context.l10n.shellDeleteChatConfirmation(titles[ids.single] ?? ids.single)
+              : context.l10n.shellDeleteChatsConfirmation(ids.length),
+          content: current
+              ? [context.l10n.shellDeleteWarning, ?reason].join('\n\n')
+              : context.l10n.shellDeleteOwnerChanged,
+          confirmLabel: context.l10n.shellDeletePermanently,
+          confirmKey: const ValueKey('session-delete-confirm'),
+          confirmEnabled: current && reason == null && scope?.readOnly == false,
         );
       },
     ),

@@ -15,12 +15,12 @@ function settings(partial: Partial<AiToolSettings> = {}): AiToolSettings {
 }
 
 describe('AI image tools catalogue', () => {
-  it('lists the seventeen capabilities the toolbox serves', () => {
+  it('lists the nineteen capabilities the toolbox serves', () => {
     expect(AI_IMAGE_TOOLS.map(tool => tool.id)).toEqual([
       'image-generate', 'image-edit', 'image-watermark', 'image-restore', 'image-smart-erase', 'image-layer-split',
       'image-cutout', 'image-expand', 'image-face-swap', 'image-outfit',
       'image-inpaint', 'image-style', 'image-bg-replace', 'image-colorize',
-      'image-product-shot', 'image-id-photo', 'image-sketch-to-image',
+      'image-product-shot', 'image-id-photo', 'image-sketch-to-image', 'image-expression', 'image-text-translate',
     ])
     // 只有文生图不需要画布；只有图生图与智能消除消费选区蒙版。
     expect(AI_IMAGE_TOOLS.filter(tool => !tool.needsCanvas).map(tool => tool.id)).toEqual(['image-generate'])

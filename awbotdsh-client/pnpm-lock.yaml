@@ -3297,9 +3297,6 @@ importers:
       '@aipdd/dsh-awbotdsh-intelligent-ecosystem':
         specifier: workspace:*
         version: link:../../client/awbotdsh-intelligent-ecosystem
-      '@aipdd/dsh-awbotdsh-local-compute':
-        specifier: workspace:*
-        version: link:../../client/awbotdsh-local-compute
       '@aipdd/dsh-awbotdsh-market':
         specifier: workspace:*
         version: link:../../client/awbotdsh-market
@@ -4196,52 +4193,6 @@ importers:
       sharp:
         specifier: 0.35.5
         version: 0.35.5(@types/node@22.20.1)
-
-  packages/client/awbotdsh-local-compute:
-    dependencies:
-      '@deepseek-ai/dsh-credentials':
-        specifier: workspace:*
-        version: link:../../credentials/credentials
-    devDependencies:
-      '@aipdd/dsh-awbotdsh-api-link':
-        specifier: workspace:~
-        version: link:../awbotdsh-api-link
-      '@deepseek-ai/cordis':
-        specifier: workspace:~
-        version: link:../../../vendor/cordis
-      '@deepseek-ai/dsh-client-locale':
-        specifier: workspace:*
-        version: link:../locale
-      '@deepseek-ai/dsh-client-ui-primitives':
-        specifier: workspace:*
-        version: link:../ui-primitives
-      '@deepseek-ai/dsh-client-ui-renderer':
-        specifier: workspace:*
-        version: link:../ui-renderer
-      '@deepseek-ai/dsh-client-ui-settings':
-        specifier: workspace:*
-        version: link:../ui-settings
-      '@deepseek-ai/dsh-client-ui-sidebar':
-        specifier: workspace:*
-        version: link:../ui-sidebar
-      '@deepseek-ai/dsh-client-ui-slots':
-        specifier: workspace:*
-        version: link:../ui-slots
-      '@deepseek-ai/dsh-host-webserver':
-        specifier: workspace:*
-        version: link:../../host/webserver
-      '@deepseek-ai/dsh-settings':
-        specifier: workspace:*
-        version: link:../../settings/settings
-      '@deepseek-ai/dsh-tools':
-        specifier: workspace:*
-        version: link:../../core/tools
-      '@types/node':
-        specifier: ^24.0.0
-        version: 24.13.3
-      react:
-        specifier: ^19.3.1
-        version: 19.3.1
 
   packages/client/awbotdsh-market:
     dependencies:

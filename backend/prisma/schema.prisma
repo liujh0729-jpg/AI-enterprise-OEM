@@ -24695,6 +24695,27 @@ model AppSuggestion {
   @@map("app_suggestions")
 }
 
+/// AWBotDSH 客户端报错上报：出错时自动提交，只落库留档；
+/// 平台管理后台「问题反馈」板块与建议（app_suggestions）合并查看。
+/// 运行环境元数据（版本 / 平台 / 堆栈 / 详情）均可选，缺省写空串。
+model AppErrorReport {
+  id               Int      @id @default(autoincrement())
+  userId           String   @map("user_id") @db.VarChar(64)
+  username         String   @default("") @db.VarChar(64)
+  module           String   @db.VarChar(80)
+  content          String   @db.Text
+  clientRequestId String?  @map("client_request_id") @db.VarChar(64)
+  clientVersion    String   @default("") @map("client_version") @db.VarChar(64)
+  platform         String   @default("") @db.VarChar(64)
+  stack            String   @default("") @db.Text
+  detail           String   @default("") @db.Text
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  @@unique([userId, clientRequestId])
+  @@index([createdAt])
+  @@map("app_error_reports")
+}
+
 // ============================================================
 // 账号套餐商业模式（月/年订阅 + 席位包）：套餐目录复用 entitlement_plans，
 // 本段补订阅订单、席位与账期。

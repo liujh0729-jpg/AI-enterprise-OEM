@@ -22,6 +22,7 @@ describe('分类模型默认', () => {
     expect(settings.embeddingModel).toBe('')
     expect(settings.embeddingDimension).toBe(0)
     expect(settings.enhanceModel).toBe('')
+    expect(settings.model3dModel).toBe('')
     expect(settings.textSelection).toBeNull()
     expect(settings.visionSelection).toBeNull()
     expect(settings.repairSelection).toBeNull()
@@ -39,6 +40,7 @@ describe('分类模型默认', () => {
       embeddingModel: 'ap-embedding-1',
       embeddingDimension: 1024,
       enhanceModel: 'ap-super-res-4k',
+      model3dModel: 'hy3d-2.1',
     })
     expect(settings.textSelection).toEqual({ provider: 'deepseek-official', model: 'deepseek-v4' })
     expect(settings.visionSelection).toEqual({ provider: 'deepseek-official', model: 'deepseek-v4-vision' })
@@ -50,6 +52,16 @@ describe('分类模型默认', () => {
     expect(settings.embeddingModel).toBe('ap-embedding-1')
     expect(settings.embeddingDimension).toBe(1024)
     expect(settings.enhanceModel).toBe('ap-super-res-4k')
+    expect(settings.model3dModel).toBe('hy3d-2.1')
+  })
+
+  it('3D 模型默认 model3dModel 留空表示继承分类默认，非法值回退为空串', () => {
+    expect(defaultSettings().model3dModel).toBe('')
+    expect(normalizeSettings({ model3dModel: '' }).model3dModel).toBe('')
+    expect(normalizeSettings({ model3dModel: '  hy3d-2.1  ' }).model3dModel).toBe('hy3d-2.1')
+    expect(normalizeSettings({ model3dModel: { bad: true } }).model3dModel).toBe('')
+    // 超长值截断到 200 字符。
+    expect(normalizeSettings({ model3dModel: 'x'.repeat(300) }).model3dModel).toHaveLength(200)
   })
 
   it('修复选择缺 provider 或 model 时按未设置（继承全局）保存', () => {

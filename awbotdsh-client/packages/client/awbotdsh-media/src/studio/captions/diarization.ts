@@ -118,3 +118,35 @@ export function labelCue(speaker: number, text: string): string {
   const clean = text.trim()
   return clean ? `[说话人 ${speaker}] ${clean}` : clean
 }
+
+/**
+ * 说话人分离的标注样式。
+ * - `prefix`：在每条字幕前加 `[说话人 N]`；
+ * - `color`：只给每位说话人一个颜色，供渲染端着色；
+ * - `none`：保持原样，只返回分配结果。
+ */
+export type SpeakerLabelMode = 'prefix' | 'color' | 'none'
+
+/**
+ * 把说话人编号落到字幕行上：每条 cue 取时间中点所在的说话人区间。
+ *
+ * @param cues - 字幕（有序）。
+ * @param assignments - 说话人区间（来自 assignSpeakers，或用户手工给的区间）。
+ * @param mode - 标注样式。
+ * @returns 标注后的 cue 与出现的说话人档案。
+ */
+export function applySpeakers(
+  cues: ReadonlyArray<{ readonly id: string; readonly startSec: number; readonly endSec: number; readonly text: string }>,
+  assignments: readonly SpeakerAssignment[],
+  mode: SpeakerLabelMode = 'prefix',
+): { cues: Array<{ id: string; startSec: number; endSec: number; text: string; speaker: number }>; speakers: SpeakerProfile[] } {
+  const labeled = cues.map((cue) => {
+    const middle = (cue.startSec + cue.endSec) / 2
+    const hit = assignments.find(item => middle >= item.startSec && middle < item.endSec) ?? assignments.at(-1)
+    const speaker = hit?.speaker ?? 1
+    const text = mode === 'prefix' ? labelCue(speaker, cue.text) : cue.text
+    return { id: cue.id, startSec: cue.startSec, endSec: cue.endSec, text, speaker }
+  })
+  const count = Math.max(1, ...labeled.map(item => item.speaker))
+  return { cues: labeled, speakers: speakerProfiles(count) }
+}

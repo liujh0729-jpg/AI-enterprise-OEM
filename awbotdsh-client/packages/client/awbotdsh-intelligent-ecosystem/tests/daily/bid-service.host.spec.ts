@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
@@ -132,6 +132,35 @@ describe('bid service', () => {
     expect(edited.sections[0]?.prompt).toBe(DEFAULT_SECTION_PROMPT)
   })
 
+  it('reviews a generated bid and persists the result on the project', async () => {
+    service = new BidService({
+      llm: makeLlm([
+        '{"requirements":"","sections":[{"title":"技术方案","level":1,"weight":5}]}',
+        '技术方案正文内容',
+        '{"score":82,"dimensions":[{"name":"合规性","score":80,"note":"基本响应"}],"issues":[{"kind":"合规","severity":"致命","location":"资格证明","detail":"缺少资质证明","suggestion":"补充"}],"conclusion":"先补资质"}',
+      ]),
+      knowledge: () => '',
+      skill: async () => '',
+    }, join(dir, 'bid-projects.json'))
+    await service.init()
+    const project = await service.create({ title: '待审查', tenderText: '招标文件' })
+    const outlined = await service.outline(project.id, {})
+    await service.saveOutline(project.id, { sections: outlined.sections, confirm: true })
+    const section = service.get(project.id).sections[0]
+    if (!section) throw new Error('section missing')
+    await service.generateSection(project.id, section.id)
+    const reviewed = await service.review(project.id)
+    expect(reviewed.review?.score).toBe(82)
+    expect(reviewed.review?.issues[0]?.severity).toBe('致命')
+    const report = service.exportReview(project.id, 'markdown')
+    expect(String(report.body)).toContain('缺少资质证明')
+  })
+
+  it('refuses to review a bid with no generated content', async () => {
+    const project = await service.create({ tenderText: '招标文件' })
+    await expect(service.review(project.id)).rejects.toThrow('无法审查')
+  })
+
   it('parses outline replies with fences and defaults weights', () => {
     expect(parseOutline('```json\n{"sections":[{"title":"A"},{"title":""}]}\n```')).toEqual({
       requirements: '',
@@ -144,5 +173,20 @@ describe('bid service', () => {
     await mkdir(blocked)
     const broken = new BidService({ llm, knowledge: () => '', skill: async () => '' }, blocked)
     await expect(broken.init()).rejects.toThrow()
+  })
+
+  it('drops empty review objects when loading the project database', async () => {
+    const file = join(dir, 'empty-review.json')
+    await writeFile(file, JSON.stringify({ version: 1, nextId: 2, projects: [{ id: 1, review: {} }] }))
+    const loaded = new BidService({ llm, knowledge: () => '', skill: async () => '' }, file)
+    await loaded.init()
+    expect(loaded.get(1).review).toBeNull()
+  })
+
+  it('sanitizes export filenames for control characters, trailing dots and Windows reserved names', async () => {
+    const control = await service.create({ title: '报告\u0001.', tenderText: '招标文件' })
+    expect(service.export(control.id, 'markdown').filename).toBe('报告_.md')
+    const reserved = await service.create({ title: 'CON', tenderText: '招标文件' })
+    expect(service.export(reserved.id, 'markdown').filename).toBe('_CON.md')
   })
 })

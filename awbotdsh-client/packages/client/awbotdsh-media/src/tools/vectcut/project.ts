@@ -365,13 +365,7 @@ export async function addClip(projectId: string, input: ClipInput, signal?: Abor
     ...(input.transition === undefined ? {} : { transition: cleanTransition(input.transition) }),
     ...(input.mask === undefined ? {} : { mask: input.mask }),
   }
-  const updated: Project = {
-    ...project,
-    updatedAt: nowIso(),
-    items: [...project.items, item].sort((left, right) => left.startUs - right.startUs),
-  }
-  await writeProject(updated)
-  return { project: updated, item }
+  return await persistItem(project, item)
 }
 
 function textItem(input: TextInput, startUs: number, track: string): TextItem {
@@ -412,6 +406,17 @@ function cleanAnimation(input: TextAnimation): TextAnimation {
   }
 }
 
+/** 把新元素并入项目、按起点排序并落盘：所有 add* 共用的唯一写入路径。 */
+async function persistItem<T extends ProjectItem>(project: Project, item: T): Promise<{ project: Project; item: T }> {
+  const updated: Project = {
+    ...project,
+    updatedAt: nowIso(),
+    items: [...project.items, item].sort((left, right) => left.startUs - right.startUs),
+  }
+  await writeProject(updated)
+  return { project: updated, item }
+}
+
 /** 添加独立轨道上的特效或贴纸；不需要素材文件，只引用剪映资源 id。 */
 async function addOverlay(projectId: string, kind: 'effect' | 'sticker', input: OverlayInput): Promise<{ project: Project; item: OverlayItem }> {
   const project = await loadProject(projectId)
@@ -431,13 +436,7 @@ async function addOverlay(projectId: string, kind: 'effect' | 'sticker', input: 
     resourceId: resourceId.slice(0, 120),
     name: (input.name || kind).slice(0, 80),
   }
-  const updated: Project = {
-    ...project,
-    updatedAt: nowIso(),
-    items: [...project.items, item].sort((left, right) => left.startUs - right.startUs),
-  }
-  await writeProject(updated)
-  return { project: updated, item }
+  return await persistItem(project, item)
 }
 
 /** 添加一个特效元素（独立特效轨道）。 */
@@ -455,14 +454,7 @@ export async function addText(projectId: string, input: TextInput): Promise<{ pr
   const durationUs = positiveMicros(input.durationMs, '文字时长')
   const placement = appendStart(project, 'text', input.startMs)
   const track = selectTrack(project, 'text', placement.startUs, durationUs, input.track ?? placement.track)
-  const item = textItem(input, placement.startUs, track)
-  const updated: Project = {
-    ...project,
-    updatedAt: nowIso(),
-    items: [...project.items, item].sort((left, right) => left.startUs - right.startUs),
-  }
-  await writeProject(updated)
-  return { project: updated, item }
+  return await persistItem(project, textItem(input, placement.startUs, track))
 }
 
 export interface SubtitleInput {

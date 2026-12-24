@@ -62,6 +62,7 @@ export type MeetingErrorCode =
   | 'meeting.full'
   | 'meeting.p2p-off'
   | 'meeting.unauthorized'
+  | 'meeting.expired'
   | 'meeting.signal-invalid'
   | 'meeting.self-kick'
   | 'meeting.peer-kicked'
@@ -316,6 +317,8 @@ export interface MeetingAddress {
 
 export class MeetingService {
   private meeting: ActiveMeeting | null = null
+  /** 上一次 prune 是否因有效期上限回收了会议：用于区分「会议到期」与「会话失效」。 */
+  private expired = false
   private readonly joinAttempts = new Map<string, number[]>()
   private readonly now: () => number
   /** DHT 发布串行链：版本号是「读最高版本 + 1」，并发发布必须排队，否则后写者会被同版本丢弃。 */
@@ -328,6 +331,7 @@ export class MeetingService {
 
   dispose (): void {
     this.meeting = null
+    this.expired = false
     this.joinAttempts.clear()
   }
 
@@ -583,7 +587,11 @@ export class MeetingService {
   poll (token: unknown, after: unknown): PollResult {
     const meeting = this.prune()
     const participant = meeting ? this.participantByToken(meeting, token) : null
-    if (!meeting || !participant) throw new MeetingError('meeting.unauthorized', '会话已失效，请重新入会', 401)
+    // 区分两种 401：会议到期被回收 vs 会话失效，界面才能给出不同原因。
+    if (!meeting || !participant) {
+      if (!meeting && this.expired) throw new MeetingError('meeting.expired', '会议已到有效期上限并结束，请联系主持人重新建会', 401)
+      throw new MeetingError('meeting.unauthorized', '会话已失效，请重新入会', 401)
+    }
     const at = this.now()
     participant.lastSeen = at
     participant.offline = false
@@ -875,9 +883,11 @@ export class MeetingService {
     if (!meeting) return null
     const at = this.now()
     if (at - meeting.lastActivity > MEETING_IDLE_MS || at >= meeting.expiresAt) {
+      this.expired = at >= meeting.expiresAt
       this.meeting = null
       return null
     }
+    this.expired = false
     for (const participant of meeting.participants.values()) {
       if (at - participant.lastSeen <= PARTICIPANT_STALE_MS) continue
       if (!participant.offline) {

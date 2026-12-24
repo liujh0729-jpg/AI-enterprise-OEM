@@ -11,8 +11,8 @@
 .ticket {
   display: flex;
   align-items: center;
-  background: #fff3f3;
-  border: 1rpx solid #ffd6d6;
+  background: var(--brand-soft, #fff3f3);
+  border: 1rpx solid var(--brand-border, #ffd6d6);
   border-radius: 12rpx;
   padding: 16rpx;
   margin-bottom: 16rpx;
@@ -35,7 +35,7 @@
   min-width: 110rpx;
   display: flex;
   flex-direction: column;
-  color: #fa3534;
+  color: var(--brand, #fa3534);
 }
 
 .value {
@@ -45,7 +45,7 @@
 
 .rule {
   font-size: 20rpx;
-  color: #b78a86;
+  color: var(--brand-muted, #b78a86);
   margin-top: 4rpx;
   max-width: 130rpx;
 }
@@ -60,12 +60,12 @@
 
 .name {
   font-size: 26rpx;
-  color: #333;
+  color: var(--text-primary, #333);
 }
 
 .muted {
   font-size: 20rpx;
-  color: #b78a86;
+  color: var(--brand-muted, #b78a86);
   margin-top: 4rpx;
 }
 
@@ -74,18 +74,18 @@
   margin-left: 12rpx;
   padding: 8rpx 18rpx;
   border-radius: 999rpx;
-  background: #fa3534;
+  background: var(--brand-solid, #fa3534);
   color: #fff;
   font-size: 22rpx;
 }
 
 .done {
-  background: #d8d8d8;
+  background: var(--bg-disabled, #d8d8d8);
   color: #fff;
 }
 
 .more {
   text-align: right;
   font-size: 22rpx;
-  color: #9aa0aa;
+  color: var(--text-muted, #9aa0aa);
 }

@@ -32,6 +32,7 @@ Page({
     isLast: false,
     canPrev: false,
     submitting: false,
+    checking: false,
     recite: false,
     aiLoading: false,
     aiText: "",
@@ -292,6 +293,7 @@ Page({
   },
 
   onOption: function (event) {
+    if (this.data.checking) return;
     var key = String(event.currentTarget.dataset.key || "");
     var q = this.data.questions[this.data.index];
     if (!q || this.checks[q.id]) return;
@@ -325,6 +327,7 @@ Page({
   },
 
   check: function () {
+    if (this.data.checking) return;
     var q = this.data.questions[this.data.index];
     if (!q) return;
     var answer = this.answers[q.id] || "";
@@ -333,6 +336,7 @@ Page({
       return;
     }
     var that = this;
+    this.setData({ checking: true });
     api
       .check(this.bankCode, q.id, answer, session.getProfile().participantId)
       .then(function (data) {
@@ -341,6 +345,9 @@ Page({
       })
       .catch(function (error) {
         wx.showToast({ title: (error && error.message) || "判分失败", icon: "none" });
+      })
+      .then(function () {
+        that.setData({ checking: false });
       });
   },
 
@@ -461,6 +468,7 @@ Page({
   noop: function () {},
 
   explain: function () {
+    if (this.data.aiLoading) return;
     var q = this.data.questions[this.data.index];
     if (!q) return;
     var that = this;

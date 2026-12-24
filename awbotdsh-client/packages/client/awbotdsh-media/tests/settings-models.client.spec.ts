@@ -26,6 +26,8 @@ const SETTINGS = {
   musicModel: '',
   embeddingModel: '',
   embeddingDimension: 0,
+  enhanceModel: '',
+  model3dModel: '',
   ttsVoice: 'alloy',
   mediaConcurrency: 2,
   workspaceDir: '/tmp/drama',
@@ -160,6 +162,7 @@ const CATALOG = {
       vision: [{ id: 'ap-vision-1' }],
       embedding: [{ id: 'ap-embedding-1' }],
       enhance: [{ id: 'ap-super-res-4k' }],
+      threeD: [{ id: 'hy3d-2.1' }],
     },
   },
 }
@@ -311,8 +314,8 @@ describe('设置 → 分区与模型分类', () => {
     const { dp } = boot({ mediaModels: CATALOG })
     expect(sectionOf(dp, 'tos').querySelector('#set-asset-ipv6')).not.toBeNull()
     expect(sectionOf(dp, 'assetChannel').querySelector('#set-asset-platform')).not.toBeNull()
-    expect(sectionOf(dp, 'gateway').querySelectorAll('.model-tabs button').length).toBe(10)
-    expect(sectionOf(dp, 'mediakit').querySelectorAll('.model-tabs button').length).toBe(10)
+    expect(sectionOf(dp, 'gateway').querySelectorAll('.model-tabs button').length).toBe(11)
+    expect(sectionOf(dp, 'mediakit').querySelectorAll('.model-tabs button').length).toBe(11)
     // directory 归到创作页，剪辑草稿目录与工作区字段一起出现。
     const directory = sectionOf(dp, 'directory')
     expect(directory.querySelector('#set-workspace')).not.toBeNull()
@@ -320,10 +323,10 @@ describe('设置 → 分区与模型分类', () => {
     expect(directory.querySelector('#set-appearance')).not.toBeNull()
   })
 
-  it('按分类列出模型：图片、视频、音频、音乐、文本、视觉、分镜修复、向量、超清、其它，由用户自己设默认', () => {
+  it('按分类列出模型：图片、视频、音频、音乐、文本、视觉、分镜修复、向量、超清、3D 模型、其它，由用户自己设默认', () => {
     const { dp } = boot({ mediaModels: CATALOG })
     const image = modelRoot(dp, 'image')
-    expect(image.querySelectorAll('.model-tabs button').length).toBe(10)
+    expect(image.querySelectorAll('.model-tabs button').length).toBe(11)
     const rows = Array.from(image.querySelectorAll('.model-row')) as HTMLElement[]
     expect(rows.length).toBe(2)
     expect(rows[0]?.textContent).toContain('ap-seedream-5.0-pro')
@@ -340,7 +343,7 @@ describe('设置 → 分区与模型分类', () => {
     expect(audio.textContent).toContain('ap-indextts-2')
     // 字幕识别归音频分类展示，不单独设页签。
     expect(audio.textContent).toContain('ap-asr-1')
-    expect(audio.querySelectorAll('.model-tabs button').length).toBe(10)
+    expect(audio.querySelectorAll('.model-tabs button').length).toBe(11)
 
     const music = modelRoot(dp, 'music')
     expect(music.textContent).toContain('ap-music-1')
@@ -365,10 +368,45 @@ describe('设置 → 分区与模型分类', () => {
     expect(enhance.querySelectorAll('.model-badge').length).toBe(0)
     expect(enhance.querySelector('[data-act="set-default-model"]')?.getAttribute('data-category')).toBe('enhance')
 
+    const threeD = modelRoot(dp, 'threeD')
+    expect(threeD.textContent).toContain('3D 模型')
+    expect(threeD.textContent).toContain('hy3d-2.1')
+    expect(threeD.querySelector('[data-act="set-default-model"]')?.getAttribute('data-category')).toBe('threeD')
+
     const other = modelRoot(dp, 'other')
     // 「其它」只展示，不设默认：字幕识别已归音频分类，不再出现在这里。
     expect(other.querySelector('[data-act="set-default-model"]')).toBeNull()
     expect(other.textContent).toContain('不设默认')
+  })
+
+  it('3D 模型分类：设为默认保存 model3dModel，恢复继承清空该字段', () => {
+    const { dp, calls } = boot({ mediaModels: CATALOG, withEvents: true })
+    ;(dp.state.data as Record<string, unknown>).modelDefaults = {
+      threeD: { model: 'hy3d-2.1', provider: '', value: 'hy3d-2.1', source: 'platform', inheritable: true },
+    }
+    dp.state.settingsSection = 'models'
+    dp.state.settingsModelTab = 'threeD'
+    const app = document.getElementById('app') as HTMLElement
+    app.innerHTML = dp.renderSettings()
+
+    const tab = [...app.querySelectorAll('.model-tabs button')].find(node => node.getAttribute('data-tab') === 'threeD')
+    expect(tab?.textContent).toContain('3D 模型')
+    expect(app.textContent).toContain('hy3d-2.1')
+    const setDefault = app.querySelector('[data-act="set-default-model"]') as HTMLButtonElement | null
+    expect(setDefault?.getAttribute('data-category')).toBe('threeD')
+    expect(setDefault?.getAttribute('data-model')).toBe('hy3d-2.1')
+
+    setDefault!.click()
+    expect(calls.find(call => call.path === '/settings')).toEqual({ path: '/settings', body: { model3dModel: 'hy3d-2.1' } })
+
+    // 有创作默认时提供恢复继承按钮，点击后只清空 model3dModel。
+    calls.length = 0
+    dp.state.data.settings.model3dModel = 'hy3d-2.1'
+    app.innerHTML = dp.renderSettings()
+    const restore = app.querySelector('[data-act="restore-inherit-model"]') as HTMLButtonElement | null
+    expect(restore?.getAttribute('data-category')).toBe('threeD')
+    restore!.click()
+    expect(calls.find(call => call.path === '/settings')).toEqual({ path: '/settings', body: { model3dModel: '' } })
   })
 
   it('文本页签只列聊天模型，不混入图像、视频、音频、向量等模型', () => {

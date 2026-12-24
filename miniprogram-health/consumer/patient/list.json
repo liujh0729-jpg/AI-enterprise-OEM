@@ -1,6 +1,6 @@
 {
   "navigationBarTitleText": "就诊人",
   "enablePullDownRefresh": true,
-  "backgroundTextStyle": "dark",
+  "backgroundTextStyle": "@bgTextStyle",
   "usingComponents": {}
 }

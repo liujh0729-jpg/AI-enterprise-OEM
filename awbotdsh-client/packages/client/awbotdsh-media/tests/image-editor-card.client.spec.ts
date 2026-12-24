@@ -93,8 +93,9 @@ describe('image editor home entry', () => {
     dp.state.currentId = ''
     dp.render()
 
-    // 图像能力已并入编辑器，首页不再有「图像创作工具」卡片；自媒体运营三张卡也已下线，仅剩 6 张。
-    expect(document.querySelectorAll('#app .feature-card')).toHaveLength(6)
+    // 图像能力已并入编辑器，首页不再有「图像创作工具」卡片；自媒体运营三张卡也已下线；
+    // 「图像与音视频」6 张 + 「专业服务」3D 服装设计 1 张，共 7 张。
+    expect(document.querySelectorAll('#app .feature-card')).toHaveLength(7)
     expect(document.querySelector('[data-act="open-image-tools"]')).toBeNull()
     expect(document.body.textContent).not.toContain('图像创作工具')
 

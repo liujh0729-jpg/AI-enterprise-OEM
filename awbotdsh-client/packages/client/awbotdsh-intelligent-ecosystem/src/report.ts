@@ -86,6 +86,74 @@ export function ruleReport(analysis: InsightAnalysis, generatedAt = new Date()):
       }
       lines.push('')
     }
+    lines.push('### 品类结构', '')
+    if (analysis.categories.length) {
+      lines.push('| 品类 | 款数 | 占比 | 均价 | 平均销量 | 热度 |', '|---|---|---|---|---|---|')
+      for (const row of analysis.categories.slice(0, 12)) {
+        lines.push(`| ${row.category} | ${row.count} | ${row.share}% | ${row.avgPrice} | ${row.avgSales} | ${row.hotScore} |`)
+      }
+    } else {
+      lines.push('暂无品类数据。')
+    }
+    lines.push('', '### 属性分布', '')
+    if (analysis.attributes.length) {
+      lines.push('| 维度 | 取值 | 款数 | 占比 | 均价 | 平均销量 |', '|---|---|---|---|---|---|')
+      for (const row of analysis.attributes.slice(0, 20)) {
+        lines.push(`| ${row.dimension} | ${row.value} | ${row.count} | ${row.share}% | ${row.avgPrice} | ${row.avgSales} |`)
+      }
+    } else {
+      lines.push('暂无属性数据。')
+    }
+    lines.push('', '### 交叉分析', '')
+    if (analysis.crossTabs.length) {
+      for (const tab of analysis.crossTabs) {
+        lines.push(`#### ${tab.title}`, '')
+        lines.push(`| ${tab.rowLabel} \\ ${tab.colLabel} | 款数 | 均价 | 平均销量 |`, '|---|---|---|---|')
+        for (const cell of tab.cells.slice(0, 20)) {
+          lines.push(`| ${cell.row} × ${cell.col} | ${cell.count} | ${cell.avgPrice} | ${cell.avgSales} |`)
+        }
+        lines.push('')
+      }
+    } else {
+      lines.push('暂无交叉分析数据。')
+    }
+    lines.push('### 价格趋势', '')
+    if (analysis.priceTrend.length) {
+      lines.push('| 月份 | 款数 | 均价 | 平均销量 |', '|---|---|---|---|')
+      for (const point of analysis.priceTrend.slice(0, 12)) {
+        lines.push(`| ${point.period} | ${point.count} | ${point.avgPrice} | ${point.avgSales} |`)
+      }
+    } else {
+      lines.push('暂无价格趋势数据。')
+    }
+    lines.push('', '### 热词', '')
+    if (analysis.hotWords.length) {
+      lines.push('| 热词 | 款数 | 平均销量 | 热度 |', '|---|---|---|---|')
+      for (const word of analysis.hotWords.slice(0, 15)) {
+        lines.push(`| ${word.word} | ${word.count} | ${word.avgSales} | ${word.hotScore} |`)
+      }
+    } else {
+      lines.push('暂无热词数据。')
+    }
+    lines.push('', '### 店铺 / 品牌对比', '')
+    if (analysis.competitors.length) {
+      lines.push('| 店铺 | 款数 | 均价 | 总销量 | 平均评价 | 上新占比 | 热度 |', '|---|---|---|---|---|---|---|')
+      for (const row of analysis.competitors.slice(0, 12)) {
+        lines.push(`| ${row.shop} | ${row.count} | ${row.avgPrice} | ${row.totalSales} | ${row.avgReviews} | ${row.newRatio}% | ${row.hotScore} |`)
+      }
+    } else {
+      lines.push('暂无店铺 / 品牌数据。')
+    }
+    lines.push('', '### 爆款榜', '')
+    if (analysis.rankings.length) {
+      lines.push('| 商品 | 店铺 | 价格 | 销量 | 评价 | 热度 |', '|---|---|---|---|---|---|')
+      for (const row of analysis.rankings.slice(0, 10)) {
+        lines.push(`| ${row.title} | ${row.shop} | ${row.price ?? '—'} | ${row.sales ?? '—'} | ${row.reviews ?? '—'} | ${row.hotScore} |`)
+      }
+    } else {
+      lines.push('暂无爆款榜数据。')
+    }
+    lines.push('')
   }
   lines.push('## 数据边界', '', '- 销量、价格、互动数均取页面公开展示值，可能存在平台口径差异。', '- 销量与评价缺失时保持为空，不用推测值补齐。', '')
   return lines.join('\n')
@@ -114,6 +182,13 @@ function compact(analysis: InsightAnalysis): string {
     colors: analysis.colors.slice(0, 10),
     priceBands: analysis.priceBands.filter(band => band.count > 0),
     quadrant: analysis.quadrant.slice(0, 10),
+    categories: analysis.categories.slice(0, 12),
+    attributes: analysis.attributes.slice(0, 20),
+    crossTabs: analysis.crossTabs,
+    priceTrend: analysis.priceTrend.slice(0, 12),
+    hotWords: analysis.hotWords.slice(0, 15),
+    competitors: analysis.competitors.slice(0, 12),
+    rankings: analysis.rankings.slice(0, 10),
   }, null, 2)
 }
 
@@ -126,8 +201,8 @@ function promptFor(scope: InsightScope): string {
     ].join('\n')
     : [
       '你是商品趋势分析顾问。只基于给定的统计结果写一份中文趋势报告，不要编造数字。',
-      '输出 Markdown，包含：一句话结论、元素与色彩趋势、价格带与上新观察、红蓝海判断、3 个选品或开发建议、数据边界。',
-      '引用比例、增速与价格带时保留原数值；没有数据就明确说明。',
+      '输出 Markdown，包含：一句话结论、元素与色彩趋势、价格带与上新观察、红蓝海判断、品类结构与属性分布、交叉分析、价格趋势、热词、店铺 / 品牌对比、爆款榜、3 个选品或开发建议、数据边界。',
+      '引用比例、增速、价格带与排名时保留原数值；没有数据就明确说明。',
     ].join('\n')
 }
 

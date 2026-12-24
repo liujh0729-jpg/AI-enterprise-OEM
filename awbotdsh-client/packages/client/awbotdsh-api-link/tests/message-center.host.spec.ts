@@ -125,6 +125,40 @@ describe('全局消息小铃铛聚合', () => {
     expect(snapshot.unread).toBe(2)
   })
 
+  it('消息链接归一：相对路径补全，非 http(s) 或无效地址视为无链接', async () => {
+    await seedLink({ baseUrl: 'https://platform.test', userToken: 'user-token' })
+    stubRoutes([
+      {
+        match: url => url.startsWith('https://platform.test/enterprise/notifications?'),
+        body: { code: 0, message: '', data: { list: [
+          { id: 1, title: '相对路径', body: '', link: '/docs/notice', read: true, createdAt: '2026-12-08T10:00:00Z', source: 'local', externalId: '' },
+          { id: 2, title: '绝对地址', body: '', link: 'https://example.com/a?b=1', read: true, createdAt: '2026-12-08T10:01:00Z', source: 'local', externalId: '' },
+        ] } },
+      },
+      {
+        match: url => url.startsWith('https://aiworkin.test/api/v1/notifications?'),
+        body: { code: 0, message: '', data: { list: [
+          { id: '91', title: 'A2A 匹配已完成', content: '已找到候选', link: '/a2a/match/1', read: false, createdAt: '2026-12-08T12:00:00Z' },
+          { id: '92', title: '自定义协议', content: '', link: 'qoder://resource/a2a', read: false, createdAt: '2026-12-08T12:01:00Z' },
+          { id: '93', title: '无效地址', content: '', link: 'http://user:pass@bad.test/x', read: false, createdAt: '2026-12-08T12:02:00Z' },
+          { id: '94', title: '无链接', content: '', read: false, createdAt: '2026-12-08T12:03:00Z' },
+        ] } },
+      },
+      {
+        match: url => url.endsWith('/api/v1/notifications/unread-count'),
+        body: { code: 0, message: '', data: { count: 4 } },
+      },
+    ])
+    const snapshot = await readMessageCenter(contextWith(KEY))
+    const linkOf = (id: string): string => snapshot.items.find(item => item.id === id)?.link ?? '<missing>'
+    expect(linkOf('platform:1')).toBe('https://platform.test/docs/notice')
+    expect(linkOf('platform:2')).toBe('https://example.com/a?b=1')
+    expect(linkOf('aipdd:91')).toBe('https://aiworkin.test/a2a/match/1')
+    expect(linkOf('aipdd:92')).toBe('')
+    expect(linkOf('aipdd:93')).toBe('')
+    expect(linkOf('aipdd:94')).toBe('')
+  })
+
   it('AIPDD Key 无效时只标记该来源不可用，平台消息照常', async () => {
     await seedLink({ baseUrl: 'https://platform.test', userToken: 'user-token' })
     stubRoutes([

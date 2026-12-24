@@ -1,6 +1,6 @@
 {
   "navigationBarTitleText": "课程详情",
-  "backgroundColor": "#f5f6f8",
+  "backgroundColor": "@bgColor",
   "usingComponents": {
     "resource-card": "/components/resource-card/index"
   }

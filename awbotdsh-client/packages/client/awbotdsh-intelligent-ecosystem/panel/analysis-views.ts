@@ -13,6 +13,7 @@
     var toast = kit.toast
     var reportError = kit.reportError
     var showModal = kit.showModal
+    var confirmDialog = kit.confirmDialog
     var formatTime = kit.formatTime
     var render = kit.render
 
@@ -65,6 +66,8 @@
     }
 
     // 一行提示词 + 提交：主入口，也是 FDE / 咨询页面最先看到的东西。
+    // 不再在这里选模型：点「开始分析」后提示词交给三栏工作台的 Agent，
+    // 由宿主当前默认模型执行；分析结果经 MCP 工具写回，历史列表自动刷新。
     function promptBox (draft, placeholder, onSubmit) {
       var area = h('textarea', { id: 'analysis-prompt', rows: 6, maxlength: 8000, placeholder: placeholder })
       area.value = draft.prompt || ''
@@ -77,39 +80,67 @@
           h('button', { class: 'btn primary', disabled: kit.busy?.()?.(), onclick: onSubmit }, t('analysis.run'))))
     }
 
-    // 模型选择：默认预选设置里的模型（无则宿主默认），用户可在这里换成本次使用的模型。
-    function modelPicker (draft) {
-      var catalog = ((kit.state?.() || {}).modelCatalog) || { providers: [], defaultSelection: null }
-      var providers = catalog.providers || []
-      var fallback = catalog.defaultSelection || { provider: '', model: '' }
-      var chosen = draft.parserSelection && draft.parserSelection.model ? draft.parserSelection : null
-      var selection = chosen || fallback
-      var models = (providers.filter(function (item) { return item.id === selection.provider })[0] || { models: [] }).models
-      return h('div', { class: 'panel' },
-        h('h3', null, t('analysis.model')),
-        h('p', { class: 'muted' }, chosen
-          ? t('analysis.modelCustom', { model: selection.model })
-          : (fallback.model ? t('analysis.modelDefault', { model: fallback.model }) : t('analysis.modelFallback'))),
-        providers.length ? null : h('div', { class: 'notice warn' }, t('analysis.noModel')),
-        h('div', { class: 'row' },
-          h('div', { class: 'field' },
-            h('label', null, t('settings.provider')),
-            h('select', { onchange: function (event) {
-              draft.parserSelection = { provider: event.target.value, model: '' }
-              render()
-            } }, h('option', { value: '' }, t('common.none')), providers.map(function (item) {
-              return h('option', { value: item.id, selected: item.id === selection.provider }, item.name)
-            }))),
-          h('div', { class: 'field' },
-            h('label', null, t('settings.modelName')),
-            h('select', { onchange: function (event) {
-              draft.parserSelection = { provider: selection.provider, model: event.target.value }
-            } }, h('option', { value: '' }, t('common.none')), models.map(function (item) {
-              return h('option', { value: item.id, selected: item.id === selection.model }, item.name)
-            }))),
-          chosen
-            ? h('button', { class: 'btn ghost', onclick: function () { draft.parserSelection = null; render() } }, t('analysis.modelReset'))
-            : null))
+    /**
+     * 把表单字段和提示词拼成交给 Agent 的一段话：
+     * 标题说明任务，字段按「标签：值」列出（枚举取显示名），最后附用户自己写的一句话。
+     */
+    function composePrompt (kind, fields, draft, groups) {
+      var lines: string[] = []
+      lines.push(kind === 'fde' ? t('analysis.agentFdeTitle') : t('analysis.agentConsultingTitle'))
+      var groupList = groups && groups.length ? groups : [{ key: '', label: '' }]
+      groupList.forEach(function (group) {
+        var rows = (fields || []).filter(function (field) { return !group.key || field.group === group.key })
+        var filled = rows.map(function (field) {
+          var raw = draft[field.key]
+          var value = raw === undefined || raw === null ? '' : String(raw).trim()
+          if (!value) return null
+          if (field.control === 'select' && field.options) {
+            var found = field.options.filter(function (option) { return option.value === value })[0]
+            if (found) value = found.label
+          }
+          return '- ' + field.label + '：' + value
+        }).filter(Boolean)
+        if (filled.length) {
+          if (group.label) lines.push('', '【' + group.label + '】')
+          lines.push.apply(lines, filled)
+        }
+      })
+      if (kind === 'consulting') {
+        var picked = Object.keys(DRAFT.frameworks).filter(function (key) { return DRAFT.frameworks[key] })
+        if (picked.length) {
+          var labels = picked.map(function (key) {
+            var item = (catalog().frameworks || []).filter(function (row) { return row.key === key })[0]
+            return item ? item.label : key
+          })
+          lines.push('', '【' + t('consulting.frameworks') + '】', '- ' + labels.join('、'), '- 框架 key：' + picked.join(', '))
+        }
+      }
+      var prompt = String(draft.prompt || '').trim()
+      if (prompt) lines.push('', t('analysis.agentPromptLabel') + '：', prompt)
+      lines.push('', t('analysis.agentToolsHint', { tool: kind === 'fde' ? 'analysis_fde' : 'analysis_consulting' }))
+      return lines.join('\n')
+    }
+
+    /**
+     * 把提示词交给三栏工作台：先弹窗预览可改，确认后通知宿主打开工作台并自动发送。
+     * 面板单独打开（没有宿主）时只提示无法打开，不吞掉用户的输入。
+     */
+    function sendToAgent (kind, fields, groups, draft) {
+      var textarea = h('textarea', { id: 'analysis-agent-prompt', rows: 14, style: 'width:100%' })
+      textarea.value = composePrompt(kind, fields, draft, groups)
+      showModal(t('analysis.agentTitle'), h('div', null,
+        h('p', { class: 'muted' }, t('analysis.agentHint')),
+        h('div', { class: 'field full' }, textarea)), [
+        { label: t('common.cancel') },
+        { label: t('analysis.agentSend'), kind: 'primary', onClick: function (close) {
+          var text = textarea.value.trim()
+          if (!text) { toast(t('analysis.agentEmpty'), 'error'); return }
+          close()
+          if (!window.parent || window.parent === window) { toast(t('analysis.agentNoHost'), 'error'); return }
+          window.parent.postMessage({ type: 'awbotdsh-intelligent-work:open-ai-coding', prompt: text, autoSend: true }, window.location.origin)
+          toast(t('analysis.agentSent'), 'ok')
+        } },
+      ], true)
     }
 
     // 专业字段收在折叠区里：不展开也不影响用提示词完成分析。
@@ -151,8 +182,8 @@
               h('button', { class: 'btn small', onclick: function () { openDetail(kind, row.id) } }, t('analysis.detail')),
               h('button', {
                 class: 'btn small',
-                onclick: function () {
-                  if (!window.confirm(t('analysis.removeConfirm'))) return
+                onclick: async function () {
+                  if (!(await confirmDialog(t('analysis.removeConfirm'), { confirmLabel: t('analysis.remove') }))) return
                   // reload 只更新状态不重绘：删完要自己再绘一次，否则被删的行还留在表里。
                   api(kind + '/remove', { id: row.id }).then(function () {
                     toast(t('msg.deleted'), 'ok')
@@ -267,8 +298,10 @@
         h('div', { class: 'panel' },
           h('h2', null, t('fde.title')),
           h('p', { class: 'muted' }, t('fde.desc'))),
-        promptBox(draft, t('analysis.fdePlaceholder'), function () { submit('fde', payloadOf('fde', draft), t('fde.submit')) }),
-        modelPicker(draft),
+        promptBox(draft, t('analysis.fdePlaceholder'), function () {
+          sendToAgent('fde', meta.fdeFields || [], meta.fdeGroups || [], draft)
+        }),
+        // 补充信息紧跟在提示词下面，不单独占一页。
         detailFold(meta.fdeFields || [], meta.fdeGroups || [], draft),
         h('h3', { class: 'section-title' }, t('fde.history')),
         historyTable('fde', history))
@@ -291,9 +324,8 @@
         promptBox(draft, t('analysis.consultingPlaceholder'), function () {
           var keys = Object.keys(DRAFT.frameworks).filter(function (key) { return DRAFT.frameworks[key] })
           if (!keys.length) { toast(t('consulting.frameworks') + '：' + t('common.none'), 'error'); return }
-          submit('consulting', payloadOf('consulting', draft), t('consulting.submit'))
+          sendToAgent('consulting', meta.consultingFields || [], meta.consultingGroups || [], draft)
         }),
-        modelPicker(draft),
         h('fieldset', { class: 'panel' },
           h('legend', null, t('consulting.frameworks')),
           h('p', { class: 'muted' }, t('analysis.frameworksHint')),

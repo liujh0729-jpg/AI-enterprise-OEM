@@ -247,6 +247,30 @@ describe('ModelSelect reasoning effort', () => {
     })
   })
 
+  it('announces an empty effort pane through a status region', () => {
+    const directory = createSnapshotStore(state({
+      groups: [{
+        id: 'provider',
+        name: 'Provider',
+        models: [{ id: 'model', name: 'Model', reasoning: { efforts: [], defaultEffort: 'high' } }],
+      }],
+      current: { provider: 'provider', model: 'model' },
+    }))
+    render(<ModelSelect {...responsiveHooks()} renderSlot={renderLabel}
+      locked={false}
+      available
+      directory={directory}
+      load={vi.fn()} resolveText={resolveText}
+      select={vi.fn().mockResolvedValue({ ok: true, value: undefined })}
+      t={t}
+    />)
+
+    fireEvent.click(screen.getByRole('button', { name: /^选择模型/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /推理等级/ }))
+    expect(screen.queryByRole('menuitemradio')).toBeNull()
+    expect(screen.getByRole('status').textContent).toBe(zh['empty.efforts'])
+  })
+
   it('offers provider default only when the adapter does not configure a model default', () => {
     const directory = createSnapshotStore(state({
       groups: [{
@@ -397,8 +421,10 @@ describe('ModelSelect reasoning effort', () => {
       t={t}
     />)
 
-    expect(screen.getByRole('button', { name: '正在加载模型…' }).textContent)
-      .toContain('正在加载模型…')
+    const trigger = screen.getByRole('button', { name: '正在加载模型…' })
+    expect(trigger.textContent).toContain('正在加载模型…')
+    fireEvent.click(trigger)
+    expect(screen.getByRole('status').textContent).toBe(zh['status.loading'])
     directory.set(state())
     await waitFor(() => {
       expect(screen.getByRole('button', {

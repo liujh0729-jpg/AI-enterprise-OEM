@@ -50,6 +50,24 @@ export type AiIdPhotoBackdrop = 'white' | 'blue' | 'red' | 'gray' | 'keep'
 /** Finished look `image-sketch-to-image` renders. */
 export type AiSketchFinish = 'realistic' | 'illustration' | '3d' | 'ui' | 'floorplan'
 
+/** Art style for `image-style`; `custom` uses the prompt. */
+export type AiStyleName = 'anime' | 'oil' | 'watercolor' | 'cyberpunk' | 'render3d' | 'pixel' | 'sketch' | 'comic' | 'custom'
+
+/** How much of the original composition `image-style` keeps. */
+export type AiStyleStrength = 'light' | 'medium' | 'strong'
+
+/** Backdrop color for `image-id-photo`. */
+export type AiIdPhotoColor = 'white' | 'blue' | 'red'
+
+/** Expression `image-expression` paints onto the portrait. */
+export type AiExpression = 'smile' | 'laugh' | 'surprised' | 'serious' | 'wink' | 'sad' | 'custom'
+
+/** Optional age shift `image-expression` applies. */
+export type AiAgeShift = 'keep' | 'younger' | 'older'
+
+/** Target language for `image-text-translate`. */
+export type AiTranslateTarget = 'zh' | 'en' | 'ja' | 'ko' | 'fr' | 'es' | 'ru' | 'ar'
+
 /** Tool-specific fields the panel keeps between runs. */
 export interface AiToolSettings {
   /** Output size for generate/edit; empty means the model default. */
@@ -68,6 +86,13 @@ export interface AiToolSettings {
   readonly idPhotoSpec: AiIdPhotoSpec
   readonly idPhotoBackdrop: AiIdPhotoBackdrop
   readonly sketchFinish: AiSketchFinish
+  readonly styleName: AiStyleName
+  readonly styleStrength: AiStyleStrength
+  readonly backgroundBlend: 'keep' | 'match'
+  readonly idPhotoColor: AiIdPhotoColor
+  readonly expression: AiExpression
+  readonly ageShift: AiAgeShift
+  readonly translateTarget: AiTranslateTarget
 }
 
 /** Settings the panel starts from; every value is also a host default. */
@@ -85,6 +110,13 @@ export const AI_TOOL_DEFAULT_SETTINGS: AiToolSettings = {
   idPhotoSpec: '1inch',
   idPhotoBackdrop: 'white',
   sketchFinish: 'realistic',
+  styleName: 'anime',
+  styleStrength: 'medium',
+  backgroundBlend: 'match',
+  idPhotoColor: 'white',
+  expression: 'smile',
+  ageShift: 'keep',
+  translateTarget: 'zh',
 }
 
 /** One labelled option; the label is an editor dictionary key. */
@@ -175,12 +207,65 @@ export const AI_SKETCH_FINISHES: ReadonlyArray<AiToolOption<AiSketchFinish>> = [
   { value: 'floorplan', labelKey: 'Floor plan' },
 ]
 
+export const AI_STYLE_NAMES: ReadonlyArray<AiToolOption<AiStyleName>> = [
+  { value: 'anime', labelKey: 'Anime' },
+  { value: 'oil', labelKey: 'Oil painting' },
+  { value: 'watercolor', labelKey: 'Watercolor' },
+  { value: 'cyberpunk', labelKey: 'Cyberpunk' },
+  { value: 'render3d', labelKey: '3D render' },
+  { value: 'pixel', labelKey: 'Pixel art' },
+  { value: 'sketch', labelKey: 'Sketch' },
+  { value: 'comic', labelKey: 'Comic' },
+  { value: 'custom', labelKey: 'Custom' },
+]
+
+export const AI_STYLE_STRENGTHS: ReadonlyArray<AiToolOption<AiStyleStrength>> = [
+  { value: 'light', labelKey: 'Light' },
+  { value: 'medium', labelKey: 'Medium' },
+  { value: 'strong', labelKey: 'Strong' },
+]
+
+export const AI_BACKGROUND_BLENDS: ReadonlyArray<AiToolOption<'keep' | 'match'>> = [
+  { value: 'keep', labelKey: 'Keep light' },
+  { value: 'match', labelKey: 'Match light' },
+]
+
+export const AI_ID_PHOTO_COLORS: ReadonlyArray<AiToolOption<AiIdPhotoColor>> = [
+  { value: 'white', labelKey: 'White' },
+  { value: 'blue', labelKey: 'Blue' },
+  { value: 'red', labelKey: 'Red' },
+]
+
+export const AI_EXPRESSIONS: ReadonlyArray<AiToolOption<AiExpression>> = [
+  { value: 'smile', labelKey: 'Smile' },
+  { value: 'laugh', labelKey: 'Laugh' },
+  { value: 'surprised', labelKey: 'Surprised' },
+  { value: 'serious', labelKey: 'Serious' },
+  { value: 'wink', labelKey: 'Wink' },
+  { value: 'sad', labelKey: 'Sad' },
+  { value: 'custom', labelKey: 'Custom' },
+]
+
+/** Target languages; every value is its own label, so no dictionary entry is needed. */
+export const AI_TRANSLATE_TARGETS: readonly AiTranslateTarget[] = ['zh', 'en', 'ja', 'ko', 'fr', 'es', 'ru', 'ar']
+
+export const AI_AGE_SHIFTS: ReadonlyArray<AiToolOption<AiAgeShift>> = [
+  { value: 'keep', labelKey: 'Keep' },
+  { value: 'younger', labelKey: 'Younger' },
+  { value: 'older', labelKey: 'Older' },
+]
+
+/** Section a capability is listed under in the panel. */
+export type AiToolGroup = 'generate' | 'edit' | 'repair' | 'portrait'
+
 /** One capability as the panel lists it. */
 export interface AiImageToolDef {
   readonly id: AiImageToolId
   /** English dictionary key; `translateEditorString` owns every locale. */
   readonly titleKey: EditorSourceKey
   readonly descKey: EditorSourceKey
+  /** Panel section; the tab grid renders one block per group in this order. */
+  readonly group: AiToolGroup
   /** `false` only for text-to-image, which works without an open document. */
   readonly needsCanvas: boolean
   /** The prompt is required for the whole tool (watermark only when custom). */
@@ -196,6 +281,7 @@ const IMAGE_EDIT_TOOL: AiImageToolDef = {
   id: 'image-edit',
   titleKey: 'Image to image',
   descKey: 'Edit the current canvas with a prompt; the selection becomes the mask.',
+  group: 'edit',
   needsCanvas: true,
   requiresPrompt: true,
   selectionMask: true,
@@ -208,6 +294,7 @@ export const AI_IMAGE_TOOLS: readonly AiImageToolDef[] = [
     id: 'image-generate',
     titleKey: 'Text to image',
     descKey: 'Generate an image from a prompt; the result becomes a new document or layer.',
+    group: 'generate',
     needsCanvas: false,
     requiresPrompt: true,
     selectionMask: false,
@@ -218,6 +305,7 @@ export const AI_IMAGE_TOOLS: readonly AiImageToolDef[] = [
     id: 'image-watermark',
     titleKey: 'Remove watermark',
     descKey: 'Remove watermarks, text or icons; the selection limits the region.',
+    group: 'edit',
     needsCanvas: true,
     requiresPrompt: false,
     selectionMask: false,
@@ -227,6 +315,7 @@ export const AI_IMAGE_TOOLS: readonly AiImageToolDef[] = [
     id: 'image-restore',
     titleKey: 'Restore & upscale',
     descKey: 'Repair noise and upscale the canvas while keeping the composition.',
+    group: 'edit',
     needsCanvas: true,
     requiresPrompt: false,
     selectionMask: false,
@@ -236,6 +325,7 @@ export const AI_IMAGE_TOOLS: readonly AiImageToolDef[] = [
     id: 'image-smart-erase',
     titleKey: 'Smart erase',
     descKey: 'Erase subtitles, badges or overlays; the selection becomes the mask.',
+    group: 'edit',
     needsCanvas: true,
     requiresPrompt: false,
     selectionMask: true,
@@ -245,6 +335,7 @@ export const AI_IMAGE_TOOLS: readonly AiImageToolDef[] = [
     id: 'image-layer-split',
     titleKey: 'Layer split',
     descKey: 'Split the canvas into separate transparent layers by subject, text or objects.',
+    group: 'edit',
     needsCanvas: true,
     requiresPrompt: false,
     selectionMask: false,
@@ -254,6 +345,7 @@ export const AI_IMAGE_TOOLS: readonly AiImageToolDef[] = [
     id: 'image-cutout',
     titleKey: 'Cutout',
     descKey: 'Cut the subject out of the canvas onto a transparent layer.',
+    group: 'edit',
     needsCanvas: true,
     requiresPrompt: false,
     selectionMask: false,
@@ -263,6 +355,7 @@ export const AI_IMAGE_TOOLS: readonly AiImageToolDef[] = [
     id: 'image-expand',
     titleKey: 'Expand',
     descKey: 'Extend the canvas to another aspect ratio, filling the new area naturally.',
+    group: 'edit',
     needsCanvas: true,
     requiresPrompt: false,
     selectionMask: false,
@@ -272,6 +365,7 @@ export const AI_IMAGE_TOOLS: readonly AiImageToolDef[] = [
     id: 'image-face-swap',
     titleKey: 'Face swap',
     descKey: 'Swap the face in the canvas with a face from a reference layer.',
+    group: 'portrait',
     needsCanvas: true,
     requiresPrompt: false,
     selectionMask: false,
@@ -281,6 +375,7 @@ export const AI_IMAGE_TOOLS: readonly AiImageToolDef[] = [
     id: 'image-outfit',
     titleKey: 'Outfit',
     descKey: 'Replace the clothing in the canvas with a reference garment or a description.',
+    group: 'portrait',
     needsCanvas: true,
     requiresPrompt: false,
     selectionMask: false,
@@ -290,6 +385,7 @@ export const AI_IMAGE_TOOLS: readonly AiImageToolDef[] = [
     id: 'image-inpaint',
     titleKey: 'Inpaint',
     descKey: 'Redraw only the selected area from a description; the rest stays untouched.',
+    group: 'edit',
     needsCanvas: true,
     requiresPrompt: true,
     selectionMask: true,
@@ -299,6 +395,7 @@ export const AI_IMAGE_TOOLS: readonly AiImageToolDef[] = [
     id: 'image-style',
     titleKey: 'Style',
     descKey: 'Restyle the canvas as anime, oil, watercolor and more; extra layers are style references.',
+    group: 'edit',
     needsCanvas: true,
     requiresPrompt: false,
     selectionMask: false,
@@ -308,6 +405,7 @@ export const AI_IMAGE_TOOLS: readonly AiImageToolDef[] = [
     id: 'image-bg-replace',
     titleKey: 'Background',
     descKey: 'Replace the background with a reference layer or a described scene.',
+    group: 'edit',
     needsCanvas: true,
     requiresPrompt: false,
     selectionMask: false,
@@ -317,6 +415,7 @@ export const AI_IMAGE_TOOLS: readonly AiImageToolDef[] = [
     id: 'image-colorize',
     titleKey: 'Colorize',
     descKey: 'Colorize or restore an old photo, or do both, keeping the original composition.',
+    group: 'portrait',
     needsCanvas: true,
     requiresPrompt: false,
     selectionMask: false,
@@ -326,6 +425,7 @@ export const AI_IMAGE_TOOLS: readonly AiImageToolDef[] = [
     id: 'image-product-shot',
     titleKey: 'Product shot',
     descKey: 'Place the canvas product in a studio, lifestyle, flat-lay or gradient scene.',
+    group: 'portrait',
     needsCanvas: true,
     requiresPrompt: false,
     selectionMask: false,
@@ -335,6 +435,7 @@ export const AI_IMAGE_TOOLS: readonly AiImageToolDef[] = [
     id: 'image-id-photo',
     titleKey: 'ID photo',
     descKey: 'Crop the canvas to an ID photo size and swap the background color.',
+    group: 'portrait',
     needsCanvas: true,
     requiresPrompt: false,
     selectionMask: false,
@@ -344,8 +445,29 @@ export const AI_IMAGE_TOOLS: readonly AiImageToolDef[] = [
     id: 'image-sketch-to-image',
     titleKey: 'Sketch to image',
     descKey: 'Turn the canvas sketch into a finished realistic, illustration, 3D, UI or floor plan image.',
+    group: 'repair',
     needsCanvas: true,
     requiresPrompt: true,
+    selectionMask: false,
+    selectionBox: false,
+  },
+  {
+    id: 'image-expression',
+    titleKey: 'Expression',
+    descKey: 'Change the portrait expression, with an optional age shift, keeping identity and scene.',
+    group: 'portrait',
+    needsCanvas: true,
+    requiresPrompt: false,
+    selectionMask: false,
+    selectionBox: false,
+  },
+  {
+    id: 'image-text-translate',
+    titleKey: 'Translate text',
+    descKey: 'Read the text in the canvas, translate it and redraw it in place.',
+    group: 'edit',
+    needsCanvas: true,
+    requiresPrompt: false,
     selectionMask: false,
     selectionBox: false,
   },
@@ -354,6 +476,35 @@ export const AI_IMAGE_TOOLS: readonly AiImageToolDef[] = [
 /** Look one capability up; unknown ids read as the editing tool. */
 export function aiImageTool(id: string): AiImageToolDef {
   return AI_IMAGE_TOOLS.find(tool => tool.id === id) ?? IMAGE_EDIT_TOOL
+}
+
+/** Section order and title keys of the tool grid. */
+export const AI_TOOL_GROUPS: ReadonlyArray<{ id: AiToolGroup; titleKey: EditorSourceKey }> = [
+  { id: 'generate', titleKey: 'Generate' },
+  { id: 'edit', titleKey: 'Edit' },
+  { id: 'repair', titleKey: 'Repair' },
+  { id: 'portrait', titleKey: 'Portrait & scene' },
+]
+
+/**
+ * Tools matching a search query, grouped in {@link AI_TOOL_GROUPS} order.
+ *
+ * Matching runs against the English title and description (the dictionary
+ * source strings), case-insensitively; an empty query keeps everything.
+ * Groups left empty are dropped, so the grid never renders an empty heading.
+ * @param query - user-typed filter; trimmed and compared case-insensitively.
+ * @param tools - catalogue to filter; defaults to {@link AI_IMAGE_TOOLS}.
+ */
+export function groupedAiTools(
+  query: string,
+  tools: readonly AiImageToolDef[] = AI_IMAGE_TOOLS,
+): Array<{ id: AiToolGroup; titleKey: EditorSourceKey; tools: AiImageToolDef[] }> {
+  const needle = query.trim().toLowerCase()
+  const matches = tools.filter(tool => needle === ''
+    || `${tool.titleKey} ${tool.descKey}`.toLowerCase().includes(needle))
+  return AI_TOOL_GROUPS
+    .map(group => ({ ...group, tools: matches.filter(tool => tool.group === group.id) }))
+    .filter(group => group.tools.length > 0)
 }
 
 /** Whether the prompt must be filled before this tool can run. */
@@ -458,7 +609,18 @@ export function buildAiToolInput(
     if (text) input.prompt = text
     return input
   }
-  if (tool === 'image-inpaint' || tool === 'image-style' || tool === 'image-bg-replace' || tool === 'image-colorize') {
+  if (tool === 'image-inpaint' || tool === 'image-colorize') {
+    if (text) input.prompt = text
+    return input
+  }
+  if (tool === 'image-style') {
+    input.style = settings.styleName
+    input.strength = settings.styleStrength
+    if (text) input.prompt = text
+    return input
+  }
+  if (tool === 'image-bg-replace') {
+    input.blend = settings.backgroundBlend
     if (text) input.prompt = text
     return input
   }
@@ -469,12 +631,23 @@ export function buildAiToolInput(
   }
   if (tool === 'image-id-photo') {
     input.spec = settings.idPhotoSpec
-    input.bg = settings.idPhotoBackdrop
+    input.bg = settings.idPhotoColor
     if (text) input.prompt = text
     return input
   }
   if (tool === 'image-sketch-to-image') {
     input.finish = settings.sketchFinish
+    if (text) input.prompt = text
+    return input
+  }
+  if (tool === 'image-expression') {
+    input.expression = settings.expression
+    input.age = settings.ageShift
+    if (text) input.prompt = text
+    return input
+  }
+  if (tool === 'image-text-translate') {
+    input.target = settings.translateTarget
     if (text) input.prompt = text
     return input
   }

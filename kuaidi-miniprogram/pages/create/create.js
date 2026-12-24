@@ -69,6 +69,7 @@ Page({
   },
 
   onLoad() {
+    this.dirty = false;
     const last = wx.getStorageSync("kuaidi_last_sender");
     if (last && typeof last === "object") {
       this.setData({ sender: Object.assign({}, EMPTY_PARTY, last) });
@@ -112,7 +113,28 @@ Page({
       app.globalData.pickedAddress = null;
       const target = picked.type === "SENDER" ? "sender" : "receiver";
       this.setData({ [target]: Object.assign({}, EMPTY_PARTY, picked.party) });
+      this.markDirty();
       this.markQuoteStale();
+    }
+  },
+
+  onUnload() {
+    this.clearDirty();
+  },
+
+  markDirty() {
+    if (this.dirty) return;
+    this.dirty = true;
+    if (typeof wx.enableAlertBeforeUnload === "function") {
+      wx.enableAlertBeforeUnload({ message: "离开后已填写的内容不会保存，确定离开吗？" });
+    }
+  },
+
+  clearDirty() {
+    if (!this.dirty) return;
+    this.dirty = false;
+    if (typeof wx.disableAlertBeforeUnload === "function") {
+      wx.disableAlertBeforeUnload();
     }
   },
 
@@ -124,6 +146,7 @@ Page({
     const patch = {};
     patch[party + "." + field] = event.detail.value;
     this.setData(patch);
+    this.markDirty();
     if (field === "province") this.markQuoteStale();
   },
 
@@ -132,6 +155,7 @@ Page({
     const patch = {};
     patch[field] = event.detail.value;
     this.setData(patch);
+    this.markDirty();
     if (field === "weight" || field === "length" || field === "width" || field === "height" || field === "insuredValue") {
       this.markQuoteStale();
     }
@@ -139,6 +163,7 @@ Page({
 
   onCountInput(event) {
     this.setData({ count: event.detail.value });
+    this.markDirty();
   },
 
   onSlotChange(event) {
@@ -147,10 +172,12 @@ Page({
       pickupSlotIndex: index,
       pickupSlot: this.data.pickupSlots[index] || "",
     });
+    this.markDirty();
   },
 
   onAgreeChange(event) {
     this.setData({ agreed: event.detail.value.length > 0 });
+    this.markDirty();
   },
 
   openProtocol() {
@@ -301,9 +328,11 @@ Page({
     api
       .createOrder(body)
       .then((created) => {
+        this.clearDirty();
         wx.setStorageSync("kuaidi_last_sender", body.sender);
         const mobile = body.sender.mobile;
         const goDetail = () => {
+          this.clearDirty();
           wx.redirectTo({
             url:
               "/pages/order-detail/order-detail?orderNo=" +

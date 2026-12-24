@@ -1,4 +1,4 @@
-import { useRef } from 'react'
+import { useId, useRef } from 'react'
 import type { KeyboardEventHandler, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import clsx from 'clsx'
@@ -31,7 +31,7 @@ type ModalProps = ModalBaseProps & (
  * @param props.open - whether the dialog is showing.
  * @param props.onClose - application close command, Escape, or mask click; while a menu is open inside the
  * dialog, Escape belongs to that menu first.
- * @param props.title - dialog heading (aria-label in every mode).
+ * @param props.title - dialog heading; non-headless dialogs label the dialog through the rendered heading (`aria-labelledby`) and headless dialogs fall back to `aria-label`.
  * @param props.tone - warning adds an amber title icon and compact title-to-body spacing; ignored for headless dialogs.
  * @param props.closeLabel - localized accessible close-button label.
  * @param props.description - optional supporting sentence under the title.
@@ -52,9 +52,15 @@ export function Modal({
   onKeyDownCapture, headless = false, backdropBlur = true, shortcutModal, tone,
 }: ModalProps) {
   const dialog = useRef<HTMLDivElement>(null)
+  const titleId = useId()
+  const descriptionId = useId()
+  const hasDescription = description !== undefined && description !== ''
   useModalLayer(dialog, open, onClose)
 
   if (!open) return null
+
+  const labelledBy = !headless && title !== '' ? titleId : undefined
+  const describedBy = !headless && hasDescription ? descriptionId : undefined
 
   return createPortal((
     <div className={css.root} role="presentation" onKeyDownCapture={onKeyDownCapture}>
@@ -66,7 +72,9 @@ export function Modal({
         className={clsx(css.dialog, !headless && tone === 'warning' && css.warning, className)}
         role="dialog"
         aria-modal="true"
-        aria-label={title}
+        aria-labelledby={labelledBy}
+        aria-describedby={describedBy}
+        aria-label={labelledBy === undefined ? title : undefined}
       >
         {headless
           ? children
@@ -74,7 +82,7 @@ export function Modal({
             <>
               <div className={clsx(css.content, contentClassName)}>
                 <div className={css.header}>
-                  <h2 className={css.title}>
+                  <h2 id={titleId} className={css.title}>
                     {tone === 'warning' && <IconWarningOutlineRegular size={18} className={css.warningIcon} aria-hidden="true" />}
                     {title}
                   </h2>
@@ -82,8 +90,8 @@ export function Modal({
                     <IconCloseOutlineRegular size={14} />
                   </button>
                 </div>
-                {description !== undefined && description !== '' && (
-                  <p className={css.description}>{description}</p>
+                {hasDescription && (
+                  <p id={descriptionId} className={css.description}>{description}</p>
                 )}
                 {children !== undefined && <div className={css.body}>{children}</div>}
               </div>

@@ -10,7 +10,7 @@
 .join-desc {
   margin-top: 12rpx;
   font-size: 26rpx;
-  color: #8a8f99;
+  color: var(--text-muted, #8a8f99);
   line-height: 1.6;
 }
 
@@ -27,20 +27,20 @@
 .rate-value {
   font-size: 44rpx;
   font-weight: 600;
-  color: var(--primary);
+  color: var(--brand, var(--primary));
 }
 
 .rate-label {
   margin-top: 6rpx;
   font-size: 22rpx;
-  color: #8a8f99;
+  color: var(--text-muted, #8a8f99);
 }
 
 .join-status {
   margin-top: 28rpx;
   text-align: center;
   font-size: 26rpx;
-  color: #ad6800;
+  color: var(--warning-text, #ad6800);
 }
 
 .join-btn {
@@ -50,6 +50,7 @@
   text-align: center;
   border-radius: 44rpx;
   background: var(--primary);
+  background-image: linear-gradient(var(--btn-shade, transparent), var(--btn-shade, transparent));
   color: #ffffff;
   font-size: 30rpx;
 }
@@ -63,7 +64,7 @@
   flex-wrap: wrap;
   margin: 24rpx;
   padding: 24rpx 0;
-  background: #ffffff;
+  background: var(--bg-card, #ffffff);
   border-radius: 20rpx;
 }
 
@@ -76,13 +77,13 @@
 .stat-value {
   font-size: 38rpx;
   font-weight: 600;
-  color: var(--primary);
+  color: var(--brand, var(--primary));
 }
 
 .stat-label {
   margin-top: 6rpx;
   font-size: 22rpx;
-  color: #8a8f99;
+  color: var(--text-muted, #8a8f99);
 }
 
 .actions {
@@ -98,6 +99,7 @@
   text-align: center;
   border-radius: 40rpx;
   background: var(--primary);
+  background-image: linear-gradient(var(--btn-shade, transparent), var(--btn-shade, transparent));
   color: #ffffff;
   font-size: 26rpx;
 }
@@ -107,9 +109,9 @@
 }
 
 .action-btn.ghost {
-  background: #ffffff;
-  color: var(--primary);
-  border: 1rpx solid var(--primary);
+  background: var(--bg-card, #ffffff);
+  color: var(--brand, var(--primary));
+  border: 1rpx solid var(--brand, var(--primary));
   box-sizing: border-box;
 }
 
@@ -120,12 +122,12 @@
 .amount {
   font-size: 30rpx;
   font-weight: 600;
-  color: #e5484d;
+  color: var(--danger-text, #e5484d);
 }
 
 .tip {
   margin: 24rpx;
   font-size: 22rpx;
-  color: #8a8f99;
+  color: var(--text-muted, #8a8f99);
   text-align: center;
 }

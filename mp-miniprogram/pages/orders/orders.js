@@ -140,7 +140,7 @@ Page({
         api
           .cancelOrder(id)
           .then(() => {
-            wx.showToast({ title: "已取消", icon: "success" });
+            wx.showToast({ title: "已取消", icon: "none" });
             this.load(true);
           })
           .catch((error) => wx.showToast({ title: (error && error.message) || "取消失败", icon: "none" }));

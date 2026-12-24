@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises'
+import { isAbsolute, join, relative, resolve } from 'node:path'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { stepExpression, type Step, type StepResult } from './browser-step.ts'
 import { jsonText, num, record, strOf } from './narrow.ts'
@@ -89,6 +89,14 @@ export class BrowserServiceError extends HarnessError {
 const MAX_TEXT = 20_000
 const MAX_JSON = 24_000
 const MAX_WORKFLOW_BYTES = 1024 * 1024
+/** Cookie 值上限：足够容纳会话令牌，又不会把整段页面数据塞进结果。 */
+const MAX_COOKIE_VALUE = 4096
+const MAX_COOKIE_NAME = 256
+/** 单次读取/导入的 Cookie 条数上限。 */
+const MAX_COOKIES = 500
+/** 单次上传的文件数上限。 */
+const MAX_UPLOAD_FILES = 10
+const SAME_SITE = ['Strict', 'Lax', 'None'] as const
 const AIPDD_ACTIONS = [
   'open_tab', 'close_tab', 'navigate', 'snapshot', 'read', 'act', 'wait', 'wait_for',
   'harvest', 'fill_form', 'list_tabs', 'tab_select', 'screenshot', 'finish',
@@ -227,6 +235,45 @@ export function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) throw abortError()
 }
 
+/** 校验 sameSite：接受大小写不敏感的 strict/lax/none，返回 CDP 拼写。 */
+export function normalizeSameSite(raw: unknown): 'Strict' | 'Lax' | 'None' | undefined {
+  const text = strOf(raw).trim().toLowerCase()
+  if (!text) return undefined
+  const found = SAME_SITE.find(item => item.toLowerCase() === text)
+  if (found === undefined) throw new BrowserServiceError('sameSite must be Strict, Lax or None.', 'BROWSER_COOKIE_INVALID')
+  return found
+}
+
+/** 校验并截断 cookie 值；超长直接拒绝，避免悄悄改写用户要设置的会话值。 */
+export function boundedCookieValue(raw: unknown): string {
+  const value = strOf(raw)
+  if (value.length > MAX_COOKIE_VALUE) throw new BrowserServiceError(`The cookie value exceeds ${MAX_COOKIE_VALUE} characters.`, 'BROWSER_COOKIE_INVALID')
+  return value
+}
+
+/**
+ * 判断一个路径是否落在允许的根目录内。
+ * 先用字面路径比较（不存在的路径也能判断），再对存在的部分取真实路径比较，防止 `..` 或符号链接越界。
+ */
+export async function pathInsideRoot(candidate: string, root: string): Promise<boolean> {
+  if (!candidate || !root) return false
+  const target = resolve(candidate)
+  const base = resolve(root)
+  const inside = (child: string, parent: string): boolean => {
+    const rel = relative(parent, child)
+    return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
+  }
+  if (!inside(target, base)) return false
+  try {
+    const realBase = await realpath(base)
+    const realTarget = await realpath(target)
+    return inside(realTarget, realBase)
+  } catch {
+    // 目标还不存在（导出前的文件）：只比较字面路径，已在上面判定。
+    return true
+  }
+}
+
 function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
   throwIfAborted(signal)
   return new Promise((resolve, reject) => {
@@ -269,6 +316,28 @@ function pageView(page: BrowserPage): Record<string, unknown> {
     url: (page.url || '').slice(0, 2000),
     title: (page.title || '').slice(0, 300),
   }
+}
+
+/** 把 CDP 返回的 Cookie 压成有界视图；值是用户要的，保留但截断到上限。 */
+function cookieView(raw: unknown): Record<string, unknown> {
+  const item = record(raw)
+  return {
+    name: strOf(item.name).slice(0, MAX_COOKIE_NAME),
+    value: strOf(item.value).slice(0, MAX_COOKIE_VALUE),
+    domain: strOf(item.domain).slice(0, 253),
+    path: strOf(item.path).slice(0, 1000),
+    secure: item.secure === true,
+    httpOnly: item.httpOnly === true,
+    sameSite: strOf(item.sameSite).slice(0, 20),
+    expires: num(item.expires, -1),
+  }
+}
+
+/** 导出文件名：只留基名与安全字符，永远落在导出目录里。 */
+function cookieFileName(raw: unknown): string {
+  const name = strOf(raw).trim().replace(/^.*[\\/]/, '').replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 100)
+  if (!name || name === '.' || name === '..') return 'cookies.json'
+  return name.endsWith('.json') ? name : name + '.json'
 }
 
 /** 把 CDP 按值返回的内容当步骤结果用：非对象值退回空结果，与旧 `|| {}` 一致。 */
@@ -423,14 +492,17 @@ export class BrowserAutomationService {
       openWindows: this.deps.launch.listOpen().map(item => ({ profileId: item.profileId, name: item.name || '', pid: item.pid || 0, openedAt: item.openedAt || '' })),
       extensions,
       actions: {
-        manage: ['open', 'close', 'close_all', 'list_tabs', 'open_tab', 'close_tab', 'activate_tab', 'navigate'],
-        read: ['text', 'all', 'html', 'attribute', 'count', 'snapshot', 'markdown'],
-        act: ['click', 'fill', 'press', 'scroll', 'wait', 'select', 'check', 'submit', 'focus'],
+        manage: ['open', 'close', 'close_all', 'list_tabs', 'open_tab', 'close_tab', 'activate_tab', 'navigate', 'back', 'cookies_get', 'cookies_set', 'cookies_clear', 'cookies_export', 'cookies_import'],
+        read: ['text', 'all', 'html', 'attribute', 'count', 'snapshot', 'markdown', 'bbox'],
+        act: ['click', 'fill', 'press', 'scroll', 'wait', 'select', 'check', 'submit', 'focus', 'hover', 'dblclick', 'rightclick', 'upload'],
       },
       resilience: {
         adaptiveRelocation: 'A repeated act on a stale selector relocates the element by fingerprint similarity; the result reports relocated.from and relocated.score.',
         navigationThrottle: 'Navigations are paced per host, retried up to 3 attempts, and back off after failures.',
         markdownRead: 'read mode=markdown converts the main content to Markdown and cuts it at a natural boundary; the result reports truncated and remaining.',
+        bbox: 'read mode=bbox returns the rounded, bounded viewport rect {x,y,width,height} of the first match.',
+        cookies: 'Cookies are read and written through Network.* CDP; values are returned to the caller but never logged, capped at 4096 characters, and export/import only touches $DSH_HOME/awbotdsh-browser/exports.',
+        upload: 'upload sets files on an <input type=file> through DOM.setFileInputFiles; every path must exist inside the workspace or $DSH_HOME.',
       },
       rpa: {
         automaInstalled: Boolean(automaId),
@@ -520,6 +592,35 @@ export class BrowserAutomationService {
           const resolvedUrl = await this.navigate(session, url, signal)
           return { action, profileId, targetId: target.targetId, url: resolvedUrl }
         }
+        if (action === 'back') {
+          // 优先走 CDP 历史栈：拿到当前条目在栈里的位置，再导航到前一条；
+          // 没有历史（或 CDP 不支持 history）时退回页面里的 history.back()。
+          let url = ''
+          let usedCdp = false
+          try {
+            const history = await session.call('Page.getNavigationHistory', {}, 5000, signal)
+            const entries = Array.isArray(history.entries) ? history.entries : []
+            const index = Math.floor(num(history.currentIndex, -1))
+            const previous = index > 0 ? record(entries[index - 1]) : {}
+            const entryId = Math.floor(num(previous.id, 0))
+            if (entryId > 0) {
+              await session.call('Page.navigateToHistoryEntry', { entryId }, 10_000, signal)
+              usedCdp = true
+              url = strOf(previous.url).slice(0, 2000)
+            }
+          } catch (error) {
+            if (signal?.aborted) throw error
+          }
+          if (!usedCdp) {
+            await session.call('Runtime.evaluate', { expression: 'history.back()', returnByValue: true }, 5000, signal)
+          }
+          if (!url) {
+            await abortableSleep(300, signal)
+            const current = await session.call('Runtime.evaluate', { expression: 'location.href', returnByValue: true }, 5000, signal)
+            url = strOf(record(current.result).value).slice(0, 2000)
+          }
+          return { action, profileId, targetId: target.targetId, url, via: usedCdp ? 'cdp' : 'history.back' }
+        }
         if (action === 'activate_tab') {
           await session.call('Page.bringToFront', {}, 5000, signal).catch(() => {
             throwIfAborted(signal)
@@ -530,6 +631,61 @@ export class BrowserAutomationService {
           await session.browserCall('Target.closeTarget', { targetId: target.targetId }, 5000, signal)
           if (this.lastTargets.get(profileId) === target.targetId) this.lastTargets.delete(profileId)
           return { action, profileId, targetId: target.targetId, closed: true }
+        }
+        if (action === 'cookies_get') {
+          const urls = (Array.isArray(args.urls) ? args.urls : args.url === undefined ? [] : [args.url])
+            .map(item => normalizeBrowserUrl(item))
+            .slice(0, 20)
+          const result = await session.call('Network.getCookies', urls.length ? { urls } : {}, 10_000, signal)
+          const cookies = (Array.isArray(result.cookies) ? result.cookies : []).slice(0, MAX_COOKIES).map(item => cookieView(item))
+          return { action, profileId, targetId: target.targetId, cookies, count: cookies.length }
+        }
+        if (action === 'cookies_set') {
+          const cookie = this.cookieParam(args)
+          const result = await session.call('Network.setCookie', { ...cookie }, 10_000, signal)
+          return { action, profileId, targetId: target.targetId, name: cookie.name, domain: cookie.domain, path: cookie.path, success: result.success !== false }
+        }
+        if (action === 'cookies_clear') {
+          const url = args.url === undefined || args.url === '' ? undefined : normalizeBrowserUrl(args.url)
+          if (url) await session.call('Network.deleteCookies', { url }, 10_000, signal)
+          else await session.call('Network.clearBrowserCookies', {}, 10_000, signal)
+          return { action, profileId, targetId: target.targetId, cleared: url ? 'url' : 'all', ...(url ? { url } : {}) }
+        }
+        if (action === 'cookies_export' || action === 'cookies_import') {
+          const dir = join(this.deps.dataDir, 'exports')
+          if (action === 'cookies_export') {
+            const result = await session.call('Network.getCookies', {}, 10_000, signal)
+            const cookies = (Array.isArray(result.cookies) ? result.cookies : []).slice(0, MAX_COOKIES).map(item => cookieView(item))
+            const file = join(dir, cookieFileName(args.file))
+            await mkdir(dir, { recursive: true })
+            await writeFile(file, JSON.stringify({ version: 1, exportedAt: new Date().toISOString(), cookies }, null, 2))
+            throwIfAborted(signal)
+            return { action, profileId, targetId: target.targetId, path: file, count: cookies.length }
+          }
+          const file = join(dir, cookieFileName(args.file))
+          const raw = await readFile(file, 'utf8').catch(() => {
+            throw new BrowserServiceError('The cookie export file does not exist in the export directory.', 'BROWSER_COOKIE_FILE_MISSING')
+          })
+          let parsed: unknown
+          try { parsed = JSON.parse(raw) } catch { throw new BrowserServiceError('The cookie export file is not valid JSON.', 'BROWSER_COOKIE_INVALID') }
+          const entries = (Array.isArray(parsed) ? parsed : record(parsed).cookies)
+          const items = Array.isArray(entries) ? entries.slice(0, MAX_COOKIES) : []
+          let imported = 0
+          let rejected = 0
+          for (const item of items) {
+            const source = record(item)
+            if (!strOf(source.name) || !strOf(source.domain)) { rejected += 1; continue }
+            try {
+              const cookie = this.cookieParam(source)
+              const result = await session.call('Network.setCookie', { ...cookie }, 10_000, signal)
+              if (result.success === false) rejected += 1
+              else imported += 1
+            } catch (error) {
+              if (signal?.aborted) throw error
+              rejected += 1
+            }
+          }
+          return { action, profileId, targetId: target.targetId, path: file, imported, rejected, count: items.length }
         }
       } finally {
         session.close()
@@ -542,7 +698,7 @@ export class BrowserAutomationService {
     signal = this.operationSignal(signal)
     return this.exclusive(signal, async () => {
       const mode = strOf(args.mode) || 'text'
-      if (!['text', 'all', 'html', 'attribute', 'count', 'snapshot', 'markdown'].includes(mode)) throw new BrowserServiceError(`Unsupported read mode "${mode}".`, 'BROWSER_ACTION_UNSUPPORTED')
+      if (!['text', 'all', 'html', 'attribute', 'count', 'snapshot', 'markdown', 'bbox'].includes(mode)) throw new BrowserServiceError(`Unsupported read mode "${mode}".`, 'BROWSER_ACTION_UNSUPPORTED')
       const maxChars = Math.max(1000, Math.min(MAX_TEXT, Math.floor(num(args.maxChars) || 12_000)))
       const selector = (strOf(args.selector) || 'body').trim().slice(0, 2000)
       if (!selector) throw new BrowserServiceError('A CSS selector is required.', 'BROWSER_SELECTOR_INVALID')
@@ -567,6 +723,7 @@ export class BrowserAutomationService {
         else if (mode === 'markdown') step = { op: 'read', selectors: [selector], mode: 'markdown', maxChars, main: args.main !== false }
         else if (mode === 'attribute') step = { op: 'read', selectors: [selector], mode: 'attribute', attribute: strOf(args.attribute).slice(0, 100) || 'value' }
         else if (mode === 'count') step = { op: 'count', selectors: [selector] }
+        else if (mode === 'bbox') step = { op: 'read', selectors: [selector], mode: 'bbox' }
         else if (mode === 'all') step = { op: 'read', selectors: [selector], mode: 'all' }
         else step = { op: 'read', selectors: [selector], mode: 'text' }
         const evaluated = await session.call(
@@ -594,6 +751,15 @@ export class BrowserAutomationService {
           out.truncated = value.values.length > 100 || value.values.some(item => item.length > maxChars)
         }
         if (typeof value.count === 'number') out.count = value.count
+        const bbox = record(value.bbox)
+        if (mode === 'bbox' && bbox.x !== undefined) {
+          out.bbox = {
+            x: Math.round(num(bbox.x)),
+            y: Math.round(num(bbox.y)),
+            width: Math.round(num(bbox.width)),
+            height: Math.round(num(bbox.height)),
+          }
+        }
         const elements = value.elements
         if (Array.isArray(elements)) out.elements = elements.slice(0, 100)
         const page = value.page
@@ -611,9 +777,19 @@ export class BrowserAutomationService {
     signal = this.operationSignal(signal)
     return this.exclusive(signal, async () => {
       const action = strOf(args.action)
-      if (!['click', 'fill', 'press', 'scroll', 'wait', 'select', 'check', 'submit', 'focus'].includes(action)) throw new BrowserServiceError(`Unsupported browser action "${action}".`, 'BROWSER_ACTION_UNSUPPORTED')
+      if (!['click', 'fill', 'press', 'scroll', 'wait', 'select', 'check', 'submit', 'focus', 'hover', 'dblclick', 'rightclick', 'upload'].includes(action)) throw new BrowserServiceError(`Unsupported browser action "${action}".`, 'BROWSER_ACTION_UNSUPPORTED')
       const selector = strOf(args.selector).trim().slice(0, 2000)
       if (!['press', 'scroll'].includes(action) && !selector) throw new BrowserServiceError('A CSS selector is required for this action.', 'BROWSER_SELECTOR_INVALID')
+      if (action === 'upload') {
+        const target = await this.resolveTarget(args.profileId, args.targetId, signal)
+        const session = await this.sessionFor(target, signal)
+        try {
+          const uploaded = await this.uploadFile(session, selector, args.files, signal)
+          return { action, profileId: target.profileId, targetId: target.targetId, ...uploaded }
+        } finally {
+          session.close()
+        }
+      }
       let step: Step
       if (action === 'fill') step = { op: 'fill', selectors: [selector], value: strOf(args.value).slice(0, 20_000) }
       else if (action === 'select') step = { op: 'select', selectors: [selector], value: strOf(args.value) }
@@ -695,6 +871,79 @@ export class BrowserAutomationService {
     const best = ranked[0]
     if (best === undefined) return { selectors: [...selectors] }
     return { selectors: [best.selector, ...selectors], relocated: { from: selectors[0] ?? '', score: best.score } }
+  }
+
+  /**
+   * 收窄一个待设置的 Cookie：名称、域、路径有界，sameSite 只接受三种枚举，
+   * 值超长直接拒绝。返回值原样交给 Network.setCookie。
+   */
+  private cookieParam(raw: Record<string, unknown>): { name: string; value: string; domain?: string; path?: string; secure?: boolean; httpOnly?: boolean; sameSite?: string; expires?: number } {
+    const name = strOf(raw.name).trim()
+    if (!name || name.length > MAX_COOKIE_NAME || /[\s;=,]/.test(name)) {
+      throw new BrowserServiceError('A cookie name is required (no spaces, semicolons, equal signs or commas).', 'BROWSER_COOKIE_INVALID')
+    }
+    const value = boundedCookieValue(raw.value)
+    const domain = strOf(raw.domain).trim().slice(0, 253)
+    if (domain && !/^[a-z0-9.-]+$/i.test(domain)) throw new BrowserServiceError('The cookie domain is invalid.', 'BROWSER_COOKIE_INVALID')
+    const path = strOf(raw.path).trim().slice(0, 1000) || '/'
+    if (!path.startsWith('/')) throw new BrowserServiceError('The cookie path must start with "/".', 'BROWSER_COOKIE_INVALID')
+    const sameSite = normalizeSameSite(raw.sameSite)
+    const expires = raw.expires === undefined ? undefined : Math.floor(num(raw.expires, -1))
+    if (expires !== undefined && (expires < 0 || expires > 8.64e12)) throw new BrowserServiceError('Cookie expires must be a non-negative Unix timestamp.', 'BROWSER_COOKIE_INVALID')
+    return {
+      name,
+      value,
+      ...(domain ? { domain } : {}),
+      path,
+      ...(raw.secure === undefined ? {} : { secure: raw.secure === true }),
+      ...(raw.httpOnly === undefined ? {} : { httpOnly: raw.httpOnly === true }),
+      ...(sameSite === undefined ? {} : { sameSite }),
+      ...(expires === undefined ? {} : { expires }),
+    }
+  }
+
+  /**
+   * 校验待上传的文件：每个路径必须存在且落在工作区或 $DSH_HOME 内。
+   * 越界时整批拒绝并给出可读错误，不做部分上传。
+   */
+  private async uploadPaths(raw: unknown, signal?: AbortSignal): Promise<string[]> {
+    const items = (Array.isArray(raw) ? raw : raw === undefined ? [] : [raw])
+      .map(item => strOf(item).trim())
+      .filter(item => item.length > 0)
+      .slice(0, MAX_UPLOAD_FILES)
+    if (!items.length) throw new BrowserServiceError('At least one file path is required.', 'BROWSER_UPLOAD_INVALID')
+    const roots = [process.cwd(), this.deps.dataDir].filter(root => root.length > 0)
+    const paths: string[] = []
+    for (const item of items) {
+      throwIfAborted(signal)
+      const path = resolve(item)
+      let isFile = false
+      try { isFile = (await stat(path)).isFile() } catch { isFile = false }
+      if (!isFile) throw new BrowserServiceError(`The upload file does not exist: ${item}`, 'BROWSER_UPLOAD_INVALID')
+      let allowed = false
+      for (const root of roots) {
+        if (await pathInsideRoot(path, root)) { allowed = true; break }
+      }
+      if (!allowed) throw new BrowserServiceError(`The upload path must stay inside the workspace or $DSH_HOME: ${item}`, 'BROWSER_UPLOAD_BLOCKED')
+      paths.push(path)
+    }
+    return paths
+  }
+
+  /** 把文件挂到 <input type=file>：先按选择器解析后端节点 id，再交给 DOM.setFileInputFiles。 */
+  private async uploadFile(session: BrowserSession, selector: string, raw: unknown, signal?: AbortSignal): Promise<Record<string, unknown>> {
+    const files = await this.uploadPaths(raw, signal)
+    const document = await session.call('DOM.getDocument', { depth: 0 }, 10_000, signal)
+    const rootId = Math.floor(num(record(document.root).nodeId, 0))
+    if (!rootId) throw new BrowserServiceError('The page document is unavailable for upload.', 'BROWSER_CDP_FAILED')
+    const found = await session.call('DOM.querySelector', { nodeId: rootId, selector }, 10_000, signal)
+    const nodeId = Math.floor(num(found.nodeId, 0))
+    if (!nodeId) throw new BrowserServiceError('The upload selector matched no element.', 'BROWSER_SELECTOR_INVALID')
+    const described = await session.call('DOM.describeNode', { nodeId }, 10_000, signal)
+    const backendNodeId = Math.floor(num(record(described.node).backendNodeId, 0))
+    if (!backendNodeId) throw new BrowserServiceError('The upload target is not a DOM element.', 'BROWSER_CDP_FAILED')
+    await session.call('DOM.setFileInputFiles', { files, backendNodeId }, 15_000, signal)
+    return { files: files.length, paths: files.map(item => item.slice(-200)), nodeId, backendNodeId }
   }
 
   async screenshot(args: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>> {

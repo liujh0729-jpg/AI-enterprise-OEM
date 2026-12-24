@@ -497,12 +497,10 @@ describe('SkillRegistry registry', () => {
     expect(loaded?.provider).toBe('runtime')
   })
 
-  it('rejects every malformed scalar in provider-loaded definitions', async () => {
+  it('rejects malformed scalar fields of provider-loaded definitions', async () => {
     const cases: { patch: Partial<SkillDefinition>; expected: string }[] = [
       { patch: { name: { value: 'loaded' } as unknown as string }, expected: 'loaded skill name must be a string' },
-      { patch: { name: 'Bad_Name' }, expected: 'loaded skill has invalid name' },
       { patch: { description: { value: 'description' } as unknown as string }, expected: 'description must be a string' },
-      { patch: { description: '' }, expected: 'requires a description' },
       { patch: { invocation: null as never }, expected: 'non-object invocation policy' },
       {
         patch: { invocation: { modelInvocable: 'false' as unknown as boolean, userInvocable: true } },
@@ -560,7 +558,7 @@ describe('SkillRegistry registry', () => {
     }
   })
 
-  it('validates provider candidates and invalid registry caps', async () => {
+  it('loads provider candidates with non-kebab-case or empty descriptions and rejects malformed candidates', async () => {
     const defaultedService = new SkillRegistry(new Context())
     expect(await defaultedService.list()).toEqual([])
 
@@ -569,16 +567,39 @@ describe('SkillRegistry registry', () => {
     registerProvider(ctx, {
       name: 'bad',
       async list() {
-        return [memorySkill('Bad_Name', 'bad', 1)]
+        return [{ ...memorySkill('Bad_Name', 'bad', 1), provider: 'bad' }]
       },
       async get() {
         return undefined
       },
     })
-    await expect(ctx.skills.list()).rejects.toThrow('invalid skill name')
+    // Non-kebab-case names are reported, not rejected.
+    await expect(ctx.skills.list()).resolves.toMatchObject([
+      expect.objectContaining({ name: 'Bad_Name' }),
+    ])
+
+    const tolerantCandidates = [
+      { ...memorySkill('empty-description', '', 1), provider: 'empty-description' },
+    ]
+    for (const candidate of tolerantCandidates) {
+      const tolerant = new Context()
+      await tolerant.plugin(SkillRegistry)
+      registerProvider(tolerant, {
+        name: candidate.name,
+        async list() {
+          return [candidate]
+        },
+        async get() {
+          return undefined
+        },
+      })
+      // An empty description is reported, not rejected.
+      await expect(tolerant.skills.list()).resolves.toMatchObject([
+        expect.objectContaining({ name: candidate.name, description: '' }),
+      ])
+    }
 
     const invalidCandidates = [
-      { ...memorySkill('empty-description', '', 1), provider: 'empty-description' },
       { ...memorySkill('bad-rank', 'Bad rank', Number.NaN), provider: 'bad-rank' },
       { ...memorySkill('wrong-provider', 'Wrong provider', 1), provider: 'different' },
     ]
@@ -1046,8 +1067,9 @@ describe('SkillRegistry registry', () => {
   it('rejects invalid runtime skill registrations and ignores duplicates', async () => {
     const ctx = new Context()
     await ctx.plugin(SkillRegistry)
-    expect(() => ctx.skills.register({ name: 'Bad_Name', description: 'Bad', source: 'runtime', content: 'bad' })).toThrow('invalid skill name')
-    expect(() => ctx.skills.register({ name: 'no-description', description: '', source: 'runtime', content: 'bad' })).toThrow('requires a description')
+    // Non-kebab-case names and empty descriptions are reported, not rejected.
+    expect(() => ctx.skills.register({ name: 'Bad_Name', description: 'Bad', source: 'runtime', content: 'bad' })).not.toThrow()
+    expect(() => ctx.skills.register({ name: 'no-description', description: '', source: 'runtime', content: 'bad' })).not.toThrow()
     expect(() => ctx.skills.register({
       name: 'bad-invocation',
       description: 'Bad invocation',
@@ -1056,7 +1078,7 @@ describe('SkillRegistry registry', () => {
       content: 'bad',
     })).toThrow('non-object invocation policy')
     expect(await ctx.skills.get('missing-skill')).toBeUndefined()
-    expect(await ctx.skills.get('Bad_Name')).toBeUndefined()
+    expect(await ctx.skills.get('Bad_Name')).toMatchObject({ name: 'Bad_Name' })
 
     const disposeFirst = ctx.skills.register({ name: 'same-skill', description: 'First', source: 'runtime', content: 'first' })
     const disposeSecond = ctx.skills.register({ name: 'same-skill', description: 'Second', source: 'runtime', content: 'second' })

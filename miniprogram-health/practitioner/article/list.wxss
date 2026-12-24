@@ -3,7 +3,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 20rpx 24rpx;
-  background: #fff;
+  background: var(--bg-card, #fff);
 }
 
 .mini {
@@ -16,15 +16,15 @@
 }
 
 .mini.primary {
-  background: #1a73e8;
-  color: #fff;
+  background: var(--brand, #1a73e8);
+  color: var(--text-on-brand, #fff);
 }
 
 .tag {
   padding: 4rpx 12rpx;
   border-radius: 8rpx;
-  background: #eef3ff;
-  color: #2b5bd7;
+  background: var(--brand-soft, #eef3ff);
+  color: var(--brand-emphasis, #2b5bd7);
   font-size: 22rpx;
 }
 
@@ -36,14 +36,14 @@
 
 .link {
   margin-left: 32rpx;
-  color: #1a73e8;
+  color: var(--brand-text, #1a73e8);
   font-size: 26rpx;
 }
 
 .link.danger {
-  color: #f5413d;
+  color: var(--danger-text, #e5484d);
 }
 
 .reject {
-  color: #f5413d;
+  color: var(--danger-text, #e5484d);
 }

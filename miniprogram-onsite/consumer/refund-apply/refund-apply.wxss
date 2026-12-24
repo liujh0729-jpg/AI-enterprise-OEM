@@ -18,20 +18,20 @@
 .amount {
   font-size: 32rpx;
   font-weight: 600;
-  color: #1f2329;
+  color: var(--text-primary, #1f2329);
 }
 
 .warn {
   margin-top: 16rpx;
   padding: 12rpx 16rpx;
-  background: #fff7e8;
-  color: #a86b00;
+  background: var(--warning-soft, #fff7e8);
+  color: var(--warning-text, #a86b00);
   border-radius: 12rpx;
   font-size: 24rpx;
 }
 
 .link {
-  color: #3370ff;
+  color: var(--brand, #3370ff);
   font-size: 26rpx;
   margin-top: 16rpx;
 }
@@ -42,7 +42,7 @@
 
 .line {
   padding: 20rpx 0;
-  border-bottom: 1rpx solid #f0f1f5;
+  border-bottom: 1rpx solid var(--divider, #f0f1f5);
 }
 
 .line:last-child {
@@ -57,16 +57,16 @@
 .check {
   padding: 4rpx 14rpx;
   margin-right: 16rpx;
-  border: 2rpx solid #dcdfe6;
+  border: 2rpx solid var(--border, #dcdfe6);
   border-radius: 10rpx;
   font-size: 22rpx;
-  color: #8a8f99;
+  color: var(--text-muted, #8a8f99);
 }
 
 .check.on {
-  border-color: #3370ff;
-  background: #eef3ff;
-  color: #3370ff;
+  border-color: var(--brand, #3370ff);
+  background: var(--brand-soft, #eef3ff);
+  color: var(--brand, #3370ff);
 }
 
 .line-title {
@@ -86,10 +86,10 @@
 
 .step-btn {
   padding: 8rpx 24rpx;
-  border: 2rpx solid #dcdfe6;
+  border: 2rpx solid var(--border, #dcdfe6);
   border-radius: 10rpx;
   font-size: 24rpx;
-  color: #5c6068;
+  color: var(--text-secondary, #5c6068);
 }
 
 .step-value {
@@ -103,7 +103,7 @@
   margin-top: 16rpx;
   padding: 16rpx;
   box-sizing: border-box;
-  background: #f7f8fa;
+  background: var(--bg-input, #f7f8fa);
   border-radius: 12rpx;
   font-size: 28rpx;
 }
@@ -131,7 +131,7 @@
   width: 160rpx;
   height: 160rpx;
   border-radius: 12rpx;
-  background: #f0f1f5;
+  background: var(--bg-subtle, #f0f1f5);
 }
 
 .image-del {
@@ -139,8 +139,8 @@
   right: 0;
   bottom: 0;
   padding: 4rpx 12rpx;
-  background: rgba(31, 35, 41, 0.65);
-  color: #fff;
+  background: var(--badge-bg, rgba(31, 35, 41, 0.65));
+  color: var(--text-inverse, #fff);
   font-size: 22rpx;
   border-radius: 12rpx 0 12rpx 0;
 }
@@ -151,9 +151,9 @@
   margin-bottom: 16rpx;
   line-height: 160rpx;
   text-align: center;
-  color: #8a8f99;
-  background: #f7f8fa;
-  border: 2rpx dashed #dcdfe6;
+  color: var(--text-muted, #8a8f99);
+  background: var(--bg-input, #f7f8fa);
+  border: 2rpx dashed var(--border, #dcdfe6);
   border-radius: 12rpx;
   font-size: 24rpx;
 }

@@ -15,6 +15,7 @@ import { mountMcp } from './integrations/mcp.ts'
 import * as compose from './compose.ts'
 import * as aiSurface from './ai-surface/index.ts'
 import * as browser from './browser/index.ts'
+import { applyLocalCompute } from './local-compute/index.ts'
 import { mountRemote } from './integrations/remote.ts'
 import { approvalTools } from './approval/tools.ts'
 import { classifyToolRisk } from './approval/risk.ts'
@@ -35,6 +36,7 @@ import type { TaskBoard } from './tasks/board.ts'
 import type { P2PEnvService } from './network/p2p.ts'
 import type { MediaApiService } from './media-api/service.ts'
 import type { MediaRoute } from './media-api/catalog.ts'
+import type { LocalComputeService } from './local-compute/service.ts'
 
 /** 入口配置（schema 与同形类型都在 `./config.ts`）：Cordis 按具名导出读取设置面。 */
 export { Config } from './config.ts'
@@ -77,6 +79,8 @@ declare module '@deepseek-ai/cordis' {
     awbotdshPlatformAssets: PlatformAssetService
     /** 环境级 P2P 配置（对外端点、监听、DHT 种子、磁盘配额）。 */
     p2pEnv: P2PEnvService
+    /** 本地算力服务：运行时探测/托管、随包 CLI 状态与 ComfyUI 地址。 */
+    awbotdshLocalCompute: LocalComputeService
   }
 }
 
@@ -87,6 +91,7 @@ export type { AWBotDSHLinkBinding, AWBotDSHLinkService } from './account/link-se
 export type { AipddMediaService } from './multimodal/index.ts'
 export type { MediaApiService } from './media-api/service.ts'
 export type { MediaCallResult, MediaChannel, MediaOperation, MediaPlatform } from './media-api/types.ts'
+export type { LocalComputeService } from './local-compute/service.ts'
 
 export const name = 'awbotdsh-api-link'
 
@@ -110,6 +115,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   aiSurface.applyAiSurface(ctx)
   // 浏览器与 RPA（原独立插件）：/api/awbotdsh-browser 路由、工具、内核与扩展运行时。
   await browser.applyBrowser(ctx)
+  // 本地算力（原独立插件）：服务、/api/local-compute 控制面、工具与随包 CLI 状态。
+  applyLocalCompute(ctx, config)
   media.apply(ctx)
   await api.apply(ctx, config, name)
   mountMcp(ctx, { path: config.path.get(), consent: config.consent.get() })

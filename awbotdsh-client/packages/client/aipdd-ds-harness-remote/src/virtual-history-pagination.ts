@@ -477,9 +477,97 @@ function isSurfaceAppendEvent(entry: VirtualHistoryEntryLike): boolean {
     && (type === 'user/message' || type === 'assistant/message' || type === 'tool/result')
 }
 
+type JsonContainerFrame =
+  | { kind: 'array'; value: readonly unknown[]; index: number; first: boolean }
+  | { kind: 'object'; value: Record<string, unknown>; keys: readonly string[]; index: number; first: boolean }
+
+function prepareJsonValue(value: unknown, key: string): unknown {
+  let current = value
+  if ((typeof current === 'object' && current !== null) || typeof current === 'function' || typeof current === 'bigint') {
+    const toJSON: unknown = Reflect.get(Object(current), 'toJSON')
+    if (typeof toJSON === 'function') {
+      current = (toJSON as (this: unknown, key: string) => unknown).call(current, key)
+    }
+  }
+  if (typeof current === 'object' && current !== null) {
+    if (current instanceof Number) return Number.prototype.valueOf.call(current)
+    if (current instanceof String) return String.prototype.valueOf.call(current)
+    if (current instanceof Boolean) return Boolean.prototype.valueOf.call(current)
+  }
+  return current
+}
+
+/**
+ * Measure the UTF-8 byte length of `JSON.stringify(value)` without recursing, so
+ * deeply nested payloads cannot overflow the call stack.
+ */
 export function utf8JsonByteLength(value: unknown): number {
-  const serialized = JSON.stringify(value)
-  return serialized === undefined ? 0 : utf8Encoder.encode(serialized).byteLength
+  const stack: JsonContainerFrame[] = []
+  const open = new Set<object>()
+  let bytes = 0
+  const addAscii = (text: string): void => { bytes += text.length }
+  const addString = (text: string): void => { bytes += utf8Encoder.encode(JSON.stringify(text)).byteLength }
+
+  const emitPrepared = (prepared: unknown): void => {
+    if (prepared === null) { addAscii('null'); return }
+    if (typeof prepared === 'string') { addString(prepared); return }
+    if (typeof prepared === 'number') { addAscii(JSON.stringify(prepared) ?? 'null'); return }
+    if (typeof prepared === 'boolean') { addAscii(prepared ? 'true' : 'false'); return }
+    if (typeof prepared === 'bigint') throw new TypeError('Do not know how to serialize a BigInt')
+    if (typeof prepared !== 'object') return
+    if (open.has(prepared)) throw new TypeError('Converting circular structure to JSON')
+    open.add(prepared)
+    if (Array.isArray(prepared)) {
+      addAscii('[')
+      stack.push({ kind: 'array', value: prepared, index: 0, first: true })
+      return
+    }
+    addAscii('{')
+    const record = prepared as Record<string, unknown>
+    stack.push({ kind: 'object', value: record, keys: Object.keys(record), index: 0, first: true })
+  }
+
+  const root = prepareJsonValue(value, '')
+  if (root === undefined || typeof root === 'function' || typeof root === 'symbol') return 0
+  emitPrepared(root)
+  while (stack.length > 0) {
+    const frame = stack[stack.length - 1]!
+    if (frame.kind === 'array') {
+      if (frame.index >= frame.value.length) {
+        stack.pop()
+        open.delete(frame.value)
+        addAscii(']')
+        continue
+      }
+      const index = frame.index
+      frame.index += 1
+      if (!frame.first) addAscii(',')
+      frame.first = false
+      const prepared = prepareJsonValue(frame.value[index], String(index))
+      if (prepared === undefined || typeof prepared === 'function' || typeof prepared === 'symbol') {
+        addAscii('null')
+        continue
+      }
+      emitPrepared(prepared)
+      continue
+    }
+    if (frame.index >= frame.keys.length) {
+      stack.pop()
+      open.delete(frame.value)
+      addAscii('}')
+      continue
+    }
+    const key = frame.keys[frame.index]!
+    frame.index += 1
+    const prepared = prepareJsonValue(frame.value[key], key)
+    if (prepared === undefined || typeof prepared === 'function' || typeof prepared === 'symbol') continue
+    if (!frame.first) addAscii(',')
+    frame.first = false
+    addString(key)
+    addAscii(':')
+    emitPrepared(prepared)
+  }
+  return bytes
 }
 
 export function normalizeVirtualHistoryTurnWindow(value: unknown): VirtualHistoryTurnWindow | undefined {

@@ -13,11 +13,11 @@
   box-sizing: border-box;
   padding: 20rpx 24rpx;
   margin-bottom: 16rpx;
-  background: #fff;
+  background: var(--bg-card, #fff);
   border-radius: 16rpx;
   display: flex;
   flex-direction: column;
-  box-shadow: 0 2rpx 12rpx rgba(31, 35, 41, 0.04);
+  box-shadow: 0 2rpx 12rpx var(--shadow, rgba(31, 35, 41, 0.04));
 }
 
 .stat-value {
@@ -29,7 +29,7 @@
 .stat-hint {
   margin-top: 6rpx;
   font-size: 22rpx;
-  color: #a6a9b0;
+  color: var(--text-muted, #a6a9b0);
 }
 
 .tabs {
@@ -63,8 +63,8 @@
   margin: 24rpx;
   padding: 16rpx 24rpx;
   border-radius: 12rpx;
-  background: #fdecec;
-  color: #d93026;
+  background: var(--danger-soft, #fdecec);
+  color: var(--danger, #e5484d);
   font-size: 26rpx;
   line-height: 1.6;
 }

@@ -8,7 +8,7 @@
 .balance {
   font-size: 40rpx;
   font-weight: 600;
-  color: var(--primary);
+  color: var(--brand, var(--primary));
 }
 
 .small {
@@ -23,7 +23,7 @@
   display: block;
   margin-bottom: 12rpx;
   font-size: 26rpx;
-  color: #4e5561;
+  color: var(--text-secondary, #4e5561);
 }
 
 .chips {
@@ -33,7 +33,7 @@
 .qr-box {
   margin-top: 20rpx;
   height: 220rpx;
-  border: 2rpx dashed #c3c7cf;
+  border: 2rpx dashed var(--border-strong, #c3c7cf);
   border-radius: 16rpx;
   display: flex;
   align-items: center;
@@ -52,6 +52,7 @@
   text-align: center;
   border-radius: 44rpx;
   background: var(--primary);
+  background-image: linear-gradient(var(--btn-shade, transparent), var(--btn-shade, transparent));
   color: #ffffff;
   font-size: 30rpx;
 }
@@ -63,5 +64,5 @@
 .reject {
   margin-top: 6rpx;
   font-size: 22rpx;
-  color: #e5484d;
+  color: var(--danger-text, #e5484d);
 }

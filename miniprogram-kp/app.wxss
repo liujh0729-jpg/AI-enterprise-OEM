@@ -5,17 +5,65 @@
  */
 page {
   --primary: #3370ff;
-  --bg: #f5f6f8;
-  --card: #ffffff;
-  --text: #1f2329;
-  --muted: #8a8f99;
-  --line: #eaecef;
+  --bg-page: #f5f6f8;
+  --bg-card: #ffffff;
+  --bg-input: #fbfbfc;
+  --bg-subtle: #f2f3f5;
+  --bg-sunken: #f7f8fa;
+  --bg-placeholder: #e7e9ee;
+  --text-primary: #1f2329;
+  --text-secondary: #4e5561;
+  --text-muted: #6b7280;
+  --text-tertiary: #8a8f99;
+  --text-placeholder: #b6bac2;
+  --text-disabled: #c4c8cf;
+  --border: #eaecef;
+  --brand-soft: rgba(51, 112, 255, 0.1);
+  --brand-bg: #eef3ff;
   --vip: #f19e38;
-  background: var(--bg);
-  color: var(--text);
+  --vip-soft: rgba(241, 158, 56, 0.14);
+  --danger: #e5484d;
+  --danger-soft: rgba(229, 72, 77, 0.1);
+  --success: #0f9d58;
+  --success-soft: #e8f7ef;
+  --shadow-card: 0 2rpx 12rpx rgba(31, 35, 41, 0.04);
+  --shadow-pop: 0 4rpx 16rpx rgba(31, 35, 41, 0.08);
+  --mask: rgba(0, 0, 0, 0.45);
+  background: var(--bg-page, #f5f6f8);
+  color: var(--text-primary, #1f2329);
   font-size: 28rpx;
   font-family: -apple-system, BlinkMacSystemFont, "PingFang SC",
     "Helvetica Neue", sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  page {
+    /* --primary 由运行时 config.themeColor 注入，浅色默认值保留以免覆盖站点主题 */
+    --bg-page: #111318;
+    --bg-card: #1b1e25;
+    --bg-input: #232731;
+    --bg-subtle: #252a33;
+    --bg-sunken: #1f242d;
+    --bg-placeholder: #2c313b;
+    --text-primary: #e7e9ec;
+    --text-secondary: #b3bac6;
+    --text-muted: #8f96a3;
+    --text-tertiary: #8f96a3;
+    --text-placeholder: #6f7684;
+    --text-disabled: #5d6470;
+    --border: #2c313b;
+    --brand-soft: rgba(91, 140, 255, 0.16);
+    --brand-bg: rgba(91, 140, 255, 0.16);
+    --vip: #f5a623;
+    --vip-soft: rgba(241, 158, 56, 0.2);
+    --danger: #ff6b6b;
+    --danger-soft: rgba(255, 107, 107, 0.16);
+    --success: #34c77b;
+    --success-soft: rgba(52, 199, 123, 0.16);
+    --shadow-card: 0 2rpx 12rpx rgba(0, 0, 0, 0.3);
+    --shadow-pop: 0 4rpx 16rpx rgba(0, 0, 0, 0.45);
+    --mask: rgba(0, 0, 0, 0.6);
+  }
 }
 
 .page {
@@ -25,11 +73,11 @@ page {
 }
 
 .card {
-  background: var(--card);
+  background: var(--bg-card, #ffffff);
   border-radius: 16rpx;
   padding: 24rpx;
   margin-bottom: 24rpx;
-  box-shadow: 0 2rpx 12rpx rgba(31, 35, 41, 0.04);
+  box-shadow: var(--shadow-card, 0 2rpx 12rpx rgba(31, 35, 41, 0.04));
   box-sizing: border-box;
 }
 
@@ -54,7 +102,7 @@ page {
 }
 
 .muted {
-  color: var(--muted);
+  color: var(--text-muted, #6b7280);
   font-size: 24rpx;
 }
 
@@ -77,21 +125,23 @@ page {
   border-radius: 999rpx;
   font-size: 22rpx;
   line-height: 34rpx;
-  background: #f2f3f5;
-  color: var(--muted);
+  background: var(--bg-subtle, #f2f3f5);
+  color: var(--text-muted, #6b7280);
 }
 
 .tag-vip {
-  background: rgba(241, 158, 56, 0.14);
-  color: var(--vip);
+  background: var(--vip-soft, rgba(241, 158, 56, 0.14));
+  color: var(--vip, #f19e38);
 }
 
 .tag-points {
-  background: rgba(245, 63, 63, 0.1);
-  color: #f53f3f;
+  background: var(--danger-soft, rgba(229, 72, 77, 0.1));
+  color: var(--danger, #e5484d);
 }
 
-.btn {
+.btn,
+.btn-primary,
+.button-primary {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -104,8 +154,8 @@ page {
 }
 
 .btn-plain {
-  background: #f2f3f5;
-  color: var(--text);
+  background: var(--bg-subtle, #f2f3f5);
+  color: var(--text-primary, #1f2329);
 }
 
 .btn[disabled] {
@@ -113,7 +163,7 @@ page {
 }
 
 .arrow {
-  color: var(--muted);
+  color: var(--text-muted, #6b7280);
   font-size: 32rpx;
   margin-left: 8rpx;
 }
@@ -121,23 +171,23 @@ page {
 .empty {
   padding: 120rpx 24rpx;
   text-align: center;
-  color: var(--muted);
+  color: var(--text-muted, #6b7280);
   font-size: 26rpx;
   line-height: 40rpx;
 }
 
 .divider {
   height: 1rpx;
-  background: var(--line);
+  background: var(--border, #eaecef);
   margin: 20rpx 0;
 }
 
 .input {
   height: 80rpx;
   padding: 0 20rpx;
-  border: 1rpx solid var(--line);
+  border: 1rpx solid var(--border, #eaecef);
   border-radius: 12rpx;
-  background: #fbfbfc;
+  background: var(--bg-input, #fbfbfc);
   font-size: 28rpx;
   box-sizing: border-box;
   width: 100%;
@@ -148,7 +198,7 @@ page {
   align-items: center;
   justify-content: space-between;
   padding: 26rpx 0;
-  border-bottom: 1rpx solid var(--line);
+  border-bottom: 1rpx solid var(--border, #eaecef);
 }
 
 .cell:last-child {
@@ -161,6 +211,6 @@ page {
 
 /* 封面缺图时不留空白洞：用灰底占位，避免整页看起来像坏了 */
 .cover {
-  background: #eef0f3;
+  background: var(--bg-placeholder, #eef0f3);
   overflow: hidden;
 }

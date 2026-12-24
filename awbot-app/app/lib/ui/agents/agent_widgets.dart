@@ -89,14 +89,16 @@ class _LetterAvatar extends StatelessWidget {
           color: fill,
           shape: CircleBorder(side: ring == null ? BorderSide.none : BorderSide(color: ring!, width: 2)),
         ),
-        child: Text(
-          text,
-          textScaler: TextScaler.noScaling,
-          style: theme.textTheme.titleMedium?.copyWith(
-            fontSize: size * 0.42,
-            height: 1,
-            fontWeight: FontWeight.w600,
-            color: theme.colorScheme.onSurfaceVariant,
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            text,
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontSize: size * 0.42,
+              height: 1,
+              fontWeight: FontWeight.w600,
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
           ),
         ),
       ),

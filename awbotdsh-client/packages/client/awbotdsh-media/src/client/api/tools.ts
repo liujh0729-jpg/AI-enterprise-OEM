@@ -159,6 +159,24 @@ export async function cancelTool(taskId: string): Promise<void> {
   }
 }
 
+/**
+ * 提示词助手：用随包的 prompt-master 规则优化草稿、生成反向词或适配平台语法。
+ * @param input - 动作、草稿与可选平台/风格。
+ * @returns 正向词与反向词。
+ */
+export async function assistToolPrompt(input: {
+  action: 'optimize' | 'negative' | 'adapt'
+  text: string
+  platform?: string
+  style?: string
+}): Promise<{ prompt: string; negative: string }> {
+  try {
+    return await postJson<{ prompt: string; negative: string }>(API_PATHS.tools.promptAssist, input)
+  } catch (error) {
+    throw toApiError(error)
+  }
+}
+
 /** {@link pollTool} 的配置。 */
 export interface PollToolOptions {
   /** 外部取消信号。 */

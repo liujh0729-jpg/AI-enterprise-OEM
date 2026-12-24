@@ -9,7 +9,7 @@
   },
   // Contract is the shared, framework-free model layer (ARCHITECTURE.md §5):
   // the browser SDK mirrors its DTOs directly instead of redeclaring them.
-  "include": ["src/client", "src/stage/domain", "src/contract", "src/css-modules.d.ts"],
+  "include": ["src/client", "src/stage/domain", "src/contract", "src/garment", "src/css-modules.d.ts"],
   "references": [
     {
       "path": "../awbotdsh-api-link/tsconfig.client.json"

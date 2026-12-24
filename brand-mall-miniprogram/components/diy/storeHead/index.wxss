@@ -1,6 +1,6 @@
 .diy-store-head {
   padding: 36rpx 24rpx;
-  background: linear-gradient(180deg, rgba(250, 53, 52, 0.08) 0%, #ffffff 100%);
+  background: linear-gradient(180deg, var(--brand-soft, rgba(250, 53, 52, 0.08)) 0%, var(--bg-card, #ffffff) 100%);
   box-sizing: border-box;
 }
 
@@ -13,7 +13,7 @@
   width: 104rpx;
   height: 104rpx;
   border-radius: 16rpx;
-  background: #f2f3f5;
+  background: var(--bg-subtle, #f2f3f5);
   margin-right: 20rpx;
   flex-shrink: 0;
 }
@@ -26,12 +26,12 @@
 .name {
   font-size: 32rpx;
   font-weight: 600;
-  color: #1f1f1f;
+  color: var(--text-primary, #1f1f1f);
 }
 
 .slogan {
   font-size: 24rpx;
-  color: #7b8089;
+  color: var(--text-muted, #7b8089);
   margin-top: 6rpx;
 }
 
@@ -40,7 +40,7 @@
   align-items: center;
   margin-top: 20rpx;
   font-size: 24rpx;
-  color: #5c626b;
+  color: var(--text-secondary, #5c626b);
 }
 
 .phone-icon {
@@ -49,7 +49,7 @@
   height: 34rpx;
   line-height: 34rpx;
   border-radius: 8rpx;
-  background: rgba(250, 53, 52, 0.1);
-  color: #fa3534;
+  background: var(--brand-soft, rgba(250, 53, 52, 0.1));
+  color: var(--brand, #fa3534);
   font-size: 20rpx;
 }

@@ -58,7 +58,10 @@ Page({
     api
       .staffReviewPrescription({ id, approved, reason: reason || "" })
       .then(() => {
-        wx.showToast({ title: approved ? "已通过" : "已驳回" });
+        wx.showToast({
+          title: approved ? "已通过" : "已驳回",
+          icon: approved ? "success" : "none",
+        });
         this.load();
       })
       .catch((error) => staff.handleError(error, "复核失败"));

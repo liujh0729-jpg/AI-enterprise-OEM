@@ -1,6 +1,6 @@
 .cart-link {
   margin-left: 20rpx;
-  color: #1a73e8;
+  color: var(--brand-text, #1a73e8);
   font-size: 26rpx;
   white-space: nowrap;
 }
@@ -29,7 +29,7 @@
   width: 100%;
   height: 320rpx;
   border-radius: 12rpx;
-  background: #f0f1f5;
+  background: var(--bg-subtle, #f0f1f5);
 }
 
 .goods-body {
@@ -48,7 +48,7 @@
 
 .goods-sub {
   margin-top: 4rpx;
-  color: #8a8f99;
+  color: var(--text-tertiary, #8a8f99);
   font-size: 22rpx;
   overflow: hidden;
   white-space: nowrap;
@@ -65,7 +65,7 @@
 
 .origin {
   margin-left: 8rpx;
-  color: #a6abb3;
+  color: var(--text-placeholder, #a6abb3);
   font-size: 20rpx;
   text-decoration: line-through;
 }
@@ -73,6 +73,6 @@
 .list-tip {
   padding: 24rpx;
   text-align: center;
-  color: #8a8f99;
+  color: var(--text-tertiary, #8a8f99);
   font-size: 24rpx;
 }

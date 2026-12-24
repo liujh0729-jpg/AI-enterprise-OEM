@@ -406,12 +406,6 @@
     {
       "path": "./packages/client/awbotdsh-api-link/tsconfig.host.json"
     },
-    {
-      "path": "./packages/client/awbotdsh-local-compute/tsconfig.client.json"
-    },
-    {
-      "path": "./packages/client/awbotdsh-local-compute/tsconfig.host.json"
-    },
     { "path": "./packages/client/ui-action-cards" },
     { "path": "./packages/client/ui-creation-recommendations" },
     { "path": "./packages/experimental/client-ui-connectors/tsconfig.client.json" },

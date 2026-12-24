@@ -331,18 +331,20 @@
     var assetId = attr(button, 'data-id')
     if (!id || !assetId || state.removingId) return
     var name = attr(button, 'data-name') || assetId
-    if (typeof window.confirm === 'function' && !window.confirm(DP.t('node.whiteModel.confirmDelete', { name: name }))) return
-    state.removingId = assetId
-    state.error = ''
-    render()
-    DP.api('/white-model/remove', { projectId: id, id: assetId }).then(function () {
-      state.removingId = ''
-      DP.setMessage('ok', DP.t('node.whiteModel.removeDone'))
-      return load(true)
-    }).catch(function (error) {
-      state.removingId = ''
-      state.error = error && error.message ? error.message : String(error)
+    DP.confirm(DP.t('node.whiteModel.confirmDelete', { name: name }), { confirmLabel: DP.t('action.delete') }).then(function (yes) {
+      if (!yes) return
+      state.removingId = assetId
+      state.error = ''
       render()
+      DP.api('/white-model/remove', { projectId: id, id: assetId }).then(function () {
+        state.removingId = ''
+        DP.setMessage('ok', DP.t('node.whiteModel.removeDone'))
+        return load(true)
+      }).catch(function (error) {
+        state.removingId = ''
+        state.error = error && error.message ? error.message : String(error)
+        render()
+      })
     })
   }
 

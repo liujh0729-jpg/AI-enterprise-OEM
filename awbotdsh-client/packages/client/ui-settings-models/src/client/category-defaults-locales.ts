@@ -27,6 +27,7 @@ export const en = {
   kindRepair: 'Storyboard repair',
   kindEmbedding: 'Embedding',
   kindEnhance: 'Super resolution',
+  kindThreeD: '3D model',
 }
 
 /** Chinese strings. */
@@ -52,6 +53,7 @@ export const zh: typeof en = {
   kindRepair: '分镜修复',
   kindEmbedding: '向量',
   kindEnhance: '超清',
+  kindThreeD: '3D 模型',
 }
 
 /** Key-set type of the category-defaults dictionary. */

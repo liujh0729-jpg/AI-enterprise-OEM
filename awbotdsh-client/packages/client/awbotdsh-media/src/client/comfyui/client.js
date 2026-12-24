@@ -2,7 +2,7 @@ import React from 'react';
 import { ImageLightbox } from '@deepseek-ai/dsh-client-ui-primitives';
 // ComfyUI 控制面唯一出口：路径、一次性 ticket、SSE 与媒体读取都在 ./api.js 收口。
 import { comfyApi, isComfyMediaUrl, openComfyTaskStream, readComfyMedia, requestComfyTicket } from './api.js';
-// 工作流市场（「创作」入口）：与状态页同页签切换。
+// 工作流市场（ComfyUI 卡片上的「工作流市场」入口）：与状态页同页签切换。
 import { MarketView } from './market-view.js';
 const h = React.createElement;
 const { useState, useEffect, useRef, useSyncExternalStore } = React;
@@ -220,6 +220,7 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
   "在本地算力中设置 ComfyUI": "Set up ComfyUI under Shared compute",
   "创作": "Create",
   "浏览并下载工作流市场的内容": "Browse and download workflows from the market",
+  "工作流市场": "Workflow market",
   "在 AWBotDSH 自带浏览器中打开 ComfyUI，可改节点、预览并让 AI 操作": "Open ComfyUI in AWBotDSH's bundled browser to edit nodes, preview results and let AI operate the workflow",
   "ComfyUI 在 AWBotDSH 自带浏览器中打开，本页只做状态、记录与设置。": "ComfyUI opens in AWBotDSH's bundled browser; this page keeps status, records and settings only."
 };
@@ -817,6 +818,15 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
     useTranslations();
     const { tab } = useTabInfo();
     const clientId = useRef(crypto.randomUUID());
+    // 从 ComfyUI 卡片点「工作流市场」时，右侧栏以 params.view=market 打开本页签：直接切到市场视图。
+    const nav = tab?.navigation;
+    const navView = nav?.params && typeof nav.params === 'object' ? nav.params.view : undefined;
+    const appliedNav = useRef(0);
+    useEffect(() => {
+      if (!nav || nav.revision === appliedNav.current) return;
+      appliedNav.current = nav.revision;
+      if (navView === 'market') setView('market');
+    }, [nav, navView]);
     const [connection, setConnection] = useState(null);
     const [url, setUrl] = useState('http://127.0.0.1:8188');
     const [error, setError] = useState('');
@@ -851,7 +861,7 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
         // 「创作」在最左边：打开工作流市场（Comfy Cloud 创意社区），与状态页同页签切换。
         h('button', { type: 'button', className: 'dsh-comfy-create', 'aria-pressed': view === 'market',
           onClick: () => setView(current => current === 'market' ? 'comfy' : 'market'),
-          title: t('浏览并下载工作流市场的内容') }, t('创作')),
+          title: t('浏览并下载工作流市场的内容') }, t('工作流市场')),
         h('span', { className: 'dsh-comfy-state', role: 'status' },
           h('i', { className: 'dsh-comfy-dot' + (!mcpEnabled ? ' off' : ready ? ' ready' : '') }), statusLabel),
         // 共享算力的 ComfyUI 由共享算力插件托管：设置与安装都在那边。
@@ -871,7 +881,7 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
           ...[['history', '改动历史'], ['gallery', '图片库']].map(([id, label]) => actionButton(label, { key: id,
             disabled: !connection || !sessionId, 'aria-expanded': drawer === id, 'aria-controls': 'comfy-' + id + '-' + clientId.current,
             onClick: () => setDrawer(current => current === id ? null : id) })))),
-      view === 'market' ? h(MarketView, { onBack: () => setView('comfy') }) : null);
+      view === 'market' ? h(MarketView, { onBack: () => setView('comfy'), token: connection?.token || '' }) : null);
   }
   function comfyOpenError(code, message) {
     const error = new Error(message || code);
@@ -1018,6 +1028,7 @@ const { useState, useEffect, useRef, useSyncExternalStore } = React;
       }) }, Body)));
   }
 export const name = ID;
+export const TAB_KIND = ID;
 export const inject = { slots: true, sidebarRight: true, sidebarRightTabs: true, uiConversation: true, locale: true,
   conversation: false, sessions: false };
 export { apply };

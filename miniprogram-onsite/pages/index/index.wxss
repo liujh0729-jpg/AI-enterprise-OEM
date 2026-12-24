@@ -26,7 +26,7 @@
   border-radius: 16rpx;
   margin-right: 24rpx;
   flex-shrink: 0;
-  background: #f0f2f5;
+  background: var(--bg-subtle, #f0f2f5);
 }
 
 .shop-main {
@@ -42,7 +42,7 @@
 .shop-phone {
   margin-top: 12rpx;
   font-size: 26rpx;
-  color: #3370ff;
+  color: var(--brand, #3370ff);
 }
 
 .quick {
@@ -52,12 +52,12 @@
 
 .quick-item {
   flex: 1;
-  background: #fff;
+  background: var(--bg-card, #fff);
   border-radius: 16rpx;
   padding: 24rpx;
   margin-right: 16rpx;
   text-align: center;
-  box-shadow: 0 2rpx 12rpx rgba(31, 35, 41, 0.04);
+  box-shadow: 0 2rpx 12rpx var(--shadow, rgba(31, 35, 41, 0.04));
 }
 
 .quick-item:last-child {
@@ -82,7 +82,7 @@
 }
 
 .link {
-  color: #3370ff;
+  color: var(--brand, #3370ff);
 }
 
 .section-note {
@@ -100,7 +100,7 @@
   border-radius: 12rpx;
   margin-right: 20rpx;
   flex-shrink: 0;
-  background: #f0f2f5;
+  background: var(--bg-subtle, #f0f2f5);
 }
 
 .svc-main {
@@ -133,8 +133,8 @@
 
 .tag {
   font-size: 22rpx;
-  color: #3370ff;
-  background: #eef3ff;
+  color: var(--brand, #3370ff);
+  background: var(--brand-soft, #eef3ff);
   border-radius: 8rpx;
   padding: 4rpx 10rpx;
   margin: 0 10rpx 8rpx 0;
@@ -147,7 +147,7 @@
 }
 
 .price {
-  color: #f5413d;
+  color: var(--danger, #e5484d);
   font-size: 32rpx;
   font-weight: 600;
   margin-right: 16rpx;
@@ -156,7 +156,7 @@
 .price-unit {
   font-size: 22rpx;
   font-weight: 400;
-  color: #8a8f99;
+  color: var(--text-muted, #8a8f99);
 }
 
 .svc-foot .muted {
@@ -177,16 +177,16 @@
   width: 160rpx;
   margin-right: 20rpx;
   padding: 20rpx 8rpx;
-  background: #fff;
+  background: var(--bg-card, #fff);
   border-radius: 16rpx;
-  box-shadow: 0 2rpx 12rpx rgba(31, 35, 41, 0.04);
+  box-shadow: 0 2rpx 12rpx var(--shadow, rgba(31, 35, 41, 0.04));
 }
 
 .staff-avatar {
   width: 96rpx;
   height: 96rpx;
   border-radius: 50%;
-  background: #f0f2f5;
+  background: var(--bg-subtle, #f0f2f5);
 }
 
 .staff-placeholder {
@@ -194,7 +194,7 @@
   align-items: center;
   justify-content: center;
   font-size: 22rpx;
-  color: #8a8f99;
+  color: var(--text-muted, #8a8f99);
 }
 
 .staff-name {
@@ -230,7 +230,7 @@
   height: 160rpx;
   margin-left: 20rpx;
   flex-shrink: 0;
-  background: #f0f2f5;
+  background: var(--bg-subtle, #f0f2f5);
 }
 
 .article {
@@ -238,7 +238,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 18rpx 0;
-  border-bottom: 1rpx solid #f2f3f5;
+  border-bottom: 1rpx solid var(--divider, #f2f3f5);
 }
 
 .article:last-child {

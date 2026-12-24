@@ -21,6 +21,7 @@ import '../../tavern/tavern_provider.dart';
 import '../../tavern/tavern_session_usage.dart';
 import '../common/app_dialog.dart';
 import '../common/app_sheet.dart';
+import '../common/brief_notice.dart';
 import '../settings/settings_widgets.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
@@ -204,7 +205,7 @@ Future<TavernCharacter?> importSampleTavernCard(BuildContext context, WidgetRef 
     final character = await ref
         .read(tavernProvider)
         .importCard(data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes), fileName: 'sample_innkeeper.json');
-    messenger.showSnackBar(SnackBar(content: Text(l10n.tavernImported(character.name))));
+    messenger.showBriefNotice(l10n.tavernImported(character.name));
     return character;
   } on Object {
     messenger.showSnackBar(SnackBar(content: Text(l10n.tavernImportFailed)));
@@ -381,7 +382,7 @@ Future<TavernCharacter?> importTavernCardFromLink(BuildContext context, WidgetRe
   }
   try {
     final character = await tavern.importCard(bytes, fileName: name);
-    messenger.showSnackBar(SnackBar(content: Text(l10n.tavernImported(character.name))));
+    messenger.showBriefNotice(l10n.tavernImported(character.name));
     return character;
   } on TavernImportError catch (e) {
     messenger.showSnackBar(SnackBar(content: Text(e.isLorebook ? l10n.tavernImportLorebook : l10n.tavernImportFailed)));

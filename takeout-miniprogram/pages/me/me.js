@@ -8,6 +8,7 @@ Page({
     profile: null,
     points: [],
     shop: null,
+    error: "",
   },
 
   onShow() {
@@ -20,7 +21,7 @@ Page({
   },
 
   load() {
-    this.setData({ loading: true });
+    this.setData({ loading: true, error: "" });
     auth
       .ensureLogin()
       .then(() => Promise.all([api.profile(), api.points(1)]))
@@ -28,12 +29,21 @@ Page({
         this.setData({
           loading: false,
           logged: true,
+          error: "",
           profile: results[0] || null,
           points: (results[1] || []).slice(0, 5),
         });
       })
-      .catch(() => {
-        this.setData({ loading: false, logged: false, profile: null, points: [] });
+      .catch((error) => {
+        // 401 才是未登录/登录失效；网络或服务端异常只提示原因并可重试，不伪装成未登录。
+        if (error && error.code === 401) {
+          this.setData({ loading: false, logged: false, error: "", profile: null, points: [] });
+          return;
+        }
+        this.setData({
+          loading: false,
+          error: (error && error.message) || "加载失败，请检查网络后重试",
+        });
       });
   },
 

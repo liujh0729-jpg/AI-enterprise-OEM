@@ -83,7 +83,7 @@ Page({
           .cancelOrder(this.orderId)
           .then(() => {
             this.setData({ busy: false });
-            wx.showToast({ title: "已取消", icon: "success" });
+            wx.showToast({ title: "已取消", icon: "none" });
             this.load();
           })
           .catch((error) => {

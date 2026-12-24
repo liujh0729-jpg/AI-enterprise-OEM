@@ -10,8 +10,8 @@
   height: 56rpx;
   line-height: 56rpx;
   border-radius: 28rpx;
-  background: #eef3ff;
-  color: #1a73e8;
+  background: var(--brand-soft, #eef3ff);
+  color: var(--brand-text, #1a73e8);
   font-size: 24rpx;
 }
 
@@ -32,8 +32,8 @@
 .tag {
   padding: 4rpx 12rpx;
   border-radius: 8rpx;
-  background: #eef3ff;
-  color: #2b5bd7;
+  background: var(--brand-soft, #eef3ff);
+  color: var(--brand-emphasis, #2b5bd7);
   font-size: 22rpx;
 }
 
@@ -42,7 +42,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 16rpx 0;
-  border-bottom: 1rpx solid #f0f1f5;
+  border-bottom: 1rpx solid var(--border-subtle, #f0f1f5);
 }
 
 .metric:last-child {
@@ -60,5 +60,5 @@
 }
 
 .metric-value.abnormal {
-  color: #f5413d;
+  color: var(--danger-text, #e5484d);
 }

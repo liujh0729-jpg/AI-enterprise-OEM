@@ -11,7 +11,8 @@ import { createProjectFromTemplate, listTemplates } from './templates.ts'
 import { gitDiffStat, gitInit as gitInitOf, gitStatus as gitStatusOf } from './git.ts'
 import { createWorktree, listWorktrees, removeWorktree, type WorktreeCreateResult, type WorktreeListResult, type WorktreeOptions, type WorktreeRemoveResult } from './worktrees.ts'
 import { androidKey as androidKeyDevice, androidLogcat, androidLook, androidOpen, androidScroll as androidScrollDevice, androidTap as androidTapDevice, androidType as androidTypeDevice, ensureAndroidSerial } from './android.ts'
-import { lookWechatDevtools, openWechatDevtools } from './wechat.ts'
+import { lookWechatDevtools, openWechatDevtools, WxAutomation } from './wechat.ts'
+import { runProbePlan, type ProbePlanItem, type ProbeReport } from './wechat-probe.ts'
 import { bootIosDevice, keyIos, lookIos, openIosApp, scrollIos, tapIos, typeIos } from './ios.ts'
 import type {
   CodeArtifact,
@@ -29,6 +30,7 @@ import type {
 } from './types.ts'
 import { findSkill, parsePlanMarkdown, skillSummaries, type SuperpowersSkill } from './superpowers.ts'
 import { assertSafeRepoUrl, shellQuote } from './shell-quote.ts'
+import { CodeSelfHealService } from './self-heal.ts'
 import {
   buildReversePrompt,
   normalizeReverseMode,
@@ -95,10 +97,12 @@ export interface CodeServiceOptions {
   env?: CodeEnvProvider
   store?: CodeStore
   reverse?: ReverseMcpService
+  selfHeal?: CodeSelfHealService
 }
 
 export class CodeService {
   readonly reverse: ReverseMcpService
+  readonly selfHeal: CodeSelfHealService
   private readonly store: CodeStore
   private readonly executor: CodeExecutor | undefined
   private readonly env: CodeEnvProvider | undefined
@@ -111,6 +115,7 @@ export class CodeService {
     this.executor = options.executor
     this.env = options.env
     this.reverse = options.reverse ?? new ReverseMcpService()
+    this.selfHeal = options.selfHeal ?? new CodeSelfHealService({ code: this })
   }
 
   async init (): Promise<void> {
@@ -848,6 +853,24 @@ export class CodeService {
       ...(page ? { page } : {}),
     })
     return { ...result, project }
+  }
+
+  /**
+   * 运行时探测：在已打开的开发者工具里注入 wx.request 探针，按计划导航、触发并捕获真实响应。
+   * 依赖 wechatOpen 已经开好自动化端口。
+   * @param projectId - 小程序工程。
+   * @param plan - 探测计划（原子能力 → 目标页 → 触发步骤）。
+   */
+  async wechatProbe (projectId: number, plan: ProbePlanItem[]): Promise<ProbeReport & { outputPath: string }> {
+    const project = this.store.getProject(projectId)
+    if (!project.devtoolsPort) throw new Error('还没有在微信开发者工具里打开这个工程；先运行 daily_code_wechat(open)')
+    if (!Array.isArray(plan) || !plan.length) throw new Error('探测计划为空：每条能力需要 api_name 与 target_page')
+    const conn = await WxAutomation.connect(project.devtoolsPort)
+    try {
+      return await runProbePlan(conn, plan, project.path)
+    } finally {
+      conn.close()
+    }
   }
 
   async androidLook (

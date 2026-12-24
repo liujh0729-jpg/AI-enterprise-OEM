@@ -9,6 +9,7 @@ import { videoHealthExecutor } from './impl/video-health.js'
 import { beatCutExecutor } from './impl/beat-cut.js'
 import { commentStickerExecutor } from './impl/comment-sticker.js'
 import { highlightClipExecutor } from './impl/highlight-clip.js'
+import { brandingExecutor } from './impl/branding.js'
 import { dynamicCaptionsExecutor } from './impl/dynamic-captions.js'
 import { channelShortVideoExecutor } from './impl/channel-short-video.js'
 import { explainerVideoExecutor } from './impl/explainer-video.js'
@@ -28,6 +29,24 @@ import { imageDescribeExecutor } from './impl/image-describe.js'
 import { imageProductShotExecutor } from './impl/image-product-shot.js'
 import { imageIdPhotoExecutor } from './impl/image-id-photo.js'
 import { imageSketchToImageExecutor } from './impl/image-sketch-to-image.js'
+import { imageWatermarkBatchExecutor } from './impl/image-watermark-batch.js'
+import { imageSliceExecutor } from './impl/image-slice.js'
+import { imageCollageExecutor } from './impl/image-collage.js'
+import { imageExpressionExecutor } from './impl/image-expression.js'
+import { imageWatermarkStampExecutor } from './impl/image-watermark-stamp.js'
+import { imageTextTranslateExecutor } from './impl/image-text-translate.js'
+import { imageAskExecutor } from './impl/image-ask.js'
+import { imageCompareExecutor } from './impl/image-compare.js'
+import { posterExecutor } from './impl/poster.js'
+import { shortVideoPlanExecutor } from './impl/short-video-plan.js'
+import { charSheetExecutor } from './impl/char-sheet.js'
+import { novelStoryboardExecutor } from './impl/novel-storyboard.js'
+import { novelEvaluateExecutor } from './impl/novel-evaluate.js'
+import { editWorkbenchExecutor } from './impl/edit-workbench.js'
+import { colorMotionPresetExecutor } from './impl/color-motion-preset.js'
+import { publishReviewExecutor } from './impl/publish-review.js'
+import { pixelateExecutor } from './impl/pixelate.js'
+import { depthStackExecutor } from './impl/depth-stack.js'
 import { imageRestoreExecutor } from './impl/image-restore.js'
 import { imageSmartEraseExecutor } from './impl/smart-erase.js'
 import { imageWatermarkExecutor } from './impl/image-watermark.js'
@@ -70,6 +89,24 @@ export const EXECUTORS: Partial<Record<ToolKind, ToolExecutor>> = {
   'image-product-shot': imageProductShotExecutor,
   'image-id-photo': imageIdPhotoExecutor,
   'image-sketch-to-image': imageSketchToImageExecutor,
+  'image-watermark-batch': imageWatermarkBatchExecutor,
+  'image-slice': imageSliceExecutor,
+  'image-collage': imageCollageExecutor,
+  'image-expression': imageExpressionExecutor,
+  'image-watermark-stamp': imageWatermarkStampExecutor,
+  'image-text-translate': imageTextTranslateExecutor,
+  'image-ask': imageAskExecutor,
+  'image-compare': imageCompareExecutor,
+  poster: posterExecutor,
+  'short-video-plan': shortVideoPlanExecutor,
+  'char-sheet': charSheetExecutor,
+  'novel-storyboard': novelStoryboardExecutor,
+  'novel-evaluate': novelEvaluateExecutor,
+  'edit-workbench': editWorkbenchExecutor,
+  'color-motion-preset': colorMotionPresetExecutor,
+  'publish-review': publishReviewExecutor,
+  pixelate: pixelateExecutor,
+  'depth-stack': depthStackExecutor,
   'oral-script': oralScriptExecutor,
   'media-copywrite': mediaCopywriteExecutor,
   'image-watermark': imageWatermarkExecutor,
@@ -105,5 +142,6 @@ export const EXECUTORS: Partial<Record<ToolKind, ToolExecutor>> = {
   'beat-cut': beatCutExecutor,
   'comment-sticker': commentStickerExecutor,
   'highlight-clip': highlightClipExecutor,
+  'branding': brandingExecutor,
   'audio-enhance': audioEnhanceExecutor,
 }

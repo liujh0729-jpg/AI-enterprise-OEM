@@ -308,7 +308,10 @@ export function parseServerImport(raw: string, hintName = ''): ParsedServer[] {
     const entries: Array<[string, JsonObject]> = isObject(block.mcpServers)
       ? Object.entries(block.mcpServers).filter((pair): pair is [string, JsonObject] => isObject(pair[1]))
       : isObject(parsed)
-        ? Object.entries(parsed).filter((pair): pair is [string, JsonObject] => isObject(pair[1]) && (pair[1].command !== undefined || pair[1].url !== undefined))
+        ? Object.entries(parsed).filter(
+          (pair): pair is [string, JsonObject] =>
+            isObject(pair[1]) && (pair[1].command !== undefined || pair[1].url !== undefined),
+        )
         : []
     if (entries.length === 0) throw new Error('JSON 里没有可识别的服务器条目 (no server entries found)')
     return entries.map(([name, entry]) => fromEntry(name, entry))
@@ -618,7 +621,8 @@ export function registerMcpTools(ctx: Context): void {
             lines.push(`- ${name}：已存在，跳过（overwrite=true 可覆盖）`)
             continue
           }
-          const entry = entryFromInput({ ...item.input, name, ...(enabledOverride === undefined ? {} : { enabled: enabledOverride }) }, exists ? state.servers[name] ?? {} : {})
+          const input = { ...item.input, name, ...(enabledOverride === undefined ? {} : { enabled: enabledOverride }) }
+          const entry = entryFromInput(input, exists ? state.servers[name] ?? {} : {})
           ops.push({ op: 'set', path: ['servers', name], value: entry })
           lines.push(`- ${name}：${exists ? '已覆盖' : '已新增'}（${strOf(entry.transport)}，${entry.enabled === false ? 'disabled' : 'enabled'}）`)
           for (const warning of item.warnings) lines.push(`  ! ${warning}`)

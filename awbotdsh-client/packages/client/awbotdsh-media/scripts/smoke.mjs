@@ -229,6 +229,69 @@ assert.ok(project.characters.length >= 1)
 assert.ok(project.scenes.length >= 1)
 assert.ok(exported.files.includes('README.md'))
 
+// 3D 服装设计（内置引擎）：不依赖外部 Style3D / UE，也不依赖外部模型或网络。
+const garmentEnv = await call('creation_garment', { action: 'env' })
+assert.equal(garmentEnv.engineReady, true, '内置版型引擎应始终就绪')
+assert.equal(garmentEnv.ready, true, '3D 服装设计内置引擎应始终就绪')
+const garmentTemplates = await call('creation_garment', { action: 'templates' })
+assert.equal(garmentTemplates.templates.length, 5, '应有 5 套内置版型模板')
+assert.deepEqual(
+  garmentTemplates.templates.map(template => template.id).sort(),
+  ['dress', 'shirt', 'skirt', 'tee', 'trousers'],
+)
+const garment = (await call('creation_garment', {
+  action: 'create',
+  projectId: '雨夜铜钱',
+  title: '冒烟款式',
+  templateId: 'dress',
+})).garment
+assert.ok(garment.id, '新建款式应返回 id')
+assert.equal(garment.projectId, '雨夜铜钱')
+assert.ok(garment.pieces.length >= 1, '新建款式应自带可直接试衣的版片')
+assert.ok(garment.sewings.length >= 1, '新建款式应自带缝合线')
+const simulated = await call('creation_garment', {
+  action: 'simulate',
+  projectId: '雨夜铜钱',
+  garmentId: garment.id,
+  frames: 10,
+})
+assert.equal(simulated.ok, true, '宿主端 PBD 布料模拟应成功')
+assert.equal(simulated.frames, 10)
+assert.ok(simulated.pieces >= 1)
+assert.ok(simulated.vertices > 0)
+const exportedGlb = await call('creation_garment', {
+  action: 'export',
+  projectId: '雨夜铜钱',
+  garmentId: garment.id,
+  format: 'glb',
+})
+assert.equal(exportedGlb.format, 'glb')
+assert.ok(exportedGlb.file, '导出 GLB 应返回文件路径')
+assert.ok(exportedGlb.url.startsWith('/drama-media/'), '导出 GLB 应返回预览地址')
+assert.ok(exportedGlb.bytes > 0, '导出的 GLB 应非空')
+const exportedDxf = await call('creation_garment', {
+  action: 'export',
+  projectId: '雨夜铜钱',
+  garmentId: garment.id,
+  format: 'dxf',
+})
+assert.equal(exportedDxf.format, 'dxf')
+assert.ok(exportedDxf.file)
+assert.ok(exportedDxf.url.startsWith('/drama-media/'))
+// 图片生成 3D 未配置 3D 模型时不发起外部调用，返回 ok=false 与可操作错误。
+const catalog3d = await call('creation_garment', { action: 'catalog3d' })
+assert.ok(Array.isArray(catalog3d.options), 'catalog3d 应返回模型选项列表')
+if (catalog3d.defaultModel === undefined) {
+  const missing3d = await call('creation_garment', {
+    action: 'generate3d',
+    projectId: '雨夜铜钱',
+    garmentId: garment.id,
+    imageBase64: 'data:image/png;base64,iVBORw0KGgo=',
+  })
+  assert.equal(missing3d.ok, false, '未配置 3D 模型时 generate3d 应返回 ok=false')
+  assert.ok(missing3d.error.includes('设置 → 模型'), '未配置 3D 模型时应提示去「设置 → 模型」：' + missing3d.error)
+}
+
 const { createServer } = await import('node:http')
 const server = createServer((req, res) => {
   const url = new URL(req.url || '/', 'http://localhost')

@@ -8,7 +8,7 @@
   width: 108rpx;
   height: 108rpx;
   border-radius: 24rpx;
-  background: #eef0f3;
+  background: var(--bg-placeholder, #eef0f3);
   flex: none;
 }
 
@@ -27,7 +27,7 @@
 .search-bar {
   display: flex;
   align-items: center;
-  background: #ffffff;
+  background: var(--bg-card, #ffffff);
   border-radius: 44rpx;
   padding: 8rpx 12rpx 8rpx 28rpx;
   margin-bottom: 20rpx;

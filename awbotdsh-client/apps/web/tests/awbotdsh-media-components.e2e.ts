@@ -31,7 +31,7 @@ const NODE_IDS = ['upload', 'style', 'screenplay', 'script', 'storyboard', 'imag
 const NODE_TITLES = ['小说/素材', '风格', '剧本', '分镜', '分镜板', '图片', '视频', '配音', '合成']
 const MODEL_TABS = ['图片', '视频', '音频', '音乐', '文本', '视觉理解', '分镜修复', '向量（Embedding）', '超清', '其它']
 
-const HOME_CARDS = ['AI图像创作', '音视频工具', '影视画布', 'AI 剪映自动化', '3D 导演台', 'ComfyUI']
+const HOME_CARDS = ['AI图像创作', '音视频工具', '影视画布', 'AI 剪映自动化', '3D', 'ComfyUI', '3D 服装设计']
 
 interface PanelState {
   currentId: string
@@ -190,12 +190,12 @@ describe.skipIf(!available)('web e2e: 创作插件逐组件验收', () => {
     await page.getByRole('menuitem', { name: '设置', exact: true }).click()
   }
 
-  it('首页展示图像与音视频、自媒体运营两个板块的 9 个入口卡片', async () => {
+  it('首页展示图像与音视频、专业服务两个板块的 7 个入口卡片', async () => {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, locale: ZH_BROWSER_LOCALE })
     const tripwire = watchConsole(page)
     try {
       await openPanel(page, '/drama')
-      // 两个板块：图像与音视频 6 张，自媒体运营 3 张（营销面板聚合入口）。
+      // 两个板块：图像与音视频 6 张，专业服务 1 张（3D 服装设计）。
       expect(await page.locator('#app .feature-card').count()).toBe(HOME_CARDS.length)
       const titles = await page.locator('#app .feature-card h3').allTextContents()
       expect(titles).toEqual(HOME_CARDS)
@@ -348,7 +348,7 @@ describe.skipIf(!available)('web e2e: 创作插件逐组件验收', () => {
     }
   }, 90_000)
 
-  it('3D 导演台：画布平铺、四块面板透明浮层，可旋转缩放并选中对象', async () => {
+  it('3D：画布平铺、四块面板透明浮层，可旋转缩放并选中对象', async () => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, locale: ZH_BROWSER_LOCALE })
     const tripwire = watchConsole(page)
     try {
@@ -362,16 +362,16 @@ describe.skipIf(!available)('web e2e: 创作插件逐组件验收', () => {
       await frame.locator('.feature-card:has([data-act="open-pro3d"])')
         .getByRole('button', { name: '打开', exact: true })
         .click()
-      await frame.getByRole('button', { name: '打开 3D 导演台', exact: true }).waitFor({ timeout: 15_000 })
+      await frame.getByRole('button', { name: '打开 3D 编辑器', exact: true }).waitFor({ timeout: 15_000 })
       // 白模与预演页签和导入区已移除。
       expect(await frame.getByText('白模与预演', { exact: true }).count()).toBe(0)
       expect(await frame.locator('[data-act="pro3d-import"]').count()).toBe(0)
       const select = frame.locator('[data-pro3d-project]')
       if (await select.count() > 0) await select.selectOption('stage-e2e')
-      await frame.getByRole('button', { name: '打开 3D 导演台', exact: true }).click()
+      await frame.getByRole('button', { name: '打开 3D 编辑器', exact: true }).click()
 
-      await page.getByRole('button', { name: '新建导演台', exact: true }).waitFor({ timeout: 30_000 })
-      await page.getByRole('button', { name: '新建导演台', exact: true }).click()
+      await page.getByRole('button', { name: '新建 3D', exact: true }).waitFor({ timeout: 30_000 })
+      await page.getByRole('button', { name: '新建 3D', exact: true }).click()
       await page.getByRole('button', { name: '导入模型', exact: true }).waitFor({ timeout: 30_000 })
       await page.locator('[class*="stage-workspace"]').waitFor({ timeout: 15_000 })
 

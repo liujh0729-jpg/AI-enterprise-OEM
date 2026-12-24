@@ -126,9 +126,11 @@
       setStatus('node.noteEmpty', '', '')
       return
     }
-    if (typeof window.confirm === 'function' && !window.confirm(DP.t('node.noteConfirmClear'))) return
-    trackSave(store(''))
-    setStatus('node.noteCleared', '', '')
+    DP.confirm(DP.t('node.noteConfirmClear'), { confirmLabel: DP.t('action.clear') }).then(function (yes) {
+      if (!yes) return
+      trackSave(store(''))
+      setStatus('node.noteCleared', '', '')
+    })
   }
 
   function doInsert() {

@@ -133,7 +133,7 @@ Page({
         api
           .cancelRefund(self.data.refundId)
           .then(() => {
-            wx.showToast({ title: "已撤销", icon: "success" });
+            wx.showToast({ title: "已撤销", icon: "none" });
             self.setData({ cancelling: false });
             self.load();
           })

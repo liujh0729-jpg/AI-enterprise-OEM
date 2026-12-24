@@ -9,9 +9,9 @@ export {
   type AxisDragStart, type GizmoAxis, type GizmoMode, type GizmoSpace, type Ray, type TransformStart,
 } from './gizmo.ts'
 export {
-  aabbCenter, aabbOf, aabbRadius, focus, frontView, localView, orbit, orbitFromPosition, orbitPosition,
-  pan, topView, viewDirection, zoom,
-  type Aabb, type OrbitState, type StandardView,
+  DEFAULT_ORBIT_VIEW, VIEWPORT_LAYOUTS, VIEW_PRESETS, aabbCenter, aabbOf, aabbRadius, focus, frontView, initialViewFor,
+  layoutViews, localView, orbit, orbitFromPosition, orbitPosition, pan, resetViewState, topView, viewDirection, zoom, zoomStep,
+  type Aabb, type OrbitState, type StandardView, type ViewportLayoutId,
 } from './navigation.ts'
 export {
   AXIS_COLORS, SAFE_AREA, aspectOf, axisTicks, fitFrame, framePercent, frameRect, gridPlan,

@@ -10,7 +10,7 @@
 | `access` | access | 2 | `access.md` |
 | `accounting` | accounting | 53 | `accounting.md` |
 | `acquisition` | AI 获客 | 44 | `acquisition.md` |
-| `admin` | 平台管理后台 | 193 | `admin.md` |
+| `admin` | 平台管理后台 | 194 | `admin.md` |
 | `agent` | 智能体记忆 | 5 | `agent.md` |
 | `agent-dispatch` | agent-dispatch | 4 | `agent-dispatch.md` |
 | `agents` | agents | 10 | `agents.md` |
@@ -32,6 +32,7 @@
 | `capabilities` | 能力开通 | 4 | `capabilities.md` |
 | `card-shop` | card-shop | 46 | `card-shop.md` |
 | `circle` | circle | 45 | `circle.md` |
+| `client-errors` | 客户端报错 | 1 | `client-errors.md` |
 | `collab` | 协作底座 | 16 | `collab.md` |
 | `community` | 创意社区 | 18 | `community.md` |
 | `connections` | 达人建联 | 10 | `connections.md` |

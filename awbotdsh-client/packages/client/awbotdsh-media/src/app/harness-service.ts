@@ -17,6 +17,9 @@ import {
 } from '../harness/adapters/obs.js'
 import { finiteNumber, insideRoot, jsonObject, nonEmptyString, oneOf } from '../harness/validate.js'
 import { HarnessError } from '../harness/output.js'
+import { join, relative, sep } from 'node:path'
+import { runReversePipeline } from '../reverse/pipeline.js'
+import { buildOverviewSheet, buildShotSheets } from '../reverse/pictures.js'
 
 /** `obs-edit` 支持的操作（工具与路由共用的唯一枚举）。 */
 export const OBS_EDIT_ACTIONS = [
@@ -69,6 +72,34 @@ export const harnessParams = { finiteNumber, jsonObject, nonEmptyString, oneOf, 
 const MAX_COLLECTIONS = 100
 const MAX_SCENES = 60
 const MAX_SOURCES = 120
+
+/** 一次参考视频分析的结果（面板显示用）。 */
+export interface AnalyzeResult {
+  readonly evidenceDir: string
+  readonly duration: number
+  readonly width: number
+  readonly height: number
+  readonly fps: number
+  readonly shotCount: number
+  readonly averageShotSec: number
+  readonly medianShotSec: number
+  readonly loudnessLufs: number | null
+  readonly tempoBpm: number | null
+  readonly summary: string
+  /** 生成的可看印样（相对证据目录）。 */
+  readonly sheets: readonly string[]
+  /** 印样所在的子目录（相对项目目录，供界面拼 /drama-media 地址）。 */
+  readonly sheetsDir?: string
+}
+
+/** 分析选项：证据目录根与要生成的内容。 */
+export interface AnalyzeOptions {
+  /** 证据目录的父目录（通常是项目目录）；每次分析新建一个子目录。 */
+  readonly workspace: string
+  /** 是否生成接触印样与概览图（有 ffmpeg 时）。默认 true。 */
+  readonly sheets?: boolean
+  readonly signal?: AbortSignal
+}
 
 /** 一次编辑的结果。 */
 export interface ObsEditResult {
@@ -152,9 +183,49 @@ function sourceRowOf (source: SourceSummary): SourceRow {
 
 export class HarnessService {
   private readonly collectionsDir: string | undefined
+  private readonly comfyOrigin: string
+  private readonly comfyTransport: ((url: string, init?: RequestInit) => Promise<Response>) | undefined
 
-  constructor (options: { readonly collectionsDir?: string } = {}) {
+  constructor (options: { readonly collectionsDir?: string; readonly comfyuiOrigin?: string; readonly comfyuiTransport?: (url: string, init?: RequestInit) => Promise<Response> } = {}) {
     this.collectionsDir = options.collectionsDir
+    // 本机 ComfyUI 默认地址；用户可在创作设置里改端口时由入口传入。
+    this.comfyOrigin = (options.comfyuiOrigin ?? 'http://127.0.0.1:8188').replace(/\/+$/, '')
+    this.comfyTransport = options.comfyuiTransport
+  }
+
+  /**
+   * 运行中的 ComfyUI 概况：服务状态、队列与最近的产物。
+   * @returns 状态摘要；服务没起时 available=false 并给出原因，而不是抛错。
+   */
+  async comfyuiStatus (): Promise<{ available: boolean; origin: string; detail?: string; running?: number; pending?: number; recent?: Array<{ promptId: string; files: number }> }> {
+    const transport = this.comfyTransport ?? ((url: string, init?: RequestInit) => fetch(url, init))
+    const call = async (path: string): Promise<unknown> => {
+      const response = await transport(this.comfyOrigin + path, { signal: AbortSignal.timeout(8_000) })
+      if (!response.ok) throw new Error(`HTTP ${String(response.status)}`)
+      return await response.json()
+    }
+    try {
+      const stats = await call('/system_stats') as { system?: { comfyui_version?: string; python_version?: string } }
+      const queue = await call('/queue') as { queue_running?: unknown[]; queue_pending?: unknown[] }
+      let recent: Array<{ promptId: string; files: number }> = []
+      try {
+        const history = await call('/history') as Record<string, { outputs?: Record<string, { images?: unknown[]; gifs?: unknown[]; videos?: unknown[] }> }>
+        recent = Object.entries(history).slice(-5).reverse().map(([promptId, entry]) => ({
+          promptId,
+          files: Object.values(entry.outputs ?? {}).reduce((count, node) => count + (node.images?.length ?? 0) + (node.gifs?.length ?? 0) + (node.videos?.length ?? 0), 0),
+        }))
+      } catch { /* 历史不可用时只报告状态 */ }
+      return {
+        available: true,
+        origin: this.comfyOrigin,
+        ...stats.system?.comfyui_version === undefined ? {} : { detail: `ComfyUI ${stats.system.comfyui_version} · Python ${stats.system.python_version ?? ''}` },
+        running: queue.queue_running?.length ?? 0,
+        pending: queue.queue_pending?.length ?? 0,
+        recent,
+      }
+    } catch {
+      return { available: false, origin: this.comfyOrigin }
+    }
   }
 
   /** OBS 场景集合目录（可注入，便于测试）。 */
@@ -248,5 +319,51 @@ export class HarnessService {
     void after
     await session.save()
     return { saved: true, description: `${input.action} 已保存到 ${input.collection}` }
+  }
+
+  /**
+   * 分析一段参考视频：走完整测量流水线，生成证据目录，并在有 ffmpeg 时生成可看的印样。
+   * @param mediaFile - 视频绝对路径（调用方已校验存在且在允许范围内）。
+   * @param options - 证据目录父目录、是否生成印样与取消信号。
+   * @returns 面板需要的数字摘要与印样清单。
+   */
+  async analyzeVideo (mediaFile: string, options: AnalyzeOptions): Promise<AnalyzeResult> {
+    // 每次分析一个新目录：证据绝不覆盖（manifest 写入用 wx 模式）。
+    const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+$/, '').replace('T', '-')
+    const evidenceDir = join(options.workspace, 'reverse-evidence', `ref-${stamp}`)
+    const pipeline = await runReversePipeline({
+      file: mediaFile,
+      evidenceDir,
+      ...options.signal === undefined ? {} : { signal: options.signal },
+    })
+    const sheets: string[] = []
+    if (options.sheets !== false) {
+      // 印样是“看图确认”的必需品；失败不丢数字结果，只少图。
+      try {
+        const shotSheets = await buildShotSheets(mediaFile, pipeline.measure.shots, pipeline.evidence.sheetsDir, options.signal === undefined ? {} : { signal: options.signal })
+        const overview = await buildOverviewSheet(mediaFile, pipeline.facts.duration, pipeline.evidence.sheetsDir, options.signal === undefined ? {} : { signal: options.signal })
+        sheets.push(
+          ...shotSheets.files.map(file => relative(evidenceDir, file)),
+          ...overview.files.map(file => relative(evidenceDir, file)),
+        )
+      } catch {
+        // ffmpeg 不可用：只返回数字。
+      }
+    }
+    return {
+      evidenceDir,
+      duration: pipeline.facts.duration,
+      width: pipeline.facts.width,
+      height: pipeline.facts.height,
+      fps: pipeline.facts.fps,
+      shotCount: pipeline.measure.shots.length,
+      averageShotSec: pipeline.summary.averageShotSec,
+      medianShotSec: pipeline.summary.medianShotSec,
+      loudnessLufs: pipeline.audio?.lufs ?? null,
+      tempoBpm: pipeline.audio?.tempo ?? null,
+      summary: `节奏 ${pipeline.summary.averageShotSec.toFixed(2)}s/镜（平均），中位 ${pipeline.summary.medianShotSec.toFixed(2)}s`,
+      sheets,
+      ...sheets.length === 0 ? {} : { sheetsDir: relative(options.workspace, pipeline.evidence.sheetsDir).split(sep).join('/') },
+    }
   }
 }

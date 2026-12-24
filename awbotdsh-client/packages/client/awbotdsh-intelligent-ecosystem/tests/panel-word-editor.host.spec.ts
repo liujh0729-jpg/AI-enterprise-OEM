@@ -98,6 +98,7 @@ interface Kit {
   formatTime: (value: unknown) => string
   render: () => void
   showModal: (title: string, body: unknown, actions?: unknown[] | null, wide?: boolean) => { close: () => void }
+  askAiAgent?: (input: { kind: string; title?: string; prompt: string; what?: string; id?: number }) => boolean
 }
 
 /** createBlank 的返回体：空文档 + A4 页边距。 */
@@ -146,7 +147,9 @@ const table: Kit['table'] = (columns, rows, emptyText) => {
 }
 
 /** 装载 locales + word-editor，用手工 kit 跑 install，并把列表页挂到 #app。 */
-async function boot (): Promise<{ calls: Call[]; gets: Call[]; modals: Array<{ title: unknown; body: unknown }> }> {
+async function boot (
+  extras: Partial<Kit> = {},
+): Promise<{ calls: Call[]; gets: Call[]; modals: Array<{ title: unknown; body: unknown }> }> {
   const dir = panelDir()
   runScript(await readFile(join(dir, 'locales.ts'), 'utf8'))
   runScript(await readFile(join(dir, 'word-editor.ts'), 'utf8'))
@@ -196,6 +199,7 @@ async function boot (): Promise<{ calls: Call[]; gets: Call[]; modals: Array<{ t
     formatTime: () => '',
     render,
     showModal,
+    ...extras,
   }
 
   const installed = window as unknown as { AwbotdshInsightWordEditor: { install: (kit: Kit) => EditorHandle } }
@@ -318,6 +322,28 @@ describe('word editor panel', () => {
     expect(document.querySelector('.wrd-format-switch')).not.toBeNull()
   })
 
+  it('labels the AI ribbon button "AI" and hands the document to the host agent', async () => {
+    const askAiAgent = vi.fn((_input: { kind: string; title?: string; prompt: string; what?: string; id?: number }) => true)
+    const { calls } = await boot({ askAiAgent })
+    await createBlankDoc(calls)
+
+    const aiTab = [...document.querySelectorAll<HTMLElement>('.wrd-ribbon-tab')].find(node => node.textContent === 'AI')
+    if (!aiTab) throw new Error('AI ribbon tab missing')
+    aiTab.click()
+
+    const aiButton = [...document.querySelectorAll<HTMLElement>('.wrd-ribbon-btn')].find(node => node.textContent === 'AI')
+    if (!aiButton) throw new Error('AI ribbon button missing')
+    aiButton.click()
+    await flush()
+
+    expect(askAiAgent).toHaveBeenCalledOnce()
+    const input = askAiAgent.mock.calls[0]?.[0]
+    expect(input).toMatchObject({ kind: 'daily-word', what: 'word', id: 1 })
+    expect(input?.prompt).toContain('未命名')
+    // 宿主接住了就不再打开页内 AI 侧栏。
+    expect(document.querySelector('.wrd-side')).toBeNull()
+  })
+
   it('offers the full theme and style catalogs when the AI assistant is toggled on', async () => {
     const { calls } = await boot()
     await createBlankDoc(calls)
@@ -342,6 +368,38 @@ describe('word editor panel', () => {
       select ? [...select.options].map(node => node.textContent) : []
     expect(labels(theme)).toContain('摸鱼绿 · 教程、测评、清单、工具盘点')
     expect(labels(style)).toContain('卡兹克风 · AI/科技深度长文、亲测体验')
+  })
+
+  it('opens the writer toolbox and runs a text-cleanup action from the side panel', async () => {
+    const { calls } = await boot()
+    await createBlankDoc(calls)
+
+    const aiTab = [...document.querySelectorAll<HTMLElement>('.wrd-ribbon-tab')].find(node => node.textContent === 'AI')
+    if (!aiTab) throw new Error('AI ribbon tab missing')
+    aiTab.click()
+    const toggle = [...document.querySelectorAll<HTMLElement>('.wrd-ribbon-btn')].find(node => node.title === 'AI 助手')
+    if (!toggle) throw new Error('AI assistant toggle missing')
+    toggle.click()
+
+    const writerTab = [...document.querySelectorAll<HTMLElement>('.wrd-side-tab')].find(node => node.textContent === '写作')
+    if (!writerTab) throw new Error('writer side tab missing')
+    writerTab.click()
+    expect(document.querySelector('.wrd-side')?.textContent).toContain('摘要、清洗、要点')
+
+    const area = document.querySelector<HTMLTextAreaElement>('.wrd-side textarea')
+    if (!area) throw new Error('writer textarea missing')
+    area.value = '这 是  需要清洗的文本。'
+    area.dispatchEvent(new Event('input'))
+
+    const action = document.querySelector<HTMLSelectElement>('.wrd-side select')
+    if (!action) throw new Error('writer action select missing')
+    action.value = 'cleanup'
+    action.dispatchEvent(new Event('change'))
+    const run = [...document.querySelectorAll<HTMLElement>('.wrd-side .btn')].find(node => node.textContent === '运行')
+    if (!run) throw new Error('writer run button missing')
+    run.click()
+    await new Promise(resolve => setTimeout(resolve, 30))
+    expect(calls.some(call => call.action === 'daily/word/text-cleanup' && (call.body as any)?.text === '这 是  需要清洗的文本。')).toBe(true)
   })
 
   it('switches the ribbon to Markdown tools without dropping the document title', async () => {

@@ -152,6 +152,40 @@ describe('全局分类模型默认可读来源', () => {
     expect(creationDefaultOf(own, 'vision')).toBe('deepseek-vl')
     expect(creationDefaultOf(own, 'enhance')).toBe('ap-super-res-4k')
   })
+
+  it('3D 模型（threeD）的分类默认可继承，创作字段 model3dModel 读取并优先', async () => {
+    // 平台默认不覆盖 threeD：空设置时 global 为空且不可继承。
+    const empty = hostModelDefaults(fakeContext({ platformDefaults: { threeD: 'platform-3d' } }))
+    expect(empty.threeD).toEqual({ model: '', provider: '', value: '', source: '', inheritable: false })
+    expect(creationDefaultOf(settingsWith({}), 'threeD')).toBe('')
+
+    // 分类模型默认（设置 → 模型 → 3D 模型）进入全局层。
+    const ctx = fakeContext({
+      models: { host: [{ id: 'hy3d-2.1' }, { id: 'tripo-v2' }] },
+      modelDefaults: { threeD: { provider: '', model: 'hy3d-2.1' } },
+    })
+    const inherited = hostModelDefaults(ctx)
+    expect(inherited.threeD).toEqual({
+      model: 'hy3d-2.1',
+      provider: '',
+      value: 'hy3d-2.1',
+      source: 'model-defaults',
+      inheritable: true,
+    })
+    expect(globalDefaultOf(ctx, 'threeD')).toBe('hy3d-2.1')
+
+    // 创作设置 model3dModel 覆盖全局默认。
+    expect(creationDefaultOf(settingsWith({ model3dModel: ' tripo-v2 ' }), 'threeD')).toBe('tripo-v2')
+    expect(modelChoiceOf(settingsWith({ model3dModel: 'tripo-v2' }), 'threeD', '', 'hy3d-2.1')).toEqual({ model: 'tripo-v2', source: 'creation' })
+    expect(modelChoiceOf(settingsWith({}), 'threeD', '', 'hy3d-2.1')).toEqual({ model: 'hy3d-2.1', source: 'global' })
+    expect(modelChoiceOf(settingsWith({}), 'threeD', '', '')).toBeUndefined()
+
+    // 工具页预选：分类默认会预选，创作默认优先于它。
+    const toolboxInherited = await toolboxModels(ctx, settingsWith({}))
+    expect(toolboxInherited.defaults.threeD).toBe('hy3d-2.1')
+    const toolboxOwn = await toolboxModels(ctx, settingsWith({ model3dModel: 'tripo-v2' }))
+    expect(toolboxOwn.defaults.threeD).toBe('tripo-v2')
+  })
 })
 
 describe('工具模型预选的两层优先级', () => {

@@ -22,6 +22,8 @@ import { PhoneBindingCard } from './account/phone-binding.js'
 import { TaskBoardPanel } from './tasks/task-board.js'
 import { ApiLinkCard } from './settings/card.js'
 import { FeedbackSettingsAction } from './settings/feedback.js'
+import { ErrorFixPrompt, ErrorReportSettingsAction } from './settings/error-report.js'
+import { autoReportIssue, flushAutoReported, installErrorCapture, issueStore } from './error-capture.js'
 import { AppSettings, createAppCardsSource } from './settings/app-settings.js'
 import { BrandMark, BrandName, createLinkBrandSource } from './account/brand.js'
 import { createMessageCenterSource } from './inbox/message-center-source.js'
@@ -29,8 +31,10 @@ import { LinkAccountRow } from './account/account-row.js'
 import { en, NS, zh, type LinkKey } from './locales.js'
 import { Welcome } from './account/welcome.js'
 import { openSendToPhoneDialog } from './account/send-to-phone-dialog.js'
+import { ConfirmDialog } from './support/confirm-dialog.tsx'
 import * as aiSurface from './ai-surface/index.ts'
 import * as browser from './browser/index.ts'
+import * as localCompute from './local-compute/index.ts'
 
 export const inject = ['slots', 'locale', 'uiWorkspace']
 
@@ -129,6 +133,7 @@ function Panel({ t }: { t: TranslateLink }): ReturnType<typeof h> {
   /** 提示语气：成功与失败各自上色，不看文案内容。 */
   const [good, setGood] = useState(false)
   const [missing, setMissing] = useState<Record<string, string>>({})
+  const [confirmSignOut, setConfirmSignOut] = useState(false)
 
   const load = async (): Promise<void> => {
     try {
@@ -229,7 +234,11 @@ function Panel({ t }: { t: TranslateLink }): ReturnType<typeof h> {
   const currentPaired = Boolean(status?.paired)
   const signedIn = Boolean(status?.loggedIn) || currentPaired
   const signOut = (): void => {
-    if (!window.confirm(t('account.panel.signOutConfirm'))) return
+    if (busy) return
+    setConfirmSignOut(true)
+  }
+  const confirmSignOutNow = (): void => {
+    setConfirmSignOut(false)
     void run('logout', {}, () => t('account.panel.signedOut'))
   }
 
@@ -315,7 +324,17 @@ function Panel({ t }: { t: TranslateLink }): ReturnType<typeof h> {
           ? h('button', { style: danger, disabled: !!busy, onClick: signOut }, busy === 'logout' ? t('account.panel.signingOut') : t('account.panel.signOut'))
           : null)),
     // 账户页下方：手机与主机（B↔C），与上面的平台↔主机（R_AB）各自独立成卡。
-    h(PhoneBindingCard, { t }))
+    h(PhoneBindingCard, { t }),
+    h(ConfirmDialog, {
+      open: confirmSignOut,
+      title: t('account.panel.signOutConfirmTitle'),
+      description: t('account.panel.signOutConfirm'),
+      confirmLabel: t('account.panel.signOut'),
+      cancelLabel: t('confirm.cancel'),
+      closeLabel: t('confirm.close'),
+      onConfirm: confirmSignOutNow,
+      onCancel: () => { setConfirmSignOut(false) },
+    }))
 }
 
 export function apply(ctx: Context): void {
@@ -324,6 +343,8 @@ export function apply(ctx: Context): void {
   ctx.plugin({ name: 'awbotdsh-api-link:ai-surface', inject: aiSurface.inject, apply: aiSurface.apply })
   // 浏览器设置卡片（原独立插件）：作为子插件挂载，保留原槽位 id 与文案命名空间。
   ctx.plugin({ name: 'awbotdsh-api-link:browser', inject: browser.inject, apply: browser.apply })
+  // 本地算力卡片与侧栏入口（原独立插件）：等 aiSurface / shortcuts 就绪后注册，保留原槽位与文案命名空间。
+  ctx.plugin({ name: 'awbotdsh-api-link:local-compute', inject: localCompute.inject, apply: localCompute.apply })
   // “+” → 指令：客户端命令可以精确显示中文标签；host 命令名只允许小写 ASCII。
   ctx.inject(['commandUi'], (scope: Context) => {
     const command = scope.get('commandUi') as CommandUiLike
@@ -437,5 +458,38 @@ export function apply(ctx: Context): void {
     ctx.slots.register({
       name: 'settings.action', id: 'awbotdsh-feedback', order: 1, locale: NS,
     }, FeedbackSettingsAction),
+  )
+  // 错误汇报：设置页右上角，提建议小灯泡旁边。
+  ctx.slots.inject('settings.action', () =>
+    ctx.slots.register({
+      name: 'settings.action', id: 'awbotdsh-error-report', order: 0, locale: NS,
+    }, ErrorReportSettingsAction),
+  )
+  // 客户端错误捕获：监听全局错误、未处理的 Promise 拒绝与 console.error；
+  // 捕获到即推入列表并由客户端自动上报（未绑定时由宿主排队，绑定后自动补发），不需要用户点提交。
+  ctx.effect(() => {
+    const dispose = installErrorCapture({
+      onIssue: (issue) => {
+        try {
+          issueStore.push(issue)
+        } catch {
+          // 存储异常不能影响错误处理链。
+        }
+        void autoReportIssue(issue)
+      },
+    })
+    // 设备完成绑定/登录变化后，重试之前因未绑定或网络失败而暂存的自动上报。
+    const onLinkChanged = (): void => { void flushAutoReported() }
+    window.addEventListener('awbotdsh-link-changed', onLinkChanged)
+    return () => {
+      window.removeEventListener('awbotdsh-link-changed', onLinkChanged)
+      dispose()
+    }
+  }, 'awbotdsh-api-link: error capture')
+  // 发现新错误时弹出「是否要修复？」提示。
+  ctx.slots.inject('shell.overlay', () =>
+    ctx.slots.register({
+      name: 'shell.overlay', id: 'awbotdsh-error-fix-prompt', order: 60, locale: NS,
+    }, ErrorFixPrompt),
   )
 }

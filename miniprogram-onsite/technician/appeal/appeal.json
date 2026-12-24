@@ -1,7 +1,7 @@
 {
   "navigationBarTitleText": "差评申诉",
   "enablePullDownRefresh": true,
-  "backgroundTextStyle": "dark",
+  "backgroundTextStyle": "@bgTxtStyle",
   "onReachBottomDistance": 80,
   "usingComponents": {}
 }

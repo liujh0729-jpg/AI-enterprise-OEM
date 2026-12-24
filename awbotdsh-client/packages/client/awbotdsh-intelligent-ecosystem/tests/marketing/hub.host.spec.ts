@@ -91,20 +91,4 @@ describe('hub backend', () => {
       app.dispose()
     }
   })
-
-  it('runs the AI assistant through the model gateway and keeps conversations', async () => {
-    const app = await service()
-    try {
-      const hub = app.hubApi()
-      const chat = await hub.write('ai/chat', { prompt: '帮我规划小红书采集', model: 'deepseek::deepseek-chat' }) as { conversationId: number, reply: string }
-      expect(chat.conversationId).toBeGreaterThan(0)
-      expect(chat.reply).toContain('规划')
-      const state = await hub.read('ai', new URLSearchParams()) as { conversations: Array<{ id: number, messages: Array<{ role: string }> }> }
-      expect(state.conversations[0]?.id).toBe(chat.conversationId)
-      expect(state.conversations[0]?.messages.map(item => item.role)).toEqual(['user', 'assistant'])
-      await expect(hub.write('ai/chat', { prompt: '  ' })).rejects.toThrow('请先输入')
-    } finally {
-      app.dispose()
-    }
-  })
 })

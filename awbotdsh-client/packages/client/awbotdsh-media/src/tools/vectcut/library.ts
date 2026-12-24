@@ -20,12 +20,14 @@ export interface DraftSummary {
   readonly createdAt: string
   readonly updatedAt: string
   readonly hasProject: boolean
+  /** 草稿目录（含素材）的总字节数，供首页显示「1.2M」。 */
+  readonly sizeBytes: number
   /** 体检发现的问题：空轨、越界片段、素材文件缺失等；空数组表示没有发现。 */
   readonly issues: string[]
 }
 
 export interface DraftActionInput {
-  readonly action: 'rename' | 'duplicate' | 'delete' | 'install' | 'import' | 'reveal'
+  readonly action: 'rename' | 'duplicate' | 'delete' | 'install' | 'import' | 'reveal' | 'trash' | 'restore' | 'purge'
   readonly id?: string
   readonly name?: string
   readonly sourceDir?: string
@@ -40,11 +42,101 @@ export interface DraftActionResult {
   readonly installed?: InstalledDraft
 }
 
+/** 最近删除里的一份草稿：原目录名、草稿名与移入时间。 */
+export interface TrashedDraft {
+  readonly id: string
+  readonly name: string
+  readonly deletedAt: string
+}
+
 const COVER_NAMES = ['draft_cover.jpg', 'draft_cover.png', 'cover.jpg', 'cover.png'] as const
 const CONTENT_NAMES = ['draft_content.json', 'draft_info.json'] as const
+const TRASH_DIR = '.trash'
+const TRASH_INDEX = 'index.json'
 
 export function draftsRoot(): string {
   return join(rootDir(), 'drafts')
+}
+
+function trashRoot(): string {
+  return join(draftsRoot(), TRASH_DIR)
+}
+
+async function readTrashIndex(): Promise<TrashedDraft[]> {
+  const raw = await readJson(join(trashRoot(), TRASH_INDEX))
+  const rows = raw !== null && Array.isArray(raw.entries) ? raw.entries : []
+  return rows.map((entry) => {
+    const row = object(entry)
+    const id = text(row.id)
+    if (id === '') return null
+    return { id, name: text(row.name) || id, deletedAt: text(row.deletedAt) }
+  }).filter((row): row is TrashedDraft => row !== null)
+}
+
+async function writeTrashIndex(entries: TrashedDraft[]): Promise<void> {
+  await mkdir(trashRoot(), { recursive: true })
+  await writeFile(join(trashRoot(), TRASH_INDEX), JSON.stringify({ entries }, null, 2), 'utf8')
+}
+
+/** 最近删除列表：真实读取回收目录，索引里已不存在的条目顺手丢掉。 */
+export async function listTrashedDrafts(): Promise<TrashedDraft[]> {
+  const entries = await readTrashIndex()
+  const alive: TrashedDraft[] = []
+  for (const entry of entries) {
+    if (existsSync(join(trashRoot(), safeId(entry.id)))) alive.push(entry)
+  }
+  if (alive.length !== entries.length) await writeTrashIndex(alive).catch(() => {})
+  return alive.sort((a, b) => b.deletedAt.localeCompare(a.deletedAt))
+}
+
+/** 软删除：把草稿目录移进 `drafts/.trash/` 并记下原始名称，可从最近删除恢复。 */
+export async function trashDraft(id: string): Promise<{ ok: true; id: string }> {
+  const safe = safeId(id)
+  const dir = draftDirOf(safe)
+  const summary = await summaryOf(dir, safe)
+  if (summary === null) throw new Error('草稿不存在')
+  await mkdir(trashRoot(), { recursive: true })
+  const target = join(trashRoot(), safe)
+  if (existsSync(target)) {
+    // 同名回收项还在：先让回收目录里的旧项腾位置，否则 rename 会失败。
+    const entries = (await readTrashIndex()).filter(entry => safeIdOrRaw(entry.id) !== safe)
+    await writeTrashIndex(entries)
+    await rm(target, { recursive: true, force: true })
+  }
+  const entries = (await readTrashIndex()).filter(entry => safeIdOrRaw(entry.id) !== safe)
+  await renamePath(dir, target)
+  entries.push({ id: safe, name: summary.name, deletedAt: new Date().toISOString() })
+  await writeTrashIndex(entries)
+  return { ok: true, id: safe }
+}
+
+/** 读取历史索引条目时容忍非法 id：返回 trim 后的原值供比较，避免一条坏记录让整个列表抛错。 */
+function safeIdOrRaw(id: unknown): string {
+  return typeof id === 'string' ? id.trim() : ''
+}
+
+/** 从最近删除恢复：移回 `drafts/` 原名目录。 */
+export async function restoreDraft(id: string): Promise<DraftSummary> {
+  const safe = safeId(id)
+  const source = join(trashRoot(), safe)
+  if (!existsSync(source)) throw new Error('最近删除里没有这份草稿')
+  const target = join(draftsRoot(), safe)
+  if (existsSync(target)) throw new Error(`草稿 ${safe} 已存在，无法恢复`)
+  await renamePath(source, target)
+  const entries = (await readTrashIndex()).filter(entry => safeIdOrRaw(entry.id) !== safe)
+  await writeTrashIndex(entries)
+  return inspectDraft(safe)
+}
+
+/** 彻底删除最近删除里的一份草稿，不可恢复。 */
+export async function purgeDraft(id: string): Promise<{ ok: true; id: string }> {
+  const safe = safeId(id)
+  const dir = join(trashRoot(), safe)
+  if (!existsSync(dir)) throw new Error('最近删除里没有这份草稿')
+  await rm(dir, { recursive: true, force: true })
+  const entries = (await readTrashIndex()).filter(entry => safeIdOrRaw(entry.id) !== safe)
+  await writeTrashIndex(entries)
+  return { ok: true, id: safe }
 }
 
 function text(value: unknown): string {
@@ -113,6 +205,21 @@ function draftIssues(content: JsonObject, durationUs: number): string[] {
   return issues.slice(0, 20)
 }
 
+/** 目录总字节数（递归，只读元数据）；用于首页展示草稿大小。 */
+async function directorySize(dir: string): Promise<number> {
+  let total = 0
+  const entries = await readdir(dir, { withFileTypes: true }).catch(() => [])
+  for (const entry of entries) {
+    const full = join(dir, entry.name)
+    if (entry.isDirectory()) total += await directorySize(full)
+    else {
+      const info = await stat(full).catch(() => null)
+      if (info !== null) total += info.size
+    }
+  }
+  return total
+}
+
 async function summaryOf(dir: string, dirName: string): Promise<DraftSummary | null> {
   const loaded = await contentOf(dir)
   if (loaded === null) return null
@@ -141,6 +248,7 @@ async function summaryOf(dir: string, dirName: string): Promise<DraftSummary | n
     createdAt: new Date(created > 0 ? created / 1000 : info.birthtimeMs).toISOString(),
     updatedAt: info.mtime.toISOString(),
     hasProject: existsSync(join(dir, 'project.json')),
+    sizeBytes: await directorySize(dir),
     issues: draftIssues(content, durationUs),
   }
 }
@@ -169,6 +277,12 @@ export function draftCoverFile(id: string): string {
   const dir = draftDirOf(id)
   for (const name of COVER_NAMES) {
     const file = join(dir, name)
+    if (existsSync(file)) return file
+  }
+  // 最近删除里的草稿仍保留缩略图：回收目录里找到也照常返回。
+  const trashed = join(trashRoot(), safeId(id))
+  for (const name of COVER_NAMES) {
+    const file = join(trashed, name)
     if (existsSync(file)) return file
   }
   throw new Error('草稿没有封面')
@@ -284,6 +398,16 @@ export async function runDraftAction(input: DraftActionInput): Promise<DraftActi
       return { ok: true, action: 'import', draft: await importDraft(input.sourceDir ?? '', input.name) }
     case 'reveal':
       return { ok: true, action: 'reveal', draft: await inspectDraft(input.id ?? '') }
+    case 'trash': {
+      await trashDraft(input.id ?? '')
+      return { ok: true, action: 'trash' }
+    }
+    case 'restore':
+      return { ok: true, action: 'restore', draft: await restoreDraft(input.id ?? '') }
+    case 'purge': {
+      await purgeDraft(input.id ?? '')
+      return { ok: true, action: 'purge' }
+    }
     default:
       throw new Error('不支持的草稿操作')
   }

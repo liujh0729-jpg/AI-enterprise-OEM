@@ -141,6 +141,39 @@ function serviceStub(): CreationService {
     exportStage: vi.fn(async () => ({ file: 'stage/render/a.mp4', url: '/drama-media/prj-a/stage/render/a.mp4', asset: { id: 'white-1' } })),
     importBlend: vi.fn(async () => ({ file: 'stage/models/a.glb', elapsedMs: 120 })),
     blenderStatus: vi.fn(async () => ({ available: true, version: '4.2' })),
+    garmentEnv: vi.fn(async () => ({
+      checkedAt: '2026-01-01T00:00:00.000Z',
+      engineReady: true,
+      viewportReady: true,
+      simulationReady: true,
+      detail: '',
+      ready: true,
+    })),
+    garmentTemplates: vi.fn(() => [{ id: 'dress', name: '连衣裙', nameEn: 'Dress', pieceCount: 4 }]),
+    model3dCatalog: vi.fn(async () => ({
+      defaultModel: { provider: 'dsh', model: 'hy3d-2.1' },
+      options: [{ id: 'dsh|hy3d-2.1', label: 'DSH / Hunyuan3D 2.1', provider: 'dsh', isDefault: true }],
+    })),
+    garmentGenerate3d: vi.fn(async () => ({
+      ok: true,
+      model: { provider: 'dsh', model: 'hy3d-2.1' },
+      artifact: { file: 'stage/models/img3d-1.glb', url: '/drama-media/prj-a/stage/models/img3d-1.glb', format: 'glb', bytes: 16 },
+      garment: { schemaVersion: 1, id: 'garment_1', projectId: 'prj-a', title: '图片生成款式', createdAt: 'now', updatedAt: 'now', pieces: [], sewings: [], fabrics: [], artifacts: [] },
+    })),
+    stageGenerate3d: vi.fn(async () => ({
+      ok: true,
+      model: { provider: 'dsh', model: 'hy3d-2.1' },
+      artifact: { file: 'stage/models/img3d-1.glb', url: '/drama-media/prj-a/stage/models/img3d-1.glb', format: 'glb', bytes: 16 },
+      stage: { id: 'stage_1', projectId: 'prj-a', title: '3D', shots: [] },
+      actor: { id: 'model-1', name: '模型', kind: 'model' },
+    })),
+    garmentList: vi.fn(async () => ({ garments: [{ id: 'garment_1', title: '连衣裙', updatedAt: 'now', artifactCount: 0, pieceCount: 4 }], broken: [] })),
+    garmentOf: vi.fn(async () => ({ schemaVersion: 1, id: 'garment_1', projectId: 'prj-a', title: '连衣裙', createdAt: 'now', updatedAt: 'now', pieces: [], sewings: [], fabrics: [], artifacts: [] })),
+    createGarment: vi.fn(async () => ({ schemaVersion: 1, id: 'garment_2', projectId: 'prj-a', title: '新建', createdAt: 'now', updatedAt: 'now', pieces: [], sewings: [], fabrics: [], artifacts: [] })),
+    saveGarment: vi.fn(async () => ({ schemaVersion: 1, id: 'garment_1', projectId: 'prj-a', title: '保存', createdAt: 'now', updatedAt: 'now', pieces: [], sewings: [], fabrics: [], artifacts: [] })),
+    deleteGarment: vi.fn(async () => ({ deleted: 'garment_1' })),
+    exportGarment: vi.fn(async () => ({ file: 'garment/garment_1/glb-1.glb', url: '/drama-media/prj-a/garment/garment_1/glb-1.glb', format: 'glb', source: '导出 GLB', createdAt: 'now' })),
+    simulateGarment: vi.fn(async () => ({ ok: true, frames: 60, pieces: 4, vertices: 960 })),
     listWhiteModels: vi.fn(async () => ({ projectId: 'prj-a', whiteModels: [{ id: 'white-1', name: '预演', file: 'white-model/a.mp4', createdAt: 'now' }] })),
     importWhiteModel: vi.fn(async () => ({ asset: { id: 'white-1', name: '预演', file: 'white-model/a.mp4', createdAt: 'now' }, duplicated: false })),
     removeWhiteModel: vi.fn(async () => ({ removed: { id: 'white-1', name: '预演', file: 'white-model/a.mp4', createdAt: 'now' } })),
@@ -201,6 +234,7 @@ describe('drama_* 工具 schema', () => {
     ['creation_job', ['action']],
     ['creation_library', ['action']],
     ['creation_stage', ['action']],
+    ['creation_garment', ['action']],
     ['creation_style', ['action', 'projectId']],
     ['creation_prompt_preset', ['action', 'projectId']],
     ['creation_beat', ['action', 'projectId']],
@@ -274,6 +308,24 @@ const EXECUTE: readonly ExecuteCase[] = [
   { case: 'creation_stage create 缺 projectId 报错', tool: 'creation_stage', args: { action: 'create' }, keys: [], rejects: /projectId/u },
   { case: 'creation_stage delete', tool: 'creation_stage', args: { action: 'delete', projectId: 'prj-a', stageId: 'stage_1', confirm: true }, keys: ['deleted'] },
   { case: 'creation_stage blender_status', tool: 'creation_stage', args: { action: 'blender_status' }, keys: ['available', 'version'] },
+  { case: 'creation_garment env', tool: 'creation_garment', args: { action: 'env' }, keys: ['checkedAt', 'engineReady', 'viewportReady', 'simulationReady', 'ready'] },
+  { case: 'creation_garment templates', tool: 'creation_garment', args: { action: 'templates' }, keys: ['templates'] },
+  { case: 'creation_garment catalog3d', tool: 'creation_garment', args: { action: 'catalog3d' }, keys: ['defaultModel', 'options'] },
+  { case: 'creation_garment generate3d', tool: 'creation_garment', args: { action: 'generate3d', projectId: 'prj-a', imageBase64: 'data:image/png;base64,AAAA' }, keys: ['ok', 'model', 'artifact', 'garment'] },
+  { case: 'creation_garment generate3d 缺 imageBase64 报错', tool: 'creation_garment', args: { action: 'generate3d', projectId: 'prj-a' }, keys: [], rejects: /imageBase64/u },
+  { case: 'creation_stage generate3d', tool: 'creation_stage', args: { action: 'generate3d', projectId: 'prj-a', stageId: 'stage_1', imageBase64: 'data:image/png;base64,AAAA' }, keys: ['ok', 'model', 'artifact', 'stage', 'actor'] },
+  { case: 'creation_stage generate3d 缺 stageId 报错', tool: 'creation_stage', args: { action: 'generate3d', projectId: 'prj-a', imageBase64: 'data:image/png;base64,AAAA' }, keys: [], rejects: /stageId/u },
+  { case: 'creation_stage generate3d 缺 imageBase64 报错', tool: 'creation_stage', args: { action: 'generate3d', projectId: 'prj-a', stageId: 'stage_1' }, keys: [], rejects: /imageBase64/u },
+  { case: 'creation_garment list', tool: 'creation_garment', args: { action: 'list', projectId: 'prj-a' }, keys: ['garments'] },
+  { case: 'creation_garment create', tool: 'creation_garment', args: { action: 'create', projectId: 'prj-a', title: '新建' }, keys: ['garment'] },
+  { case: 'creation_garment get', tool: 'creation_garment', args: { action: 'get', projectId: 'prj-a', garmentId: 'garment_1' }, keys: ['garment'] },
+  { case: 'creation_garment save', tool: 'creation_garment', args: { action: 'save', projectId: 'prj-a', document: { id: 'garment_1', projectId: 'prj-a', title: '保存' } }, keys: ['garment'] },
+  { case: 'creation_garment delete', tool: 'creation_garment', args: { action: 'delete', projectId: 'prj-a', garmentId: 'garment_1', confirm: true }, keys: ['deleted'] },
+  { case: 'creation_garment export', tool: 'creation_garment', args: { action: 'export', projectId: 'prj-a', garmentId: 'garment_1', format: 'glb' }, keys: ['file', 'url', 'format'] },
+  { case: 'creation_garment simulate', tool: 'creation_garment', args: { action: 'simulate', projectId: 'prj-a', garmentId: 'garment_1', frames: 30 }, keys: ['ok', 'frames', 'pieces', 'vertices'] },
+  { case: 'creation_garment list 缺 projectId 报错', tool: 'creation_garment', args: { action: 'list' }, keys: [], rejects: /projectId/u },
+  { case: 'creation_garment get 缺 garmentId 报错', tool: 'creation_garment', args: { action: 'get', projectId: 'prj-a' }, keys: [], rejects: /garmentId/u },
+  { case: 'creation_garment export 缺 format 报错', tool: 'creation_garment', args: { action: 'export', projectId: 'prj-a' }, keys: [], rejects: /format/u },
   { case: 'creation_style get', tool: 'creation_style', args: { action: 'get', projectId: 'prj-a' }, keys: ['project'] },
   { case: 'creation_style save', tool: 'creation_style', args: { action: 'save', projectId: 'prj-a', styleJson: '{"aspectRatio":"9:16"}' }, keys: ['project', 'style'] },
   { case: 'creation_style save 缺 styleJson 报错', tool: 'creation_style', args: { action: 'save', projectId: 'prj-a' }, keys: [], rejects: /styleJson/u },
@@ -503,7 +555,8 @@ describe('creation_tools / aipdd_drama_* 工具', () => {
       const args: Record<string, unknown> = IMAGE_KINDS.has(kind)
         ? { projectId: 'prj-a', model: 'host|seedream-4.0', prompt: 'p', images: ['toolbox/uploads/a.png'] }
         : { projectId: 'prj-a' }
-      const parsed = JSON.parse(await definitions.find(item => item.name === name)!.execute(args, exec()) as string) as Record<string, unknown>
+      const raw = await definitions.find(item => item.name === name)!.execute(args, exec()) as string
+      const parsed = JSON.parse(raw) as Record<string, unknown>
       expect(isToolResult(parsed)).toBe(true)
       expect(parsed.artifactIds).toEqual(['out/result.bin'])
       expect(parsed.warnings).toEqual(['ok'])

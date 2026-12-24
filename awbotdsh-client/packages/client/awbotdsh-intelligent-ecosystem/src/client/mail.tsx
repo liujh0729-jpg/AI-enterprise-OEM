@@ -85,6 +85,18 @@ interface MailMemory {
   scope: string
   createdAt: string
 }
+/** 本地保存的一封邮件：原文 .eml 在磁盘上，这里只有元数据。 */
+interface MailLocalEntry {
+  accountId: string
+  key: string
+  subject: string
+  fromAddress: string
+  fromName: string
+  receivedAt: string
+  folder: string
+  file: string
+  savedAt: string
+}
 interface MailAutomation {
   id: string
   autoRead: boolean
@@ -740,6 +752,10 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
   const [tasks, setTasks] = useState<MailTask[]>([])
   const [sentDrafts, setSentDrafts] = useState<MailDraft[]>([])
   const [memories, setMemories] = useState<MailMemory[]>([])
+  /** 本地保存的邮件（原文在磁盘上）与正在预览的那封。 */
+  const [localMails, setLocalMails] = useState<MailLocalEntry[]>([])
+  /** 正在预览的本地邮件：按账号 + 去重键定位，删掉后据此收起预览。 */
+  const [localPreview, setLocalPreview] = useState<{ entry: MailLocalEntry; subject: string; fromAddress: string; receivedAt: string; text: string } | null>(null)
   /** 异常收件人、联系人分组与 AI 生成 HTML 的输入/结果。 */
   const [blockedList, setBlockedList] = useState<MailBlockedRecipient[]>([])
   const [blockAddress, setBlockAddress] = useState('')
@@ -784,10 +800,11 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
       setOffset(0)
       if (id === ALL) {
         setRecords(EMPTY_PAGE); setDrafts([]); setBindings([]); setAutomation(null); setRules([])
+        setLocalMails([]); setLocalPreview(null)
         return
       }
       if (id) {
-        const [recordPage, draftRows, bindingRows, automationRow, ruleRows, labelRows, taskRows, sentRows, memoryRows] = await Promise.all([
+        const [recordPage, draftRows, bindingRows, automationRow, ruleRows, labelRows, taskRows, sentRows, memoryRows, localRows] = await Promise.all([
           mail<MailPage>('records', { accountId: id, page: '1', pageSize: '10' }),
           mailList<MailDraft>('drafts', { accountId: id }),
           mailList<MailBinding>('bindings', { id }),
@@ -798,9 +815,11 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
           mailList<MailTask>('tasks', { id }),
           mailList<MailDraft>('sent', { id }),
           mailList<MailMemory>('memories', { id }),
+          mailList<MailLocalEntry>('local-mails', { accountId: id }),
         ])
         setRecords(recordPage); setDrafts(draftRows); setBindings(bindingRows); setRules(ruleRows)
         setLabels(labelRows); setTasks(taskRows); setSentDrafts(sentRows); setMemories(memoryRows)
+        setLocalMails(localRows)
         // 异常收件人与联系人分组是全局的，与所选账号无关。
         setBlockedList(await mailList<MailBlockedRecipient>('blocked-recipients'))
         setContactGroups(await mailList<string>('contact-groups'))
@@ -1106,6 +1125,72 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) }
     finally { setBusy(false) }
   }, [])
+
+
+  /** 本地保存的邮件：在线读取/导出/删除都走引擎，删除后同步列表。 */
+  const previewLocalMail = useCallback(async (entry: MailLocalEntry): Promise<void> => {
+    setBusy(true); setError('')
+    try {
+      const detail = await mail<{ subject: string; fromAddress: string; receivedAt: string; text: string }>(
+        'read-local-mail', { id: entry.accountId, key: entry.key })
+      setLocalPreview({ entry, ...detail })
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) }
+    finally { setBusy(false) }
+  }, [])
+
+  const exportLocalMail = useCallback(async (entry: MailLocalEntry): Promise<void> => {
+    setBusy(true); setError('')
+    try {
+      const file = await mail<{ name: string; base64: string }>('export-local-mail', { id: entry.accountId, key: entry.key })
+      const binary = atob(file.base64)
+      const bytes = new Uint8Array(binary.length)
+      for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i)
+      const url = URL.createObjectURL(new Blob([bytes], { type: 'message/rfc822' }))
+      const link = document.createElement('a')
+      link.href = url
+      link.download = file.name
+      link.click()
+      URL.revokeObjectURL(url)
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) }
+    finally { setBusy(false) }
+  }, [])
+
+  const removeLocalMail = useCallback(async (entry: MailLocalEntry): Promise<void> => {
+    if (!window.confirm(t('mailLocalDeleteConfirm'))) return
+    setBusy(true); setError('')
+    try {
+      await mail('remove-local-mail', { id: entry.accountId, key: entry.key })
+      setLocalMails(current => current.filter(row => !(row.accountId === entry.accountId && row.key === entry.key)))
+      // 预览的正是这封时才收起；按账号 + 键判断，同名不同封的邮件不会被误关。
+      setLocalPreview(current => current && current.entry.accountId === entry.accountId && current.entry.key === entry.key ? null : current)
+      setNotice(t('mailSuccess'))
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) }
+    finally { setBusy(false) }
+  }, [t])
+
+  const closeLocalPreview = useCallback((): void => { setLocalPreview(null) }, [])
+  /** 本地保存邮件行上的三个按钮共用一个处理器：动作与目标键放在按钮的 data 属性上。 */
+  const onLocalAction = useCallback((event: React.MouseEvent<HTMLButtonElement>): void => {
+    const data = event.currentTarget.dataset
+    const entry = localMails.find(row => row.accountId === data.localAccount && row.key === data.localKey)
+    if (entry === undefined) return
+    if (data.localAction === 'preview') void previewLocalMail(entry)
+    else if (data.localAction === 'export') void exportLocalMail(entry)
+    else if (data.localAction === 'remove') void removeLocalMail(entry)
+  }, [localMails, previewLocalMail, exportLocalMail, removeLocalMail])
+
+  /** 本地保存邮件的一行：查看、导出、删除都按条目分发到对应回调。 */
+  const LocalMailRow = ({ entry }: { entry: MailLocalEntry }): React.ReactNode => <div className={css.listRow}>
+    <span className={css.mailMain}>
+      <span className={css.mailSubject}>{entry.subject || t('mailNoSubject')}</span>
+      <span className={css.muted}>{`${entry.fromName || entry.fromAddress} · ${entry.receivedAt ? new Date(entry.receivedAt).toLocaleString() : ''}`}</span>
+    </span>
+    <span className={css.row}>
+      <Button size="sm" disabled={busy} onClick={onLocalAction} data-local-action="preview" data-local-key={entry.key} data-local-account={entry.accountId}>{t('mailLocalPreview')}</Button>
+      <Button size="sm" disabled={busy} onClick={onLocalAction} data-local-action="export" data-local-key={entry.key} data-local-account={entry.accountId}>{t('mailExportEml')}</Button>
+      <Button size="sm" disabled={busy} onClick={onLocalAction} data-local-action="remove" data-local-key={entry.key} data-local-account={entry.accountId}>{t('delete')}</Button>
+    </span>
+  </div>
 
   const removeTask = useCallback(async (task: MailTask): Promise<void> => {
     setBusy(true); setError('')
@@ -2277,6 +2362,26 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
           </span>
         </div>)
         : <Empty>{t('mailNoSent')}</Empty>}
+    </section>
+
+    <section className={css.section}>
+      <h3 className={css.sectionTitle}>{`${t('mailLocalMails')} · ${localMails.length}`}</h3>
+      <p className={css.muted}>{t('mailLocalMailsHint')}</p>
+      {localMails.length
+        ? localMails.slice(0, 50).map(entry => <LocalMailRow key={`${entry.accountId}:${entry.key}`} entry={entry} />)
+        : <Empty>{t('mailNoLocalMails')}</Empty>}
+      {localPreview && <div className={css.card}>
+        <div className={`${css.row} ${css.rowBetween}`}>
+          <h4 className={css.sectionTitle}>{`${t('mailLocalPreview')} · ${localPreview.subject || t('mailNoSubject')}`}</h4>
+          <span className={css.row}>
+            <Button size="sm" disabled={busy} onClick={onLocalAction} data-local-action="export"
+              data-local-key={localPreview.entry.key} data-local-account={localPreview.entry.accountId}>{t('mailExportEml')}</Button>
+            <Button size="sm" onClick={closeLocalPreview}>{t('cancel')}</Button>
+          </span>
+        </div>
+        <p className={css.muted}>{`${localPreview.fromAddress} · ${localPreview.receivedAt ? new Date(localPreview.receivedAt).toLocaleString() : ''}`}</p>
+        <textarea className={css.textarea} readOnly value={localPreview.text} />
+      </div>}
     </section>
 
     <section className={css.section}>

@@ -1,6 +1,6 @@
 .tabline {
   display: flex;
-  background: #ffffff;
+  background: var(--bg-card, #ffffff);
   border-radius: 20rpx;
   padding: 8rpx;
   margin-bottom: 20rpx;
@@ -10,28 +10,28 @@
   text-align: center;
   padding: 18rpx 0;
   border-radius: 16rpx;
-  color: #5c626b;
+  color: var(--text-secondary, #5c626b);
 }
 .tab.active {
-  background: #1f6feb;
+  background: var(--brand-solid, #1f6feb);
   color: #ffffff;
   font-weight: 600;
 }
 .field {
   width: 100%;
   box-sizing: border-box;
-  border: 1rpx solid #eef0f3;
+  border: 1rpx solid var(--border, #eef0f3);
   border-radius: 14rpx;
   padding: 20rpx;
   margin-top: 16rpx;
-  background: #fafbfc;
+  background: var(--bg-input, #fafbfc);
 }
 .field-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 20rpx 0;
-  border-bottom: 1rpx solid #f2f3f5;
+  border-bottom: 1rpx solid var(--border-light, #f2f3f5);
 }
 .field-row:last-child {
   border-bottom: none;
@@ -39,13 +39,13 @@
 .short {
   width: 180rpx;
   text-align: right;
-  border: 1rpx solid #eef0f3;
+  border: 1rpx solid var(--border, #eef0f3);
   border-radius: 12rpx;
   padding: 10rpx 16rpx;
-  background: #fafbfc;
+  background: var(--bg-input, #fafbfc);
 }
 .link {
-  color: #1f6feb;
+  color: var(--brand, #1f6feb);
   font-size: 26rpx;
 }
 .chips {
@@ -56,30 +56,30 @@
 .chip {
   padding: 12rpx 24rpx;
   border-radius: 999rpx;
-  background: #f2f3f5;
-  color: #5c626b;
+  background: var(--bg-subtle, #f2f3f5);
+  color: var(--text-secondary, #5c626b);
   font-size: 26rpx;
 }
 .chip.active {
-  background: #eef4ff;
-  color: #1f6feb;
-  border: 1rpx solid #1f6feb;
+  background: var(--brand-soft, #eef4ff);
+  color: var(--brand, #1f6feb);
+  border: 1rpx solid var(--brand, #1f6feb);
 }
 .picker {
-  color: #1f6feb;
+  color: var(--brand, #1f6feb);
 }
 .fee-row {
   display: flex;
   justify-content: space-between;
   padding: 10rpx 0;
-  color: #5c626b;
+  color: var(--text-secondary, #5c626b);
 }
 .fee-total {
   display: flex;
   justify-content: space-between;
   padding-top: 18rpx;
   margin-top: 10rpx;
-  border-top: 1rpx solid #f2f3f5;
+  border-top: 1rpx solid var(--border-light, #f2f3f5);
   font-size: 34rpx;
   font-weight: 700;
 }
@@ -87,7 +87,7 @@
   display: block;
   margin: 8rpx 4rpx 24rpx;
   font-size: 26rpx;
-  color: #5c626b;
+  color: var(--text-secondary, #5c626b);
 }
 .photos {
   display: flex;

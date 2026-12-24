@@ -58,7 +58,8 @@
     'hub.q.empty': L('当前筛选下没有任务。', 'No task matches the filters.'),
     'hub.q.error': L('接口失败：{message}。请稍后重试。', 'Request failed: {message}. Retry later.'),
     'hub.q.retry': L('重试', 'Retry'),
-    'hub.q.progress': L('进度 {n}%', '{n}% done')
+    'hub.q.progress': L('进度 {n}%', '{n}% done'),
+    'hub.q.select': L('选择', 'Select')
   }
   Object.keys(TEXT).forEach(function (key) { hub.text[key] = TEXT[key] })
 
@@ -83,7 +84,8 @@
     var f = st.filter
     return 'hub/queue?kind=' + encodeURIComponent(f.kind || '') +
       '&status=' + encodeURIComponent(STATUS_QUERY[f.status] || '') +
-      '&keyword=' + encodeURIComponent(f.keyword || '')
+      '&keyword=' + encodeURIComponent(f.keyword || '') +
+      '&platform=' + encodeURIComponent(f.platform && f.platform !== 'all' ? f.platform : '')
   }
 
   function load (core, st) {
@@ -167,7 +169,7 @@
     var t = core.t
     return h('tr', null,
       h('td', null, h('label', { class: 'check' },
-        h('input', { type: 'checkbox', checked: Boolean(st.selected[row.id]), onchange: function (event) { st.selected[row.id] = event.target.checked; core.render() } }),
+        h('input', { type: 'checkbox', 'aria-label': t('hub.q.select') + ' ' + (row.label || ('#' + row.id)), checked: Boolean(st.selected[row.id]), onchange: function (event) { st.selected[row.id] = event.target.checked; core.render() } }),
         h('div', null,
           h('div', { class: 'cell-strong' }, row.label || ('#' + row.id)),
           h('div', { class: 'muted' }, platformLabel(row.platform) + ' · ' + kindLabel(t, row.kind))))),
@@ -188,16 +190,15 @@
   function showLog (core, row) {
     var h = core.h
     var t = core.t
-    var root = document.getElementById('modal-root')
-    while (root.firstChild) root.removeChild(root.firstChild)
-    var close = function () { while (root.firstChild) root.removeChild(root.firstChild) }
     var json = JSON.stringify(row, null, 2)
-    root.appendChild(h('div', { class: 'modal-backdrop', onclick: function (event) { if (event.target === event.currentTarget) close() } },
-      h('div', { class: 'modal', style: 'width:min(560px,94vw)' },
-        h('div', { class: 'toolbar' }, h('strong', null, (row.label || '#' + row.id) + ' · 日志'), h('div', { class: 'spacer' }), h('button', { class: 'btn small', onclick: close }, t('common.close'))),
-        h('pre', { class: 'excerpt', style: 'white-space:pre-wrap;max-height:320px;overflow:auto' }, json),
-        h('div', { class: 'toolbar' },
-          h('button', { class: 'btn small', onclick: function () { if (navigator.clipboard) navigator.clipboard.writeText(json).then(function () { core.toast(t('common.saved'), 'ok') }).catch(function () {}) } }, '复制日志')))))
+    var modal = null
+    var close = function () { if (modal) modal.close() }
+    var content = h('div', null,
+      h('div', { class: 'toolbar' }, h('strong', null, (row.label || '#' + row.id) + ' · 日志'), h('div', { class: 'spacer' }), h('button', { class: 'btn small', onclick: close }, t('common.close'))),
+      h('pre', { class: 'excerpt', style: 'white-space:pre-wrap;max-height:320px;overflow:auto' }, json),
+      h('div', { class: 'toolbar' },
+        h('button', { class: 'btn small', onclick: function () { core.copyText(json) } }, '复制日志')))
+    modal = core.openModal({ content: content, width: 'min(560px,94vw)' })
   }
 
   /** 带二次确认的批量动作；成功后清空选择并重新拉取。 */
@@ -226,8 +227,6 @@
     var h = core.h
     var t = core.t
     var st = state(core.S)
-    var platform = (ctx && ctx.platform) || (core.S.hub && core.S.hub.platform) || 'all'
-    st.filter.platform = platform
     load(core, st)
     // 有运行中的任务时每 3 秒自动刷新；全部结束就停止，避免常驻请求。
     if (st.data && (st.data.tasks || []).some(function (row) { return row.status === 'RUNNING' })) {
@@ -278,19 +277,31 @@
       head,
       h('h4', { class: 'section-title' }, t('hub.q.detail')),
       h('div', { class: 'toolbar' },
-        core.singleSelect([{ value: 'all', label: t('hub.q.kindAll') }].concat(hub.PLATFORMS.map(function (item) { return { value: item.key, label: item.label } })), f.platform, function (value) {
-          f.platform = value
-          core.S.hub.platform = value
-          core.render()
-        }),
-        core.singleSelect(kindOptions, f.kind, function (value) { f.kind = value; reload() }),
-        core.singleSelect(statusOptions, f.status, function (value) { f.status = value; reload() }),
+        (function () {
+          var platformSelect = core.singleSelect([{ value: 'all', label: t('hub.q.kindAll') }].concat(hub.PLATFORMS.map(function (item) { return { value: item.key, label: item.label } })), f.platform, function (value) {
+            f.platform = value
+            core.render()
+          })
+          platformSelect.setAttribute('aria-label', t('hub.q.platform'))
+          return platformSelect
+        })(),
+        (function () {
+          var kindSelect = core.singleSelect(kindOptions, f.kind, function (value) { f.kind = value; reload() })
+          kindSelect.setAttribute('aria-label', t('hub.q.kind'))
+          return kindSelect
+        })(),
+        (function () {
+          var statusSelect = core.singleSelect(statusOptions, f.status, function (value) { f.status = value; reload() })
+          statusSelect.setAttribute('aria-label', t('hub.q.status'))
+          return statusSelect
+        })(),
         h('input', {
           type: 'search',
           placeholder: t('hub.q.search'),
+          'aria-label': t('hub.q.search'),
           value: f.keyword,
           style: 'min-width:180px',
-          oninput: function (event) { f.keyword = event.target.value; st.key = ''; core.render() }
+          onchange: function (event) { f.keyword = event.target.value; st.key = ''; core.render() }
         }),
         h('div', { class: 'spacer' }),
         h('button', { class: 'btn small primary', onclick: function () {

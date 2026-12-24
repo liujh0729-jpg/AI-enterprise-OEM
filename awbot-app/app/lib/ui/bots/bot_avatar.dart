@@ -118,19 +118,21 @@ class BotMonogram extends StatelessWidget {
           shape: const CircleBorder(),
         ),
         child: Center(
-          child: Text(
-            monogramOf(name),
-            textScaler: TextScaler.noScaling,
-            textHeightBehavior: const TextHeightBehavior(
-              applyHeightToFirstAscent: false,
-              applyHeightToLastDescent: false,
-            ),
-            style: Theme.of(context).textTheme.titleMedium?.copyWith(
-              fontSize: size * 0.42,
-              height: 1,
-              fontWeight: FontWeight.w600,
-              color: text,
-              leadingDistribution: TextLeadingDistribution.even,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              monogramOf(name),
+              textHeightBehavior: const TextHeightBehavior(
+                applyHeightToFirstAscent: false,
+                applyHeightToLastDescent: false,
+              ),
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                fontSize: size * 0.42,
+                height: 1,
+                fontWeight: FontWeight.w600,
+                color: text,
+                leadingDistribution: TextLeadingDistribution.even,
+              ),
             ),
           ),
         ),

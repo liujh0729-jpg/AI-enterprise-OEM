@@ -12,10 +12,10 @@
  * 每账号独立授权目录（DOUYIN_OPEN_CLI_AUTH_DIR / CONFIG_DIR）；token 不读取、不回显、不写日志。
  */
 import { spawn } from 'node:child_process'
-import { existsSync, copyFileSync, mkdirSync, renameSync, statSync, writeFileSync, chmodSync } from 'node:fs'
+import { existsSync, copyFileSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync, chmodSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { gunzipSync, inflateRawSync } from 'node:zlib'
-import { join } from 'node:path'
+import { join, dirname } from 'node:path'
 import { fetchText } from '../../net.ts'
 import type { HubDeps, HubModule } from './hub.ts'
 
@@ -27,6 +27,36 @@ export const DOUYIN_CLI_VERSION_URL = 'https://open.douyin.com/api/douyin/v1/cli
 const CLI_DOWNLOAD_MAX_BYTES = 256 * 1024 * 1024
 
 export interface DouyinCliResult { ok: boolean; code: number; data: unknown; error: string }
+
+/** 路径在 Electron app.asar 内（未解包）：这类路径 existsSync 为真，但子进程无法 spawn，直接 ENOENT。 */
+export function isAsarPath (path: string): boolean {
+  return /\.asar([\\/]|$)/u.test(path)
+}
+
+/**
+ * 随包内置目录：优先安装包 extraResources（resources/douyin-open-cli，真实磁盘可执行），
+ * 其次插件包内 runtime/vendor/douyin-open-cli（开发 / 源码运行时有效）。
+ * app.asar 内的目录会被跳过，避免选中无法 spawn 的路径。
+ */
+export function bundledDouyinCliDirs (
+  packageRoot: string,
+  runtime: { resourcesPath?: string | undefined, execPath?: string | undefined, platform?: NodeJS.Platform | undefined } = process,
+): string[] {
+  const dirs: string[] = []
+  const platform = runtime.platform ?? process.platform
+  const resources = runtime.resourcesPath
+    || (runtime.execPath
+      ? (() => {
+          const exeDir = dirname(runtime.execPath)
+          return platform === 'darwin' && /[\\/]Contents[\\/]MacOS$/u.test(exeDir)
+            ? join(exeDir, '..', 'Resources')
+            : join(exeDir, 'resources')
+        })()
+      : '')
+  if (resources) dirs.push(join(resources, 'douyin-open-cli'))
+  if (packageRoot) dirs.push(join(packageRoot, 'runtime', 'vendor', 'douyin-open-cli'))
+  return dirs.filter(dir => !isAsarPath(dir))
+}
 
 /** 按优先级查找可执行文件：显式路径 → 随包内置（可多个目录）→ 平台默认安装位置 → PATH。 */
 export function findDouyinCli (explicit = '', env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, bundledDirs: string | string[] = ''): string {
@@ -42,7 +72,7 @@ export function findDouyinCli (explicit = '', env: NodeJS.ProcessEnv = process.e
     for (const dir of env.PATH.split(platform === 'win32' ? ';' : ':')) if (dir) candidates.push(join(dir, exe))
   }
   return candidates.find((candidate) => {
-    if (!candidate) return false
+    if (!candidate || isAsarPath(candidate)) return false
     try { return existsSync(candidate) && statSync(candidate).isFile() } catch { return false }
   }) ?? ''
 }
@@ -136,16 +166,10 @@ export function createDouyinCliModule (packageRoot: () => string): HubModule {
   }
   const binary = (deps: HubDeps): string => findDouyinCli(String(deps.settings().hub?.douyinCliPath ?? ''), process.env, process.platform, bundledCliDirs())
   /**
-   * 随包内置的 douyin-open-cli 所在目录：
-   * - 开发 / 打包源码：插件包内 runtime/vendor/douyin-open-cli；
-   * - 安装后的桌面客户端：安装包 extraResources 会在 resources/douyin-open-cli 放一份。
+   * 随包内置的 douyin-open-cli 所在目录：安装包 extraResources 优先，其次插件包内；
+   * app.asar 内的路径无法 spawn，由 bundledDouyinCliDirs 过滤掉。
    */
-  const bundledCliDirs = (): string[] => {
-    const dirs = [join(packageRoot(), 'runtime', 'vendor', 'douyin-open-cli')]
-    const resources = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
-    if (resources) dirs.push(join(resources, 'douyin-open-cli'))
-    return dirs
-  }
+  const bundledCliDirs = (): string[] => bundledDouyinCliDirs(packageRoot())
 
   /** 能力探测结果缓存在实例内：命令 → 是否存在；每次失败后失效重探。 */
   let caps: { commands: string[] } | null = null
@@ -297,8 +321,20 @@ export function createDouyinCliModule (packageRoot: () => string): HubModule {
           ['auth', 'login', 'begin', ...(body.force ? ['--force'] : [])],
         ])
         if (!result.ok) throw new Error(result.error || '发起扫码授权失败')
+        const qrPath = String(findInJson(result.data, ['qr_image_path', 'qrPath']) ?? '')
+        // 浏览器 iframe 打不开本地绝对路径；直接把二维码文件读成 data URL 供面板 <img> 渲染。
+        let qrDataUrl = ''
+        if (qrPath) {
+          try {
+            if (existsSync(qrPath) && statSync(qrPath).isFile()) {
+              const mime = /\.jpe?g$/iu.test(qrPath) ? 'image/jpeg' : /\.webp$/iu.test(qrPath) ? 'image/webp' : 'image/png'
+              qrDataUrl = `data:${mime};base64,${readFileSync(qrPath).toString('base64')}`
+            }
+          } catch { qrDataUrl = '' }
+        }
         return {
-          qrPath: String(findInJson(result.data, ['qr_image_path', 'qrPath']) ?? ''),
+          qrPath,
+          qrDataUrl,
           verificationUrl: String(findInJson(result.data, ['verification_url', 'verificationUrl']) ?? ''),
           retryAfterSeconds: Number(findInJson(result.data, ['retry_after_seconds']) ?? 3),
         }

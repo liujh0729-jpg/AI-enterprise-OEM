@@ -2,21 +2,21 @@
   display: flex;
   align-items: center;
   padding: 16rpx 24rpx;
-  background: #fff;
+  background: var(--bg-card, #fff);
 }
 
 .search-input {
   flex: 1;
   height: 68rpx;
   padding: 0 20rpx;
-  background: #f7f8fa;
+  background: var(--bg-input, #f7f8fa);
   border-radius: 34rpx;
   font-size: 28rpx;
 }
 
 .search-clear {
   margin-left: 16rpx;
-  color: #8a8f99;
+  color: var(--text-muted, #8a8f99);
   font-size: 26rpx;
 }
 
@@ -25,8 +25,8 @@
   padding: 0 28rpx;
   height: 68rpx;
   line-height: 68rpx;
-  background: #3370ff;
-  color: #fff;
+  background: var(--brand, #3370ff);
+  color: var(--text-inverse, #fff);
   border-radius: 34rpx;
   font-size: 28rpx;
 }
@@ -41,8 +41,8 @@
   height: 88rpx;
   margin-right: 20rpx;
   border-radius: 50%;
-  background: #eef3ff;
-  color: #3370ff;
+  background: var(--brand-soft, #eef3ff);
+  color: var(--brand, #3370ff);
   text-align: center;
   line-height: 88rpx;
   font-size: 32rpx;

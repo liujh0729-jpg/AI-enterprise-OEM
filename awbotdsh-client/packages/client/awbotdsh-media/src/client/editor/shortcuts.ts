@@ -72,6 +72,8 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
       { keys: 'Mod+Shift+S', zh: '保存项目', en: 'Save project' },
       { keys: 'Mod+S', zh: '快速导出 PNG', en: 'Quick export PNG' },
       { keys: 'Mod+F', zh: '命令面板', en: 'Command palette' },
+      { keys: 'Mod+I', zh: '打开 AI 图像工具', en: 'Open AI image tools' },
+      { keys: 'Mod+Shift+I', zh: 'AI 文生图', en: 'AI text to image' },
       { keys: '?', zh: '键盘快捷键', en: 'Keyboard shortcuts' },
       { keys: 'Esc', zh: '取消当前操作 / 关闭浮层', en: 'Cancel or close an overlay' },
     ],

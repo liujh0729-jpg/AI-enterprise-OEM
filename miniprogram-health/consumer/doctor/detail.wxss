@@ -8,7 +8,7 @@
   height: 140rpx;
   margin-right: 24rpx;
   border-radius: 50%;
-  background: #e5e9f2;
+  background: var(--bg-subtle, #e5e9f2);
 }
 
 .profile-body {
@@ -51,7 +51,7 @@
   margin-right: 12rpx;
   padding: 20rpx 8rpx;
   border-radius: 12rpx;
-  background: #f7f8fa;
+  background: var(--bg-input, #f7f8fa);
   text-align: center;
 }
 
@@ -60,14 +60,14 @@
 }
 
 .way-label {
-  color: #1a73e8;
+  color: var(--brand-text, #1a73e8);
   font-size: 26rpx;
   font-weight: 600;
 }
 
 .way-desc {
   margin-top: 4rpx;
-  color: #8a8f99;
+  color: var(--text-tertiary, #8a8f99);
   font-size: 20rpx;
 }
 
@@ -83,7 +83,7 @@
   display: flex;
   align-items: center;
   padding: 20rpx 0;
-  border-bottom: 1rpx solid #f0f1f5;
+  border-bottom: 1rpx solid var(--border-subtle, #f0f1f5);
 }
 
 .service:last-child {
@@ -111,7 +111,7 @@
 
 .review {
   padding: 20rpx 0;
-  border-bottom: 1rpx solid #f0f1f5;
+  border-bottom: 1rpx solid var(--border-subtle, #f0f1f5);
 }
 
 .review:last-child {
@@ -126,7 +126,7 @@
 }
 
 .review-stars {
-  color: #f5a623;
+  color: var(--star, #f5a623);
   font-size: 24rpx;
   letter-spacing: 2rpx;
 }
@@ -134,7 +134,7 @@
 .footer-tip {
   padding: 32rpx 24rpx 48rpx;
   text-align: center;
-  color: #a6abb3;
+  color: var(--text-placeholder, #a6abb3);
   font-size: 22rpx;
   line-height: 1.6;
 }

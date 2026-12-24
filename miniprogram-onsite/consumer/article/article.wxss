@@ -26,15 +26,15 @@
   height: 360rpx;
   margin-top: 20rpx;
   border-radius: 12rpx;
-  background: #f0f1f5;
+  background: var(--bg-subtle, #f0f1f5);
 }
 
 .summary {
   margin-top: 20rpx;
   padding: 16rpx;
-  background: #f7f8fa;
+  background: var(--bg-input, #f7f8fa);
   border-radius: 12rpx;
-  color: #5c6068;
+  color: var(--text-secondary, #5c6068);
   line-height: 1.6;
 }
 

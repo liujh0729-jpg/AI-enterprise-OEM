@@ -99,6 +99,9 @@
   flex: 1;
   min-height: 0;
   position: relative;
+  /* 让 AreaTree 的 flex:1 生效，否则外层区域树会坍缩成 0 高、主区域空白。 */
+  display: flex;
+  flex-direction: column;
 }
 
 .editor {
@@ -344,4 +347,209 @@
   align-items: flex-start;
   padding-top: 12vh;
   background: rgba(0, 0, 0, 0.35);
+}
+
+/* ---------- 图片生成 3D 模型的对话框 ---------- */
+
+.modalBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 10vh;
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(520px, 92vw);
+  max-height: 78vh;
+  background: var(--bui-panel, #262626);
+  color: var(--bui-text, #d4d4d4);
+  border: 1px solid var(--bui-border, #3a3a3a);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.dialogHeader {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--bui-border, #3a3a3a);
+  background: var(--bui-bg-header, #282828);
+  flex: none;
+}
+
+.dialogBody {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.dialogFooter {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--bui-border, #3a3a3a);
+  background: var(--bui-bg-header, #282828);
+  flex: none;
+}
+
+.fieldRow {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+}
+
+.fieldLabel {
+  font-size: 11px;
+  color: var(--bui-text-dim, #8a8a8a);
+  padding-top: 5px;
+}
+
+.fieldControl {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.textInput,
+.select {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 4px 6px;
+  background: var(--bui-bg, #1d1d1d);
+  color: var(--bui-text, #d4d4d4);
+  border: 1px solid var(--bui-border, #3a3a3a);
+  border-radius: 3px;
+  font-size: 12px;
+  font-family: inherit;
+}
+
+.textInput:focus,
+.select:focus {
+  outline: 1px solid var(--bui-accent, #4772b3);
+  outline-offset: -1px;
+}
+
+.selectedFile {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px;
+  border: 1px solid var(--bui-border, #3a3a3a);
+  border-radius: 3px;
+  background: var(--bui-bg, #1d1d1d);
+  min-width: 0;
+}
+
+.thumb {
+  width: 48px;
+  height: 48px;
+  object-fit: cover;
+  border-radius: 3px;
+  border: 1px solid var(--bui-border, #3a3a3a);
+  background: #111;
+  flex: none;
+}
+
+.fileMeta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.fileName {
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fileSize {
+  font-size: 11px;
+  color: var(--bui-text-dim, #8a8a8a);
+}
+
+.hintBox {
+  color: var(--bui-text-dim, #8a8a8a);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+/* ── 3D 视口：多视图布局选择条 ───────────────────────────────────── */
+.viewportEditorWrap {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.viewportLayoutBar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--bui-border, #3a3a3a);
+  background: var(--bui-panel, #262626);
+}
+
+.viewportLayoutLabel {
+  font-size: 11px;
+  color: var(--bui-text-dim, #8a8a8a);
+  margin-right: 2px;
+}
+
+.viewportLayoutButton {
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--bui-text, #d4d4d4);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.viewportLayoutButton:hover {
+  background: var(--bui-hover, #333);
+}
+
+.viewportLayoutButtonActive {
+  background: var(--bui-accent, #4772b3);
+  color: #fff;
+}
+
+/* ── 3D 视口：放置 / 导入工具条 ──────────────────────────────────── */
+.viewportPlaceBar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--bui-border, #3a3a3a);
+  background: var(--bui-bg-header, #282828);
+}
+
+.viewportPlaceSep {
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: var(--bui-border, #3a3a3a);
 }

@@ -126,7 +126,7 @@ Page({
   async action(action, payload, tip) {
     try {
       await api.consultAction(Object.assign({ id: this.consultId, action }, payload));
-      wx.showToast({ title: tip || "已提交" });
+      wx.showToast({ title: tip || "已提交", icon: tip === "已取消" ? "none" : "success" });
       this.load();
     } catch (error) {
       wx.showToast({ title: error.message || "操作失败", icon: "none" });

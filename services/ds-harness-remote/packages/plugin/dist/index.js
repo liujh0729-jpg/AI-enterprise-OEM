@@ -75087,11 +75087,7 @@ var entryConfigSchema = Schema.object({
   }),
   acp: Schema.object({ enabled: Schema.boolean(), backends: Schema.array(Schema.object({ id: Schema.string(), enabled: Schema.boolean(), command: Schema.string(), args: Schema.array(Schema.string()), cwd: Schema.string() })) })
 });
-function withVolatileSchema(schema) {
-  const volatile2 = schema.volatile;
-  return typeof volatile2 === "function" ? volatile2.call(schema) : schema;
-}
-var Config = withVolatileSchema(entryConfigSchema);
+var Config = entryConfigSchema.volatile();
 var reconnectSchema = external_exports.union([
   external_exports.boolean(),
   external_exports.object({
@@ -111809,6 +111805,24 @@ function commandAvailable(command) {
 function isStorageUnavailableFailure(error62) {
   return error62 instanceof IdentityInvalidError && (error62.code === "STORAGE_CONFLICT" || error62.code === "IDENTITY_LOCKED");
 }
+function sectionPathOps(section) {
+  const ops = [];
+  const walk = (value, path) => {
+    if (value !== void 0 && (typeof value !== "object" || value === null || Array.isArray(value))) {
+      ops.push({ op: "set", path, value });
+      return;
+    }
+    if (value === void 0) return;
+    const entries = Object.entries(value);
+    if (entries.length === 0) {
+      ops.push({ op: "set", path, value });
+      return;
+    }
+    for (const [key, child] of entries) walk(child, [...path, key]);
+  };
+  for (const [key, value] of Object.entries(section)) walk(value, [key]);
+  return ops;
+}
 function editableConfig(config2) {
   return {
     enabled: config2.enabled,
@@ -122112,17 +122126,13 @@ var AcpGateway = class {
 
 // packages/plugin/src/index.ts
 var name = "ds-harness-remote";
-var legacyLoaderModuleNames = /* @__PURE__ */ new Set(["@dsh-remote/plugin"]);
-var pluginSettingsNamespace = "ds-harness-remote";
 var DEFAULT_ENTRY_ID = "ds-harness-remote";
 var INCLUDE_ENTRY_PREFIX = "include:";
 function apply(ctx, entry = void 0) {
   const readConfig = () => readEntryConfig(entry);
   const entryId = locateEntryId(ctx);
   ctx.inject(["settings"], (settingsContext) => {
-    const settings = settingsContext.settings;
-    if (isLegacySettingsProvider(settings)) return;
-    settingsContext.effect(() => settings.configure({ auto: false }, ctx.fiber));
+    settingsContext.effect(() => settingsContext.settings.configure({ auto: false }, ctx.fiber));
   });
   const activateWhenCarrierReady = async (runtimeContext) => {
     const gateway = runtimeContext.get("typertGateway");
@@ -122464,7 +122474,6 @@ async function activate(ctx, readConfig, entryId, requireRemoteEvents = false) {
         logger2.warn("failed to provide remote binding control", { code: "SERVICE_PROVIDE_CONFLICT" });
       }
     }
-    await disableLegacyLoaderEntries(ctx, logger2);
   } catch (error62) {
     return handleEarlyFailure(error62);
   }
@@ -122718,55 +122727,25 @@ function locateEntryId(ctx) {
 async function createSettingsBinding(ctx, settings, readConfig, entryId) {
   if (settings === void 0) return void 0;
   const hmr = ctx.get("hmr", false);
-  if (!isLegacySettingsProvider(settings)) {
-    return {
-      get: readConfig,
-      replace: (section) => runHmrSafe(async () => {
-        await settings.replace(entryId, section);
-      }, hmr)
-    };
-  }
-  const base = readConfig();
-  const resolveRegistration = (input4) => entryConfigSchema(input4 === void 0 ? base : input4);
-  const scope3 = settings.register(pluginSettingsNamespace, resolveRegistration, {
-    base,
-    applies: "restart",
-    validate: (value) => {
-      resolveConfig(value);
-    }
-  });
+  const embedded = settingsBindingMount?.(entryId, ctx);
   return {
-    get: () => scope3.get(),
+    get: readConfig,
     replace: (section) => runHmrSafe(async () => {
-      await scope3.replace(section);
+      if (embedded === void 0) {
+        await settings.replace(entryId, section);
+        return;
+      }
+      await settings.mutate(entryId, sectionPathOps(section).map((op) => ({ ...op, path: [...embedded.prefix, ...op.path] })));
     }, hmr)
   };
 }
-function isLegacySettingsProvider(value) {
-  return typeof value === "object" && value !== null && typeof value.register === "function";
-}
-async function disableLegacyLoaderEntries(ctx, logger2) {
-  const loader = ctx.get("loader");
-  if (!isLoaderLike(loader)) return;
-  const currentEntryId = loader.locate?.(ctx.fiber);
-  for (const entry of loader.entries()) {
-    const moduleName = entry.options.name;
-    if (moduleName === void 0 || !legacyLoaderModuleNames.has(moduleName)) continue;
-    if (entry.id === currentEntryId || entry.options.disabled === true) continue;
-    try {
-      await loader.update(entry.id, { disabled: true });
-      logger2.warn("disabled legacy loader entry", { entryId: entry.id, moduleName });
-    } catch {
-      logger2.warn("failed to disable legacy loader entry", {
-        entryId: entry.id,
-        moduleName,
-        code: "LOADER_UPDATE_FAILED"
-      });
-    }
-  }
-}
-function isLoaderLike(value) {
-  return typeof value === "object" && value !== null && typeof value.entries === "function" && typeof value.update === "function";
+var settingsBindingMount;
+function setSettingsBindingMount(resolve12) {
+  const previous = settingsBindingMount;
+  settingsBindingMount = resolve12;
+  return () => {
+    settingsBindingMount = previous;
+  };
 }
 export {
   ACP_METHOD_ALLOWLIST,
@@ -122812,7 +122791,8 @@ export {
   resetDefaultIdentityRoles,
   resolveConfig,
   runCli,
-  serverStorageDirectory
+  serverStorageDirectory,
+  setSettingsBindingMount
 };
 /*! Bundled license information:
 

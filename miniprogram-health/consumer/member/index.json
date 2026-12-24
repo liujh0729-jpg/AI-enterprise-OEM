@@ -1,6 +1,6 @@
 {
   "navigationBarTitleText": "会员中心",
   "enablePullDownRefresh": true,
-  "backgroundTextStyle": "dark",
+  "backgroundTextStyle": "@bgTextStyle",
   "usingComponents": {}
 }
