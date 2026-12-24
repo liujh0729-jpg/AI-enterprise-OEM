@@ -314,7 +314,7 @@ export const TOOL_CONTEXTS: Readonly<Record<string, CreationToolContext>> = {
   creation_beat: 'creation_story',
   creation_asset: 'creation_library',
   creation_white_model: 'creation_library',
-  creation_vectcut_automation: 'creation_tools',
+  creation_aipddcut_automation: 'creation_tools',
   creation_toolbox_task: 'creation_tools',
 }
 

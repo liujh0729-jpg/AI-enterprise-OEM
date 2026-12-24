@@ -7,6 +7,7 @@ import {
   ApiError,
   fetchArtifactLibrary,
   fetchModelCatalog,
+  fetchToolTask,
   parseArtifactLibrary,
   pollTool,
   primaryArtifactOf,
@@ -144,6 +145,29 @@ describe('SDK submitTool', () => {
     const error = await submitTool('p1', 'image-generate', {}).catch((failure: unknown) => failure)
     expect(error).toBeInstanceOf(ApiError)
     expect((error as ApiError).code).toBe('INVALID_REQUEST')
+  })
+})
+
+describe('SDK fetchToolTask', () => {
+  it('unwraps the { task } envelope the host returns', async () => {
+    stubFetch(() => jsonResponse({ task: task({ id: 'tool_1', status: 'failed', error: '余额不足' }) }))
+    const row = await fetchToolTask('tool_1')
+    expect(row.id).toBe('tool_1')
+    expect(row.status).toBe('failed')
+    expect(row.error).toBe('余额不足')
+  })
+
+  it('also accepts a bare task object', async () => {
+    stubFetch(() => jsonResponse(task({ id: 'tool_2', status: 'done' })))
+    const row = await fetchToolTask('tool_2')
+    expect(row.id).toBe('tool_2')
+    expect(row.status).toBe('done')
+  })
+
+  it('rejects a payload that carries no task', async () => {
+    stubFetch(() => jsonResponse({ ok: true }))
+    const error = await fetchToolTask('tool_3').catch((failure: unknown) => failure)
+    expect(error).toBeInstanceOf(ApiError)
   })
 })
 

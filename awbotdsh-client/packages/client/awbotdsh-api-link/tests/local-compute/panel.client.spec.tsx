@@ -372,7 +372,7 @@ describe('本地算力面板', () => {
     expect(document.querySelector('[data-cli-cap-row="funasr"]')).toBeTruthy()
     // 旧静态目录里的能力/页签不再出现。
     expect(screen.queryByText('本地图像生成')).toBeNull()
-    expect(screen.queryByText('VectCutAPI')).toBeNull()
+    expect(screen.queryByText('AIPDDCutAPI')).toBeNull()
     expect(screen.queryByText('本地模型')).toBeNull()
   })
 
@@ -399,7 +399,7 @@ describe('本地算力面板', () => {
     const row = document.querySelector('[data-cli-cap-row="funasr"]') as HTMLElement | null
     expect(row).toBeTruthy()
     expect(screen.getByRole('tab', { name: 'FunASR' })).toBeTruthy()
-    expect(screen.queryByRole('tab', { name: 'VectCutAPI' })).toBeNull()
+    expect(screen.queryByRole('tab', { name: 'AIPDDCutAPI' })).toBeNull()
     expect(row?.textContent).toContain('环境就绪')
     expect(row?.textContent).toContain('试单：已通过')
     expect(row?.textContent).toContain('模型：D:/AIPDD/models/funasr')
@@ -437,7 +437,7 @@ describe('本地算力面板', () => {
     openMainTab('模型能力')
     await waitFor(() =>{  expect(screen.getByRole('tab', { name: 'ComfyUI' })).toBeTruthy() })
     expect(screen.getByRole('tab', { name: 'LLM 推理' })).toBeTruthy()
-    expect(screen.queryByRole('tab', { name: 'VectCutAPI' })).toBeNull()
+    expect(screen.queryByRole('tab', { name: 'AIPDDCutAPI' })).toBeNull()
     expect(screen.getByText('comfyui-image')).toBeTruthy()
     expect(screen.getByText('缺少：comfyui')).toBeTruthy()
     fireEvent.click(screen.getByRole('tab', { name: 'LLM 推理' }))

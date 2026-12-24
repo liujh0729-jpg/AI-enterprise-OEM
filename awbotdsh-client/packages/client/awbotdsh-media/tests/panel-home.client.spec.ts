@@ -140,7 +140,7 @@ describe('creation home without persona onboarding', () => {
     dp.render()
     expect(cardActions()).toEqual(first)
 
-    // 旧实现会把 persona 推荐的入口排到最前；选「广告」曾把 open-vectcut-ai 提前。
+    // 旧实现会把 persona 推荐的入口排到最前；选「广告」曾把 open-aipddcut-ai 提前。
     window.localStorage.setItem(LEGACY_PERSONA_KEY, JSON.stringify({ id: 'ads', at: 1, skipped: false }))
     dp.render()
     expect(cardActions()).toEqual(first)
@@ -180,7 +180,7 @@ describe('首页入口', () => {
 
     // 板块标题本身也是按钮（折叠）；这里只看卡片里的动作。
     const mediaActs = [...sections[0]!.querySelectorAll('.feature-card [data-act]')].map(node => node.getAttribute('data-act'))
-    expect(mediaActs).toEqual(['open-image-editor', 'open-tools', 'open-canvas', 'open-vectcut-ai', 'open-pro3d', 'open-comfyui', 'open-comfy-market', 'open-compute-settings'])
+    expect(mediaActs).toEqual(['open-image-editor', 'open-tools', 'open-canvas', 'open-aipddcut-ai', 'open-pro3d', 'open-comfyui', 'open-comfy-market', 'open-compute-settings'])
     const professionalCard = [...sections[1]!.querySelectorAll('.feature-card [data-act]')].map(node => node.getAttribute('data-act'))
     expect(professionalCard).toEqual(['open-garment'])
   })

@@ -168,7 +168,7 @@ describe('OssService', () => {
     const outcome = expect(
       new OssService().upload(path, Buffer.from('x')),
     ).rejects.toMatchObject({ errorCode: { httpStatus: 503 } });
-    await jest.advanceTimersByTimeAsync(20_000);
+    await jest.advanceTimersByTimeAsync(600_000);
     await outcome;
   });
 

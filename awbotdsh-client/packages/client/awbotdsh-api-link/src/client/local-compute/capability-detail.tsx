@@ -97,7 +97,7 @@ export interface DetailAction {
 export interface DetailRow {
   /** 行键，作为抽屉内容的稳定标识。 */
   key: string
-  /** 适配器编码：comfyui | vectcutapi | funasr | lightx2v | ollama。 */
+  /** 适配器编码：comfyui | aipddcutapi | funasr | lightx2v | ollama。 */
   adapterCode: string
   /** 能力名称（标题与摘要卡主标题）。 */
   name: string
@@ -272,7 +272,7 @@ export const DETAIL_ZH: Record<string, string> = {
   downloadProgress: '下载进度',
   modelDownloadFailed: '下载失败',
   adapterComfyui: 'ComfyUI',
-  adapterVectcut: 'VectCutAPI',
+  adapterAipddCut: 'AIPDDCutAPI',
   adapterFunasr: 'FunASR',
   adapterLightx2v: 'LightX2V',
   adapterLlm: 'LLM 推理',
@@ -353,7 +353,7 @@ export const DETAIL_EN: Record<string, string> = {
   downloadProgress: 'Download progress',
   modelDownloadFailed: 'Download failed',
   adapterComfyui: 'ComfyUI',
-  adapterVectcut: 'VectCutAPI',
+  adapterAipddCut: 'AIPDDCutAPI',
   adapterFunasr: 'FunASR',
   adapterLightx2v: 'LightX2V',
   adapterLlm: 'LLM Inference',
@@ -527,7 +527,7 @@ function formatUnknown(value: unknown): string {
 function adapterKey(adapterCode: string): string {
   switch (adapterCode) {
     case 'comfyui': return 'adapterComfyui'
-    case 'vectcutapi': return 'adapterVectcut'
+    case 'aipddcutapi': return 'adapterAipddCut'
     case 'funasr': return 'adapterFunasr'
     case 'lightx2v': return 'adapterLightx2v'
     case 'ollama': return 'adapterLlm'
@@ -585,9 +585,9 @@ function isComfyui(row: DetailRow): boolean {
   return row.adapterCode === 'comfyui'
 }
 
-/** 是否 VectCutAPI 能力：剪辑类不展示最低设备要求。 */
-function isVectcut(row: DetailRow): boolean {
-  return row.adapterCode === 'vectcutapi'
+/** 是否 AIPDDCutAPI 能力：剪辑类不展示最低设备要求。 */
+function isAipddCut(row: DetailRow): boolean {
+  return row.adapterCode === 'aipddcutapi'
 }
 
 /** 最低设备要求状态 → 语气。 */
@@ -738,7 +738,7 @@ export function CapabilityDetailDrawer(props: CapabilityDetailDrawerProps): Reac
             </Section>
           ) : null}
 
-          {row.installRequirementStatus && row.installRequirementStatus !== 'none' && !isVectcut(row) ? (
+          {row.installRequirementStatus && row.installRequirementStatus !== 'none' && !isAipddCut(row) ? (
             <Section title={text(t, 'minimumRequirements')}>
               <div style={kickerStyle}>
                 <Tag tone={requirementTone(row.installRequirementStatus)}>
@@ -857,7 +857,7 @@ export function CapabilityDetailDrawer(props: CapabilityDetailDrawerProps): Reac
           <Section title={text(t, 'params')}>
             <dl style={listStyle}>
               <Field label={text(t, 'taskKind')} value={row.taskKind ?? '-'} />
-              {row.adapterCode === 'vectcutapi' ? <Field label={text(t, 'outputModalities')} value={formatUnknown(row.outputModalities)} /> : null}
+              {row.adapterCode === 'aipddcutapi' ? <Field label={text(t, 'outputModalities')} value={formatUnknown(row.outputModalities)} /> : null}
               <Field label={text(t, 'modelSize')} value={row.modelSize ?? '-'} />
               <Field label={text(t, 'price')} value={row.price ?? '-'} />
             </dl>

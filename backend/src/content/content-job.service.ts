@@ -1094,7 +1094,7 @@ export class ContentJobService {
 
   /**
    * 产物下载：自有台账里带对象键的直接读本站 OSS；老产物只有上游直链时按直链代取。
-   * 大小上限与素材上传口径一致（100MB），避免整段大文件灌进进程内存。
+   * 大小上限与素材上传口径一致（1GB），避免整段大文件灌进进程内存。
    */
   async download(user: CurrentUser, id: string) {
     const jobId = Number(id);

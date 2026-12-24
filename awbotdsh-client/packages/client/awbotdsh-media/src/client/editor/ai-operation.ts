@@ -469,6 +469,22 @@ export interface AiCandidate {
 /** What the user does with a candidate. */
 export type AiCandidateChoice = 'new-layer' | 'replace-active' | 'new-document' | 'discard'
 
+/**
+ * Default choice for the candidate card's primary button: the panel's
+ * 「输出」 pick decides whether accepting adds a layer, replaces the active
+ * layer, or opens a new document. `replace-active` without an active layer
+ * falls back to `new-layer` so the primary button is never a dead end.
+ * @param placement - the output axis picked in the panel.
+ * @param hasActiveLayer - whether the open document has an active layer.
+ */
+export function preferredAiChoice(
+  placement: AiTargetPlacement,
+  hasActiveLayer: boolean,
+): Exclude<AiCandidateChoice, 'discard'> {
+  if (placement === 'replace-active') return hasActiveLayer ? 'replace-active' : 'new-layer'
+  return placement
+}
+
 /** Structural outcome of accepting or discarding a candidate. */
 export interface AiApplyPlan {
   readonly choice: AiCandidateChoice

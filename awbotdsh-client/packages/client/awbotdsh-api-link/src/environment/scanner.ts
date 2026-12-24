@@ -832,10 +832,10 @@ export async function scanEnvironment(options: ScanOptions = {}): Promise<EnvRep
           }))
   }
 
-  items.push(item('vectcut', 'vectcut', 'ok', true, text('VectCut 本地草稿引擎已内置', 'VectCut local draft engine is bundled')))
+  items.push(item('aipddcut', 'aipddcut', 'ok', true, text('AIPDDCut 本地草稿引擎已内置', 'AIPDDCut local draft engine is bundled')))
   items.push(editors.length
-    ? item('vectcut-editor', 'vectcut', 'ok', false, text(`已检测到：${editors.join('、')}`, `Detected: ${editors.join(', ')}`))
-    : item('vectcut-editor', 'vectcut', 'info', false,
+    ? item('aipddcut-editor', 'aipddcut', 'ok', false, text(`已检测到：${editors.join('、')}`, `Detected: ${editors.join(', ')}`))
+    : item('aipddcut-editor', 'aipddcut', 'info', false,
       text('未检测到剪映 / CapCut 草稿目录', 'No Jianying / CapCut draft directory was detected'),
       { hint: text('仍可保存草稿到自定义目录；安装并启动一次剪映或 CapCut 后会自动识别', 'Drafts can still be saved to a custom directory; install and open Jianying or CapCut once to enable detection') }))
 
@@ -844,16 +844,16 @@ export async function scanEnvironment(options: ScanOptions = {}): Promise<EnvRep
       .map((spec, index) => ({ name: spec.name, path: editorApps[index] || '' }))
       .filter(app => app.path)
     if (platform === 'linux') {
-      items.push(item('vectcut-editor-app', 'vectcut', 'unsupported', false,
+      items.push(item('aipddcut-editor-app', 'aipddcut', 'unsupported', false,
         text('Linux 不支持剪映 / CapCut 客户端自动化', 'Jianying / CapCut client automation is not supported on Linux'),
         { hint: text('剪映专业版与 CapCut 没有 Linux 桌面版；自动化导出需在 Windows 或 macOS 上运行，草稿仍可导出到本地目录', 'Jianying and CapCut have no Linux desktop build; automated export needs Windows or macOS, and drafts can still be exported to a local directory') }))
     } else if (foundApps.length) {
       const names = foundApps.map(app => app.name)
-      items.push(item('vectcut-editor-app', 'vectcut', 'ok', false,
+      items.push(item('aipddcut-editor-app', 'aipddcut', 'ok', false,
         text(`已检测到客户端：${names.join('、')}`, `Detected client: ${names.join(', ')}`),
         { path: foundApps.map(app => app.path).join('\n') }))
     } else {
-      items.push(item('vectcut-editor-app', 'vectcut', 'missing', false,
+      items.push(item('aipddcut-editor-app', 'aipddcut', 'missing', false,
         text('未检测到剪映专业版 / CapCut 客户端', 'The Jianying / CapCut app was not found'),
         {
           hint: text('自动导出草稿需要已安装的剪映专业版或 CapCut；安装并打开一次，或用 JIANYING_EXE / JIANYING_PATH、CAPCUT_EXE / CAPCUT_PATH 指定可执行文件后重新检测', 'Automated draft export needs Jianying or CapCut installed; install and open it once, or point JIANYING_EXE / JIANYING_PATH (or CAPCUT_EXE / CAPCUT_PATH) at the executable and rescan'),
@@ -872,20 +872,20 @@ export async function scanEnvironment(options: ScanOptions = {}): Promise<EnvRep
       }
     }
     if (!draft) {
-      items.push(item('vectcut-draft-writable', 'vectcut', 'info', false,
+      items.push(item('aipddcut-draft-writable', 'aipddcut', 'info', false,
         text('未检测到剪映 / CapCut 草稿目录，无法验证写入权限', 'No Jianying / CapCut draft directory was detected, so write access cannot be verified'),
         { hint: text('安装并启动一次剪映或 CapCut 后重新检测；仍可把草稿保存到自定义目录', 'Install and open Jianying or CapCut once, then rescan; drafts can still be saved to a custom directory') }))
     } else {
       const state = await directoryWriteState(draft.dir)
       items.push(state === 'ok'
-        ? item('vectcut-draft-writable', 'vectcut', 'ok', false,
+        ? item('aipddcut-draft-writable', 'aipddcut', 'ok', false,
           text(`草稿目录可写（${draft.name}）`, `The draft directory is writable (${draft.name})`),
           { path: draft.dir })
-        : item('vectcut-draft-writable', 'vectcut', 'warn', false,
+        : item('aipddcut-draft-writable', 'aipddcut', 'warn', false,
           text(`草稿目录不可写（${draft.name}）`, `The draft directory is not writable (${draft.name})`),
           {
             path: draft.dir,
-            hint: text('AI 剪映自动化无法写入草稿；检查目录权限/只读属性，或用管理员身份运行一次剪映/CapCut，也可在 VectCut 面板改用自定义草稿目录', 'AI Jianying automation cannot write drafts; check directory permissions or the read-only flag, run Jianying/CapCut as administrator once, or use a custom draft directory in the VectCut panel'),
+            hint: text('AI 剪映自动化无法写入草稿；检查目录权限/只读属性，或用管理员身份运行一次剪映/CapCut，也可在 AIPDDCut 面板改用自定义草稿目录', 'AI Jianying automation cannot write drafts; check directory permissions or the read-only flag, run Jianying/CapCut as administrator once, or use a custom draft directory in the AIPDDCut panel'),
           }))
     }
   }

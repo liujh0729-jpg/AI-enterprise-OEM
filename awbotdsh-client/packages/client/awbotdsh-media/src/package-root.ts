@@ -10,7 +10,7 @@ import { existsSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-/** 向上查找的最大层数：src/ 下最深的模块（如 src/tools/vectcut/）到包根 4 级。 */
+/** 向上查找的最大层数：src/ 下最深的模块（如 src/tools/aipddcut/）到包根 4 级。 */
 const MAX_ASCENT = 6
 
 /** 默认起点：调用方模块所在目录。 */

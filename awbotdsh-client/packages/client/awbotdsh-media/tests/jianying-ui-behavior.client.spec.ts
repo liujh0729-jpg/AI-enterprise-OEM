@@ -164,9 +164,9 @@ function hostMessage(booted: Booted, data: unknown): void {
 
 /** 写入剪映首页/剪辑界面需要的最小面板状态。 */
 function seed(dp: PanelRuntime, nav: string): void {
-  dp.state.view = 'vectcut-ai'
+  dp.state.view = 'aipddcut-ai'
   dp.state.data = {
-    settings: { workspaceDir: '/tmp/workspace', vectcutDir: '', aspectRatio: '9:16' },
+    settings: { workspaceDir: '/tmp/workspace', aipddcutDir: '', aspectRatio: '9:16' },
     projects: [],
     jobs: [],
   }
@@ -285,21 +285,21 @@ describe('DP.openSettings 记忆返回视图', () => {
     seed(dp, 'home')
   })
 
-  it('从 vectcut-ai 打开设置：切到 settings 并记录返回视图与分区', () => {
-    dp.state.view = 'vectcut-ai'
+  it('从 aipddcut-ai 打开设置：切到 settings 并记录返回视图与分区', () => {
+    dp.state.view = 'aipddcut-ai'
     dp.openSettings('production')
     expect(dp.state.view).toBe('settings')
-    expect(dp.state.settingsReturnView).toBe('vectcut-ai')
+    expect(dp.state.settingsReturnView).toBe('aipddcut-ai')
     expect(dp.state.settingsSection).toBe('production')
   })
 
   it('已在 settings 下再次调用不会覆盖 settingsReturnView，只切换分区', () => {
-    dp.state.view = 'vectcut-ai'
+    dp.state.view = 'aipddcut-ai'
     dp.openSettings('production')
-    expect(dp.state.settingsReturnView).toBe('vectcut-ai')
+    expect(dp.state.settingsReturnView).toBe('aipddcut-ai')
     dp.openSettings('assets')
     expect(dp.state.view).toBe('settings')
-    expect(dp.state.settingsReturnView).toBe('vectcut-ai')
+    expect(dp.state.settingsReturnView).toBe('aipddcut-ai')
     expect(dp.state.settingsSection).toBe('assets')
   })
 })
@@ -325,23 +325,23 @@ describe('DP.askAi / DP.openAiSide 宿主消息桥', () => {
   it('openAiSide 发送打开 AI 右栏消息并返回 true', () => {
     const booted = boot()
     const dp = booted.dp
-    expect(dp.openAiSide('media-vectcut', 'AI Agent')).toBe(true)
+    expect(dp.openAiSide('media-aipddcut', 'AI Agent')).toBe(true)
     const messages = booted.posted.map(item => (item as { data: Record<string, unknown> }).data)
-    expect(messages).toContainEqual({ type: 'awbotdsh-ai-surface:open', kind: 'media-vectcut', title: 'AI Agent' })
+    expect(messages).toContainEqual({ type: 'awbotdsh-ai-surface:open', kind: 'media-aipddcut', title: 'AI Agent' })
   })
 
   it('askAiWithPage 先请求打开 AI 右栏再发送提示词，空提示不发送', () => {
     const booted = boot()
     const dp = booted.dp
     const before = booted.posted.length
-    expect(dp.askAiWithPage('帮我剪辑', 'media-vectcut', 'AI 剪映')).toBe(true)
+    expect(dp.askAiWithPage('帮我剪辑', 'media-aipddcut', 'AI 剪映')).toBe(true)
     const messages = booted.posted.slice(before).map(item => (item as { data: Record<string, unknown> }).data)
     expect(messages).toEqual([
-      { type: 'awbotdsh-ai-surface:open', kind: 'media-vectcut', title: 'AI 剪映' },
+      { type: 'awbotdsh-ai-surface:open', kind: 'media-aipddcut', title: 'AI 剪映' },
       { type: 'awbotdsh-media:ai-prompt', prompt: '帮我剪辑', title: 'AI 剪映' },
     ])
     const after = booted.posted.length
-    expect(dp.askAiWithPage('  ', 'media-vectcut', 'AI 剪映')).toBe(false)
+    expect(dp.askAiWithPage('  ', 'media-aipddcut', 'AI 剪映')).toBe(false)
     expect(booted.posted.length).toBe(after)
   })
 
@@ -365,7 +365,7 @@ describe('剪辑界面预览 src 与顶栏入口', () => {
     await flush()
     const video = document.querySelector('#sc-preview-video')
     expect(video).not.toBeNull()
-    expect(video?.getAttribute('src')).toBe('/api/drama/vectcut/editor/media?path=' + encodeURIComponent(localPath))
+    expect(video?.getAttribute('src')).toBe('/api/drama/aipddcut/editor/media?path=' + encodeURIComponent(localPath))
 
     const remotePath = 'https://example.com/a.mp4'
     booted.runtimeWindow.EditorBridge = { pending: { type: 'open', document: videoDocument(remotePath) } }
@@ -388,13 +388,13 @@ describe('剪辑界面预览 src 与顶栏入口', () => {
     await flush()
     expect((dp.state.automation.jy as Record<string, unknown>).nav).toBe('settings')
     expect(document.querySelector('.jy-app[data-jy-nav="settings"]')).not.toBeNull()
-    expect(document.querySelector('#jy-set-vectcut-dir')).not.toBeNull()
+    expect(document.querySelector('#jy-set-aipddcut-dir')).not.toBeNull()
     expect(document.querySelector('#jy-set-aspect')).not.toBeNull()
     // 子页里「更多创作设置」调用 DP.openSettings，进入统一设置页并记录返回视图
     click('[data-jy="open-creation-settings"]')
     await flush()
     expect(dp.state.view).toBe('settings')
-    expect(dp.state.settingsReturnView).toBe('vectcut-ai')
+    expect(dp.state.settingsReturnView).toBe('aipddcut-ai')
     expect(dp.state.settingsSection).toBe('production')
   })
 
@@ -417,26 +417,26 @@ describe('剪辑界面预览 src 与顶栏入口', () => {
     seed(dp, 'settings')
     dp.render()
     await flush()
-    const input = document.querySelector('#jy-set-vectcut-dir') as HTMLInputElement | null
+    const input = document.querySelector('#jy-set-aipddcut-dir') as HTMLInputElement | null
     expect(input).not.toBeNull()
-    expect(document.querySelector('[data-jy="pick-vectcut-dir"]')?.textContent).toBe('文件夹选择')
+    expect(document.querySelector('[data-jy="pick-aipddcut-dir"]')?.textContent).toBe('文件夹选择')
     // 手动输入路径
     input!.value = 'D:/manual/drafts'
     expect(input!.value).toBe('D:/manual/drafts')
     // 点击按钮：面板向宿主发送 pick-directory 请求
     const before = booted.posted.length
-    click('[data-jy="pick-vectcut-dir"]')
+    click('[data-jy="pick-aipddcut-dir"]')
     const sent = booted.posted.slice(before).map(item => (item as { data: Record<string, unknown> }).data)
     expect(sent).toContainEqual({ type: 'awbotdsh-media:pick-directory' })
     // 宿主回传选中的目录，输入框被回填
     hostMessage(booted, { type: 'awbotdsh-media:picked-directory', path: 'E:/picked/drafts' })
     await flush()
-    expect((document.querySelector('#jy-set-vectcut-dir') as HTMLInputElement).value).toBe('E:/picked/drafts')
+    expect((document.querySelector('#jy-set-aipddcut-dir') as HTMLInputElement).value).toBe('E:/picked/drafts')
     // 取消（空串）时不覆盖已有输入
-    click('[data-jy="pick-vectcut-dir"]')
+    click('[data-jy="pick-aipddcut-dir"]')
     hostMessage(booted, { type: 'awbotdsh-media:picked-directory', path: '' })
     await flush()
-    expect((document.querySelector('#jy-set-vectcut-dir') as HTMLInputElement).value).toBe('E:/picked/drafts')
+    expect((document.querySelector('#jy-set-aipddcut-dir') as HTMLInputElement).value).toBe('E:/picked/drafts')
   })
 
   it('统一设置页的剪辑草稿目录也有「文件夹选择」按钮，选择后回填输入框', async () => {
@@ -446,9 +446,9 @@ describe('剪辑界面预览 src 与顶栏入口', () => {
     dp.state.view = 'settings'
     dp.render()
     await flush()
-    const input = document.querySelector('#set-vectcut-dir') as HTMLInputElement | null
+    const input = document.querySelector('#set-aipddcut-dir') as HTMLInputElement | null
     expect(input).not.toBeNull()
-    const pick = document.querySelector('[data-act="pick-vectcut-dir"]') as HTMLElement | null
+    const pick = document.querySelector('[data-act="pick-aipddcut-dir"]') as HTMLElement | null
     expect(pick).not.toBeNull()
     expect(pick?.textContent).toBe('文件夹选择')
     pick!.dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
@@ -456,7 +456,7 @@ describe('剪辑界面预览 src 与顶栏入口', () => {
     expect(sent).toContainEqual({ type: 'awbotdsh-media:pick-directory' })
     hostMessage(booted, { type: 'awbotdsh-media:picked-directory', path: 'E:/unified/drafts' })
     await flush()
-    expect((document.querySelector('#set-vectcut-dir') as HTMLInputElement).value).toBe('E:/unified/drafts')
+    expect((document.querySelector('#set-aipddcut-dir') as HTMLInputElement).value).toBe('E:/unified/drafts')
   })
 
   it('独立浏览器打开（没有宿主）时 pickDirectory 返回 null，不影响手动输入', async () => {
@@ -475,6 +475,6 @@ describe('剪辑界面预览 src 与顶栏入口', () => {
     click('.jy-ed-topbar-right [data-act="editor:openAiAgent"]')
     await flush()
     const messages = booted.posted.map(item => (item as { data: Record<string, unknown> }).data)
-    expect(messages).toContainEqual(expect.objectContaining({ type: 'awbotdsh-ai-surface:open', kind: 'media-vectcut' }))
+    expect(messages).toContainEqual(expect.objectContaining({ type: 'awbotdsh-ai-surface:open', kind: 'media-aipddcut' }))
   })
 })

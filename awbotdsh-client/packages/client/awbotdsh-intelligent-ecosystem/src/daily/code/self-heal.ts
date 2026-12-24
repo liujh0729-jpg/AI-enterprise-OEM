@@ -12,6 +12,7 @@ import { pluginRoot } from '../../settings.ts'
 import { readJsonFile, writeJsonFile } from '../../shared/json-store.ts'
 import { isBound, readDeviceBinding, type DeviceBinding } from '../../shared/device-binding.ts'
 import { record, records, text } from '../../shared/narrow.ts'
+import { UB_MODE_PRINCIPLES, UX_IXD_PRINCIPLES } from './coding-principles.ts'
 import type { CodeService } from './service.ts'
 
 /** 平台客户端错误上报接口：与 cloud-tables 等 platformCall 调用方一致，带 /api/backend 前缀。 */
@@ -100,6 +101,12 @@ export function buildRepairPrompt(
     '1. 只允许修改上面列出的 AWBotDSH 客户端插件（awbotdsh-*）中的代码；禁止修改 harness 内核、vendor/、native/ 以及平台后端（backend/、frontend/、packages/contracts/）。',
     '2. 先定位根因，再修复，并为该插件包补充或更新测试，运行该包的 typecheck 与测试确认通过。',
     '3. 修复完成后，用中文简要说明问题原因、修改的文件和验证结果。',
+    '',
+    '修复时遵循下面的编程原则（ub-mode 工程原则 + UX/IxD 设计规范），减少屎山代码、优化客户体验：',
+    '',
+    UB_MODE_PRINCIPLES,
+    '',
+    UX_IXD_PRINCIPLES,
   ].join('\n')
 }
 

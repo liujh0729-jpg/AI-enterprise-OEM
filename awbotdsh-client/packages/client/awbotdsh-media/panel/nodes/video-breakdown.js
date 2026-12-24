@@ -386,7 +386,7 @@
     st.busy = true
     st.error = ''
     render()
-    return DP.api('/vectcut/automation/plan', { brief: script, style: 'montage' })
+    return DP.api('/aipddcut/automation/plan', { brief: script, style: 'montage' })
       .then(function (data) {
         st.busy = false
         if (data && data.plan) auto.plan = data.plan
@@ -652,7 +652,7 @@
         'node.vbNeedProject': '先在画布上选择一个项目',
         'node.vbNeedSource': '先选择或上传视频',
         'node.vbUpload': '上传视频',
-        'node.vbUploadHint': '上传本机视频到当前项目（上限 100MB）',
+        'node.vbUploadHint': '上传本机视频到当前项目（上限 1GB）',
         'node.vbUploaded': '已上传：{name}',
         'node.vbUploadFailed': '上传失败：{error}',
         'node.vbUploadEmpty': '上传响应里没有文件路径',
@@ -697,7 +697,7 @@
         'node.vbNeedProject': 'Select a project on the canvas first',
         'node.vbNeedSource': 'Select or upload a video first',
         'node.vbUpload': 'Upload video',
-        'node.vbUploadHint': 'Upload a local video into this project (max 100MB)',
+        'node.vbUploadHint': 'Upload a local video into this project (max 1GB)',
         'node.vbUploaded': 'Uploaded: {name}',
         'node.vbUploadFailed': 'Upload failed: {error}',
         'node.vbUploadEmpty': 'Upload response has no file path',

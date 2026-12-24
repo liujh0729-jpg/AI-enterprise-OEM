@@ -1,7 +1,7 @@
 /**
  * 任务类别归一：平台派单的 `taskTypeCode` 是细粒度的（例如
  * `aipdd_funasr_transcribe`、`FLUX-GGUF-T2I-V2`、`aipdd_ltx_2_5_i2v_test`），
- * 执行器只按引擎大类工作（llm / comfyui / funasr / lightx2v / vectcut）。
+ * 执行器只按引擎大类工作（llm / comfyui / funasr / lightx2v / aipddcut）。
  *
  * 规则来源：AIPDD 桌面端各 adapter 挂接的任务类型与测试脚本
  * `scripts/submit-shared-task-test.ps1` 中的 taskTypeCode。
@@ -46,9 +46,9 @@ export const KIND_FAMILIES: readonly KindFamily[] = [
     ],
   },
   {
-    kind: 'vectcut',
-    label: '剪辑（VectCutAPI）',
-    taskTypes: ['vectcut', 'aipdd_vectcut'],
+    kind: 'aipddcut',
+    label: '剪辑（AIPDDCutAPI）',
+    taskTypes: ['aipddcut', 'aipddcut'],
   },
   {
     kind: 'comfyui-image',

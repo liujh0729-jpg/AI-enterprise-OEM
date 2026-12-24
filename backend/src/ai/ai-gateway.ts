@@ -17,6 +17,7 @@ import {
 import { aiGuardDeny, assertAiAllowed } from './ai-guard.service';
 import { LOCALAPI_CHANNEL_ID } from '../model-plaza/localapi';
 import { platformModelFor } from '../model-plaza/platform-defaults.service';
+import { readChannelPolicy } from '../content/channel-policy.service';
 
 /**
  * 全系统统一 AI 网关（AI 底座方案 §4.1）。
@@ -304,6 +305,13 @@ export async function requireModel(
   await assertAiAllowed(query.userId);
   const resolved = await resolveModel(prisma, query, false);
   if (resolved) return resolved;
+  const channelPolicy = await readChannelPolicy(prisma).catch(() => null);
+  if (channelPolicy?.allowUserModelConfig === false) {
+    throw new BusinessException(
+      ErrorCode.POINTS_INSUFFICIENT,
+      '请先充值积分；充值到账后会自动使用平台默认模型',
+    );
+  }
   const vision = String(query.mediaType || 'text') === 'vision';
   throw new BusinessException(
     ErrorCode.FORBIDDEN,

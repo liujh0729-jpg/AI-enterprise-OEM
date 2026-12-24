@@ -30,7 +30,7 @@
 | 界面语言 | 8（含阿拉伯语整站 RTL） |
 | 数据库 | MySQL 8 或 PostgreSQL（安装时二选一） |
 
-> 当前版本 **v1.8.0**（[Release 说明](https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/tag/v1.8.0)）：「商务人脉」整组替换为「AI社交」——入口与 AIworkin 的 DSH 社交插件一致（聊天 / 分身 / 人脉 / 小组 / 招聘 / 撮合 / 技能市场 / 应用市场 / 好友 / 私信 / 通知 / 开发者），社交数据全部落在 AIworkin，绑定 AIPDD API Key 后进入；一个账号可绑定多把 Key，插件通知按 Key 所属账号聚合进本站铃铛。AWBot 安卓客户端与 AWBotDSH PC 客户端随本 Release 提供（安装包可下载）；AWBotDSH 桌面端与 DSH 插件源码同在本仓库 [`awbotdsh-client/`](awbotdsh-client/SOURCE.md)（上游 MIT，含 AIPDD / VectCut / Drama 等插件与打包说明）。
+> 当前版本 **v1.8.0**（[Release 说明](https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/tag/v1.8.0)）：「商务人脉」整组替换为「AI社交」——入口与 AIworkin 的 DSH 社交插件一致（聊天 / 分身 / 人脉 / 小组 / 招聘 / 撮合 / 技能市场 / 应用市场 / 好友 / 私信 / 通知 / 开发者），社交数据全部落在 AIworkin，绑定 AIPDD API Key 后进入；一个账号可绑定多把 Key，插件通知按 Key 所属账号聚合进本站铃铛。AWBot 安卓客户端与 AWBotDSH PC 客户端随本 Release 提供（安装包可下载）；AWBotDSH 桌面端与 DSH 插件源码同在本仓库 [`awbotdsh-client/`](awbotdsh-client/SOURCE.md)（上游 MIT，含 AIPDD / AIPDDCut / Drama 等插件与打包说明）。
 
 ---
 

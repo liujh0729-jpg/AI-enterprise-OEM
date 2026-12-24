@@ -714,7 +714,7 @@ export default function DigitalAssetsPage() {
           <div className="text-12 muted">
             {uploadFile
               ? `${uploadFile.name}（${formatSize(uploadFile.size / 1024 / 1024)}）`
-              : "支持图片、视频、音频与 pdf/zip/office/txt 等文档，单件 ≤100MB；上传后自动理解打标（缺模型时按文件信息兜底）"}
+              : "支持图片、视频、音频与 pdf/zip/office/txt 等文档，单件 ≤1GB；上传后自动理解打标（缺模型时按文件信息兜底）"}
           </div>
           <div>
             <div className="text-12 muted" style={{ marginBottom: 6 }}>

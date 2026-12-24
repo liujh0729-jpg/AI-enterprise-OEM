@@ -4,7 +4,7 @@ import type { PortReport } from './ports.ts'
 /** `unsupported`：当前平台没有该软件（例如 Linux 上的剪映/CapCut）；`info`：可选项，仅作提示。 */
 export type EnvStatus = 'ok' | 'warn' | 'missing' | 'unsupported' | 'info'
 
-export type EnvGroup = 'runtime' | 'drama' | 'render' | 'vectcut' | 'credentials' | 'network' | 'code'
+export type EnvGroup = 'runtime' | 'drama' | 'render' | 'aipddcut' | 'credentials' | 'network' | 'code'
 
 export interface BilingualText {
   zh: string

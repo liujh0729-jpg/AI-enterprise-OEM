@@ -6,7 +6,7 @@
  * 由调用方提示用户到剪映里做。
  */
 
-import type { Keyframe, Mask, TextAnimation, Transition } from '../../tools/vectcut/types.ts'
+import type { Keyframe, Mask, TextAnimation, Transition } from '../../tools/aipddcut/types.ts'
 import type { CurvePoint } from '../color/grade.ts'
 
 /** HSL 调整参数（与 `adjustHsl` 的入参一致）。 */

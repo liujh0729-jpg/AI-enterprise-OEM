@@ -9,7 +9,7 @@ import type { Channel, Provenance } from '../contract/artifact.ts'
 import { isId, type JobId, type JobStepId } from '../contract/ids.ts'
 import { throwLibraryError } from './errors.ts'
 
-export const CHANNELS: readonly Channel[] = ['host', 'local', 'comfyui', 'vectcut', 'toolbox']
+export const CHANNELS: readonly Channel[] = ['host', 'local', 'comfyui', 'aipddcut', 'toolbox']
 
 /** provenance 的必填字段顺序，与契约声明一致；错误消息按此顺序列出缺失项。 */
 export const PROVENANCE_FIELDS = [

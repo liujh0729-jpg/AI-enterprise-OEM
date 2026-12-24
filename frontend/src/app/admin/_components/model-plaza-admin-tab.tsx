@@ -1252,6 +1252,30 @@ export function ModelPlazaAdminTab() {
                     <div style={{ display: "grid", gap: 16 }}>
                       <Space size={12}>
                         <Switch
+                          checked={policy.allowUserModelConfig !== false}
+                          onChange={(checked) =>
+                            setPolicy((prev) =>
+                              prev
+                                ? { ...prev, allowUserModelConfig: checked }
+                                : prev,
+                            )
+                          }
+                        />
+                        <span>允许用户自行配置模型</span>
+                      </Space>
+                      <Notice
+                        variant={
+                          policy.allowUserModelConfig !== false
+                            ? "info"
+                            : "warn"
+                        }
+                      >
+                        {policy.allowUserModelConfig !== false
+                          ? "开启后，用户可在「模型设置」里自行配置模型渠道和默认模型；关闭后，用户侧隐藏「模型设置」入口与模型配置能力，统一使用平台默认模型，系统会在积分不足时提醒用户充值积分。"
+                          : "已关闭：用户不能在「模型设置」里自行配置模型，统一使用平台默认模型；用户积分不足时系统会提醒充值积分。已有渠道数据保留但不生效。"}
+                      </Notice>
+                      <Space size={12}>
+                        <Switch
                           checked={policy.allowCustom}
                           onChange={(checked) =>
                             setPolicy((prev) =>

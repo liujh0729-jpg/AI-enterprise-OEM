@@ -120,12 +120,12 @@ export async function probeLightx2v(rawUrl: string): Promise<ProbeResult> {
 }
 
 /**
- * 探测 VectCutAPI：服务没有独立健康端点，用 `query_draft_status` 的空查询判断可达，
+ * 探测 AIPDDCutAPI：服务没有独立健康端点，用 `query_draft_status` 的空查询判断可达，
  * 只要服务返回任意 HTTP 响应（非网络错误）即视为在线。
- * @param rawUrl - 配置的 VectCutAPI 地址。
+ * @param rawUrl - 配置的 AIPDDCutAPI 地址。
  * @returns 在线状态。
  */
-export async function probeVectcut(rawUrl: string): Promise<ProbeResult> {
+export async function probeAipddCut(rawUrl: string): Promise<ProbeResult> {
   const base = assertLoopbackUrl(rawUrl)
   try {
     const response = await fetch(`${base}/query_draft_status`, {

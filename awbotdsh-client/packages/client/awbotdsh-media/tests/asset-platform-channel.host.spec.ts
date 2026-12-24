@@ -360,3 +360,48 @@ describe('资产通道保存：IPv6 直连不只是前端开关', () => {
     expect(patches).toEqual([])
   })
 })
+
+describe('本地参考素材：没有公网地址也能先保存和引用', () => {
+  const noPublic = { assetChannel: 'local' as const, assetPublicBaseUrl: '' }
+
+  it('上传参考文件在本地通道没有公开地址时成功，并返回项目内媒体地址', async () => {
+    await project()
+    const service = new AssetService(deps(noPublic))
+    const result = await service.uploadReference(body('ref-bytes'), 'p1', 'ref.png')
+    expect(result.channel).toBe('local')
+    expect(String(result.url)).toMatch(/^\/drama-media\/p1\/references\//)
+    expect((await listLibrary(workspace, 'p1')).entries.map(entry => entry.kind)).toEqual(['references'])
+  })
+
+  it('assetLink 带 allowLocal：没有平台也没有公开地址时返回项目内媒体地址，不报错', async () => {
+    await project()
+    const relative = 'references/local.png'
+    await mkdir(join(workspace, 'p1', 'references'), { recursive: true })
+    await writeFile(join(workspace, 'p1', relative), 'bytes')
+    const service = new AssetService(deps(noPublic))
+    const result = await service.assetLink({ projectId: 'p1', relative, name: 'local.png', allowLocal: true })
+    expect(result.channel).toBe('local')
+    expect(result.url).toBe('/drama-media/p1/references/local.png')
+  })
+
+  it('assetLink 不带 allowLocal（复制外链用途）仍明确报缺公开地址，并回滚新建条目', async () => {
+    await project()
+    const relative = 'references/local.png'
+    await mkdir(join(workspace, 'p1', 'references'), { recursive: true })
+    await writeFile(join(workspace, 'p1', relative), 'bytes')
+    const service = new AssetService(deps(noPublic))
+    await expect(service.assetLink({ projectId: 'p1', relative, name: 'local.png' }))
+      .rejects.toThrow('本地直连缺少可用的公开地址：请在「设置 → 创作 → 数字资产」配置 OSS 或启动云端数字资产管理')
+    expect((await listLibrary(workspace, 'p1')).entries).toEqual([])
+  })
+
+  it('assetLink 有公开直连地址时仍返回公网可访问的本地外链', async () => {
+    await project()
+    const relative = 'references/local.png'
+    await mkdir(join(workspace, 'p1', 'references'), { recursive: true })
+    await writeFile(join(workspace, 'p1', relative), 'bytes')
+    const service = new AssetService(deps({ assetChannel: 'local', assetPublicBaseUrl: 'http://[240e::1]:3080' }))
+    const result = await service.assetLink({ projectId: 'p1', relative, name: 'local.png', allowLocal: true })
+    expect(String(result.url).startsWith('http://[240e::1]:3080/drama-asset/')).toBe(true)
+  })
+})

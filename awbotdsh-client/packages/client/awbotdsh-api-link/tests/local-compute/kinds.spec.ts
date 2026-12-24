@@ -37,7 +37,7 @@ describe('任务类型归一（与 AIPDD 测试脚本的任务码对照）', () 
   })
 
   it('只有对应能力可用时才可接单', () => {
-    const capabilityOfKind = (kind: 'llm' | 'funasr' | 'comfyui-image' | 'comfyui-video' | 'lightx2v-video' | 'lightx2v-image' | 'vectcut') =>
+    const capabilityOfKind = (kind: 'llm' | 'funasr' | 'comfyui-image' | 'comfyui-video' | 'lightx2v-video' | 'lightx2v-image' | 'aipddcut') =>
       capabilityFor(kind)?.key
     expect(acceptableFamily('aipdd_funasr_transcribe', ['local_funasr'], capabilityOfKind)?.kind).toBe('funasr')
     expect(acceptableFamily('aipdd_funasr_transcribe', ['local_llm'], capabilityOfKind)).toBeNull()

@@ -119,6 +119,34 @@ export function resolveImageModel(
 /** Why the panel is showing a given model. */
 export type AiModelSource = 'picked' | 'creation' | 'host' | 'catalog' | 'auto'
 
+/** What a model picker value looks like; the editor refuses secrets before submitting. */
+export type AiModelValueProblem = 'looks-like-api-key' | 'not-in-catalog'
+
+/**
+ * Check a model value before it is sent to the gateway.
+ *
+ * A value that looks like an API key (`sk-…`, or any long token with no
+ * provider/model separator) is never a valid model id: sending it produces a
+ * gateway call that stalls until timeout, so the panel blocks it up front
+ * instead. A value that is not in a loaded catalog is reported too, because
+ * the picker only lists models the host actually configured.
+ * @param value - model id, or empty to follow settings defaults.
+ * @param catalog - image model ids loaded from the host, when available.
+ * @returns the problem, or null when the value may be submitted.
+ */
+export function aiModelValueProblem(
+  value: string,
+  catalog?: readonly { readonly id: string }[] | null,
+): AiModelValueProblem | null {
+  const raw = value.trim()
+  if (raw === '') return null
+  // 形如 API Key（sk- 前缀，或 32 位以上的十六进制/字母数字串且不含分隔符）。
+  if (/^sk-/i.test(raw) || (/^[A-Za-z0-9_-]{32,}$/.test(raw) && !/[|/:]/.test(raw))) return 'looks-like-api-key'
+  if (catalog !== undefined && catalog !== null && catalog.length > 0
+    && !catalog.some(option => option.id === raw)) return 'not-in-catalog'
+  return null
+}
+
 /** Resolved model, its display name and the channel it routes through. */
 export interface AiModelInfo {
   /** Model id submitted with the task; empty means the host decides. */
@@ -286,7 +314,8 @@ export async function waitAiTask(taskId: string, options: WaitAiTaskOptions = {}
         resolve(task)
         return
       }
-      fail(new Error(task.error || (task.status === 'failed' ? 'AI task failed' : 'AI task cancelled')), false)
+      const reason = task.error || (task.status === 'failed' ? 'AI task failed' : 'AI task cancelled')
+      fail(new Error(`任务 ${taskId}（${task.status === 'failed' ? '失败' : '已取消'}）：${reason}`), false)
     }
     /** 终态快照可能不带结果行：本地已有同状态的行就直接用，否则补读一次。 */
     const finishTerminal = async (snapshot: JobEventSnapshot): Promise<void> => {
@@ -308,10 +337,19 @@ export async function waitAiTask(taskId: string, options: WaitAiTaskOptions = {}
 
     options.signal?.addEventListener('abort', onAbort, { once: true })
     // 唯一的定时器是等待截止时间；轮询节拍由 `tasks.ts` 的降级通道自己管理。
+    const timeoutMs = options.timeoutMs ?? TASK_TIMEOUT_MS
     deadline = setTimeout(() => {
       deadline = null
-      fail(new Error('AI task timed out'), true)
-    }, options.timeoutMs ?? TASK_TIMEOUT_MS)
+      const minutes = Math.max(1, Math.round(timeoutMs / 60_000))
+      const lastLabel = last?.progress?.label.trim() ?? ''
+      const lastStatus = last?.status ?? 'unknown'
+      // 说清四件事：哪个任务、等了多久、最后看到什么状态、下一步能做什么；保留英文 "timed out" 便于检索。
+      fail(new Error(
+        `AI task timed out：任务 ${taskId} 超过 ${minutes} 分钟仍未完成，已请求取消。`
+        + `最后观察到：状态 ${lastStatus}${lastLabel ? `，进度「${lastLabel}」` : ''}。`
+        + '可能是模型排队或上游响应慢：可重试一次，或在工具箱「任务」里查看任务日志；若持续超时请换一个响应更快的图像模型。',
+      ), true)
+    }, timeoutMs)
     stopStream = subscribeJobEvents(taskId, {
       poll: async (signal) => {
         const task = await fetchToolTask(taskId, { signal })

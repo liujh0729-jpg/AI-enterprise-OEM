@@ -1,4 +1,8 @@
-:root, :root[data-theme="dark"] {
+/*
+ * 深色主题变量。画布、节点配置层与资产库弹窗始终是深色表面（背景硬编码为深色），
+ * 一并套用深色变量，避免浅色主题下输入框文字、节点标签变成深色而不可见。
+ */
+:root, :root[data-theme="dark"], .cv-root, .dp-config, .dp-asset-mask {
   color-scheme: dark;
   --drama-select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238b8f9c' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   --drama-bg: #0a0c12;
@@ -422,8 +426,18 @@ select option {
 .project-body { position: relative; flex: 1; min-height: 0; overflow: hidden; }
 /* 消息固定在左上角，避开居中的画布工具栏。 */
 .project-toast { position: absolute; left: 16px; top: 16px; z-index: 40; max-width: min(680px, 60vw); }
+/* 右上角停靠区：运行中的任务在左，「制作帮助」按钮在任务右边；帮助面板排在下方不遮挡任务。 */
+.project-dock {
+  position: absolute; right: 16px; top: 16px; bottom: 16px; z-index: 30;
+  display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
+  max-width: calc(100% - 32px); pointer-events: none;
+}
+.project-dock-row {
+  display: flex; align-items: flex-start; gap: 8px; max-width: 100%; pointer-events: none;
+}
+.project-dock-row > * { pointer-events: auto; }
 .cv-job {
-  position: absolute; right: 16px; top: 16px; z-index: 30; width: 320px;
+  width: 320px; max-width: 100%;
   display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center;
   padding: 10px 12px; border-radius: 12px; border: 1px solid rgba(239, 168, 49, .35);
   background: var(--drama-warning-float); color: var(--drama-warning); backdrop-filter: blur(10px);
@@ -432,6 +446,59 @@ select option {
 .cv-job-top span { color: rgba(239, 168, 49, .8); }
 .cv-job .progress { grid-column: 1 / -1; margin-top: 0; }
 .cv-job .btn { color: var(--drama-warning); border-color: rgba(239, 168, 49, .35); }
+.cv-guide-toggle {
+  flex: none; height: 32px; padding: 0 12px;
+  display: inline-flex; align-items: center; gap: 6px;
+  border: 1px solid rgba(255, 255, 255, .14); border-radius: 8px;
+  background: rgba(16, 18, 23, .92); color: #e8eaf0;
+  font-size: 12px; cursor: pointer; white-space: nowrap; backdrop-filter: blur(10px);
+}
+.cv-guide-toggle::before {
+  content: '?'; display: inline-flex; align-items: center; justify-content: center;
+  width: 16px; height: 16px; border-radius: 50%;
+  background: rgba(103, 232, 249, .18); color: #67e8f9; font-size: 11px; font-weight: 700;
+}
+.cv-guide-toggle:hover { border-color: rgba(255, 255, 255, .3); background: rgba(26, 29, 36, .96); }
+.cv-guide-toggle.is-on { border-color: rgba(103, 232, 249, .55); color: #a5f3fc; }
+.cv-guide {
+  flex: 0 1 auto; min-height: 0;
+  width: 372px; max-width: 100%;
+  overflow-y: auto; padding: 14px 16px;
+  border: 1px solid #22232c; border-radius: 12px;
+  background: rgba(16, 18, 23, .96); backdrop-filter: blur(20px);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, .45);
+  color: #e8eaf0; font-size: 12px; line-height: 1.55;
+  pointer-events: auto;
+}
+.cv-guide-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.cv-guide-head strong { font-size: 13px; font-weight: 600; color: #e8eaf0; }
+.cv-guide-close {
+  border: 0; background: transparent; color: rgba(255, 255, 255, .5);
+  cursor: pointer; font-size: 16px; line-height: 1; padding: 0 2px;
+}
+.cv-guide-close:hover { color: #fff; }
+.cv-guide-intro { margin: 0 0 10px; color: rgba(255, 255, 255, .55); font-size: 12px; }
+.cv-guide-steps { display: flex; flex-direction: column; gap: 8px; }
+.cv-guide-step {
+  display: flex; gap: 8px; padding: 8px 10px;
+  border: 1px solid rgba(255, 255, 255, .08); border-radius: 8px;
+  background: rgba(255, 255, 255, .03);
+}
+.cv-guide-step.is-done { border-color: rgba(81, 191, 111, .32); background: rgba(81, 191, 111, .06); }
+.cv-guide-index {
+  flex: none; width: 18px; height: 18px; margin-top: 1px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 50%; background: rgba(255, 255, 255, .1);
+  color: rgba(255, 255, 255, .72); font-size: 11px; font-weight: 600;
+}
+.cv-guide-step.is-done .cv-guide-index { background: rgba(81, 191, 111, .25); color: #51bf6f; }
+.cv-guide-copy { min-width: 0; }
+.cv-guide-title { display: block; font-size: 12px; font-weight: 600; color: #e8eaf0; }
+.cv-guide-desc { margin: 3px 0 0; color: rgba(255, 255, 255, .62); font-size: 11.5px; line-height: 1.6; }
+.cv-guide-foot {
+  margin-top: 10px; padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, .08);
+  color: rgba(255, 255, 255, .42); font-size: 11px; line-height: 1.5;
+}
 
 /* ── 画布 ───────────────────────────────────────────────────── */
 .cv-root {

@@ -7,7 +7,7 @@ import type { LlmRunner } from '../llm.js'
 import type { PipelineContext } from '../pipeline/content.js'
 import { recordProjectPixelSizes } from '../media/pixel-size.js'
 import { loadProject, saveProject } from '../store.js'
-import { bindRoot } from '../tools/vectcut/paths.js'
+import { bindRoot } from '../tools/aipddcut/paths.js'
 import { normalizeSettings, saveSettings } from '../settings.js'
 import { hostTextSelection } from '../toolbox/models.js'
 import type { DramaToolbox } from '../toolbox/service.js'
@@ -76,7 +76,7 @@ export async function updateDramaSettings(
 ): Promise<DramaSettings> {
   const current = deps.currentSettings()
   const next = await saveSettings(normalizeSettings({ ...current, ...patch }, current))
-  bindRoot(next.vectcutDir)
+  bindRoot(next.aipddcutDir)
   deps.replaceSettings(next)
   return settingsCopy(next)
 }

@@ -1,6 +1,6 @@
 /**
  * 导出弹窗 → 后端 → 剪映草稿的集成契约：
- * exportEditorDraft 接受导出画布尺寸（width/height），VectcutService.vectcutEditorAction
+ * exportEditorDraft 接受导出画布尺寸（width/height），AipddCutService.aipddcutEditorAction
  * 的 export 分支透传 body.width/body.height，最终写入 draft_content.json 的 canvas_config，
  * 且不修改已保存的剪辑文档本身。
  */
@@ -9,14 +9,14 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { VectcutService } from '../src/app/vectcut-service.js'
-import { bindRoot } from '../src/tools/vectcut/paths.js'
+import { AipddCutService } from '../src/app/aipddcut-service.js'
+import { bindRoot } from '../src/tools/aipddcut/paths.js'
 import {
   exportEditorDraft,
   loadEditorDocument,
   saveEditorDocument,
   type EditorDocumentRecord,
-} from '../src/tools/vectcut/editor-persist.js'
+} from '../src/tools/aipddcut/editor-persist.js'
 
 let home = ''
 
@@ -170,15 +170,15 @@ describe('exportEditorDraft：画布尺寸', () => {
   })
 })
 
-describe('VectcutService.vectcutEditorAction：export 透传 width/height', () => {
-  function makeService(): VectcutService {
-    return Object.create(VectcutService.prototype) as VectcutService
+describe('AipddCutService.aipddcutEditorAction：export 透传 width/height', () => {
+  function makeService(): AipddCutService {
+    return Object.create(AipddCutService.prototype) as AipddCutService
   }
 
   it('透传 body.width/body.height 到生成的草稿', async () => {
     const document = await seedEditorDocument()
     const service = makeService()
-    const result = await service.vectcutEditorAction({
+    const result = await service.aipddcutEditorAction({
       action: 'export',
       documentId: document.id,
       install: false,
@@ -196,14 +196,14 @@ describe('VectcutService.vectcutEditorAction：export 透传 width/height', () =
   it('缺省或非法 body.width/body.height 不传，草稿回退到文档尺寸', async () => {
     const document = await seedEditorDocument()
     const service = makeService()
-    const omitted = await service.vectcutEditorAction({
+    const omitted = await service.aipddcutEditorAction({
       action: 'export',
       documentId: document.id,
       install: false,
       name: '服务缺省导出',
     }) as { draftDir: string }
     expect(readCanvas(omitted.draftDir)).toEqual({ width: 1080, height: 1920 })
-    const invalid = await service.vectcutEditorAction({
+    const invalid = await service.aipddcutEditorAction({
       action: 'export',
       documentId: document.id,
       install: false,
@@ -212,7 +212,7 @@ describe('VectcutService.vectcutEditorAction：export 透传 width/height', () =
       height: Number.NaN,
     }) as { draftDir: string }
     expect(readCanvas(invalid.draftDir)).toEqual({ width: 1080, height: 1920 })
-    const nonNumeric = await service.vectcutEditorAction({
+    const nonNumeric = await service.aipddcutEditorAction({
       action: 'export',
       documentId: document.id,
       install: false,

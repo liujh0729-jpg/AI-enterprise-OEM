@@ -82,8 +82,8 @@
     'Episodes planned': 'runtime.progress.episodesDone',
     '生成故事': 'runtime.progress.story',
     'Generate stories': 'runtime.progress.story',
-    '生成剧本': 'runtime.progress.script',
-    'Generate script': 'runtime.progress.script',
+    '生成分镜': 'runtime.progress.script',
+    'Generate storyboard': 'runtime.progress.script',
     '人物卡规划': 'runtime.progress.characters',
     'Plan character cards': 'runtime.progress.characters',
     '人物卡完成': 'runtime.progress.charactersDone',
@@ -132,16 +132,16 @@
     '故事生成没有返回正文': 'runtime.error.emptyStory',
     '故事正文为空': 'runtime.error.emptyStoryText',
     '故事优化没有返回正文': 'runtime.error.storyOptimizationEmpty',
-    '剧本没有返回任何 beat，请重试或换用能力更强的文本模型': 'runtime.error.noBeats',
-    '还没有剧本，无法规划场景': 'runtime.error.noScenesScript',
+    '分镜没有返回任何镜头，请重试或换用能力更强的文本模型': 'runtime.error.noBeats',
+    '还没有分镜，无法规划场景': 'runtime.error.noScenesScript',
     '场景规划没有返回任何场景': 'runtime.error.noScenesResult',
-    '还没有剧本，无法规划道具': 'runtime.error.noPropsScript',
-    '还没有剧本，无法生成分镜提示词': 'runtime.error.noPromptScript',
+    '还没有分镜，无法规划道具': 'runtime.error.noPropsScript',
+    '还没有分镜，无法生成分镜提示词': 'runtime.error.noPromptScript',
     '项目还没完成小说解析，请先解析小说': 'runtime.error.bibleMissing',
     '小说解析没有识别人物；请确认正文完整，或换用能力更强的文本模型': 'runtime.error.noCharacters',
     '还没有人物卡：先规划人物卡再生成定妆照': 'runtime.error.noPortraits',
     '还没有场景：先规划场景再生成场景图': 'runtime.error.noScenes',
-    '还没有剧本，无法生成首帧': 'runtime.error.noFramesScript',
+    '还没有分镜，无法生成首帧': 'runtime.error.noFramesScript',
     '还没有分镜，无法生成视频': 'runtime.error.noVideoScript',
     '还没有台词或旁白，无法生成配音': 'runtime.error.noDialogue',
     '还没有视频片段，无法合成': 'runtime.error.noVideos',
@@ -177,8 +177,8 @@
     { re: /^第 (\d+) 集故事$/, key: 'runtime.progress.episodeStory', params: ['episode'] },
     { re: /^第 (\d+) 集故事完成$/, key: 'runtime.progress.episodeStoryDone', params: ['episode'] },
     { re: /^优化第 (\d+) 集故事$/, key: 'runtime.progress.optimizeStory', params: ['episode'] },
-    { re: /^第 (\d+) 集剧本$/, key: 'runtime.progress.episodeScript', params: ['episode'] },
-    { re: /^第 (\d+) 集剧本完成$/, key: 'runtime.progress.episodeScriptDone', params: ['episode'] },
+    { re: /^第 (\d+) 集分镜$/, key: 'runtime.progress.episodeScript', params: ['episode'] },
+    { re: /^第 (\d+) 集分镜完成$/, key: 'runtime.progress.episodeScriptDone', params: ['episode'] },
     { re: /^已补齐 (\d+) 个镜头提示词$/, key: 'runtime.progress.promptsDone', params: ['count'] },
     { re: /^跳过 (.+)$/, key: 'runtime.progress.skipItem', params: ['name'] },
     { re: /^定妆照 (\d+)\/(\d+)$/, key: 'runtime.progress.portraitsItem', params: ['done', 'total'] },
@@ -198,7 +198,7 @@
     { re: /^模型没有返回合法 JSON。原始内容前 400 字：([\s\S]*)$/, key: 'runtime.error.invalidModelJson', params: ['raw'] },
     { re: /^项目 (.+) 正在执行「(.+)」，请等它结束或先取消$/, key: 'runtime.error.activeJob', params: ['id', 'type'], runtime: ['type'] },
     { re: /^第 (\d+) 集还没有故事稿，先生成或保存故事$/, key: 'runtime.error.storyMissing', params: ['episode'] },
-    { re: /^第 (\d+) 集没有故事或大纲，无法生成剧本$/, key: 'runtime.error.scriptSourceMissing', params: ['episode'] },
+    { re: /^第 (\d+) 集没有故事或大纲，无法生成分镜$/, key: 'runtime.error.scriptSourceMissing', params: ['episode'] },
     { re: /^第 (\d+) 集不存在。当前已规划：(.+)$/, key: 'runtime.error.episodeMissing', params: ['episode', 'available'] },
     { re: /^(ffmpeg|ffprobe) 超时$/, key: 'runtime.error.ffmpegTimeout', params: ['command'] },
     { re: /^ffmpeg 合成失败：([\s\S]*)$/, key: 'runtime.error.composeFailed', params: ['detail'] },
@@ -678,7 +678,7 @@
     view: (function () {
       try {
         var q = new URLSearchParams(location.search).get('view')
-        if (q === 'projects' || q === 'vectcut-ai' || q === 'pro3d' || q === 'garment' || q === 'settings') return q
+        if (q === 'projects' || q === 'aipddcut-ai' || q === 'pro3d' || q === 'garment' || q === 'settings') return q
       } catch (error) { /* 无 URLSearchParams 时退回路径判断 */ }
       return location.pathname.indexOf('/drama/settings') === 0 ? 'settings' : 'home'
     })(),
@@ -759,6 +759,8 @@
     boxSelect: false,
     marquee: null,
     shortcutHelp: false,
+    // 画布右上角「制作帮助」浮层：从小说到成片的分步指引。
+    guideOpen: false,
     clipboard: null,
     canvasHistory: { undo: [], redo: [] },
     // style 节点就地编辑：styleEdit 展开表单，styleDraft 保存未提交的输入。
@@ -1848,7 +1850,7 @@ DP.refresh = function () {
       delay: 600,
       interval: 1500,
       slowInterval: 3000,
-      request: function () { return DP.api('/vectcut/automation?id=' + encodeURIComponent(id)) },
+      request: function () { return DP.api('/aipddcut/automation?id=' + encodeURIComponent(id)) },
       pick: function (payload) { return payload && payload.automation },
       active: function (record) { return record.status === 'running' },
       shouldStop: function () { return DP.state.automation.automationId !== id },
@@ -1867,12 +1869,12 @@ DP.refresh = function () {
   }
 
   /** 创作 → AI 剪映自动化：一次拉齐精选模板、草稿库和预设库。 */
-  DP.loadVectcutLibrary = function () {
+  DP.loadAipddCutLibrary = function () {
     var auto = DP.state.automation
     if (!auto || auto.libraryLoading) return Promise.resolve()
     auto.libraryLoading = true
     auto.libraryError = ''
-    DP.api('/vectcut/library').then(function (data) {
+    DP.api('/aipddcut/library').then(function (data) {
       auto.library = {
         drafts: (data && Array.isArray(data.drafts)) ? data.drafts : [],
         trashed: (data && Array.isArray(data.trashed)) ? data.trashed : [],
@@ -1893,11 +1895,11 @@ DP.refresh = function () {
   }
 
   /** 预设库「从最近生成创建」的来源：只读记录列表，没有 id 时不轮询。 */
-  DP.loadVectcutAutomations = function () {
+  DP.loadAipddCutAutomations = function () {
     var auto = DP.state.automation
     if (!auto || auto.automationsLoading) return Promise.resolve()
     auto.automationsLoading = true
-    DP.api('/vectcut/automation').then(function (data) {
+    DP.api('/aipddcut/automation').then(function (data) {
       auto.automations = (data && Array.isArray(data.automations)) ? data.automations : []
       auto.automationsLoading = false
       DP.render()
@@ -2175,7 +2177,7 @@ DP.refresh = function () {
   /* ── 面板 → 宿主 AI Agent 的提示词桥 ──────────────────────────
    * 宿主（src/client/index.ts 的 connectFrame）监听 `awbotdsh-media:ai-prompt` 消息，
    * 收到后调用 `ctx.uiWorkspace.startSession(undefined, { prompt, whenDraftExists: 'append' })`，
-   * 把提示词交给左侧对话里的 AI Agent（由模型调用 aipdd_vectcut / drama_* 等 MCP 工具）。
+   * 把提示词交给左侧对话里的 AI Agent（由模型调用 aipddcut / drama_* 等 MCP 工具）。
    * 独立用浏览器打开面板时 window.parent === window，调用返回 false。
    */
   DP.AI_PROMPT_MESSAGE = 'awbotdsh-media:ai-prompt'
@@ -2227,7 +2229,7 @@ DP.refresh = function () {
       if (!window.parent || window.parent === window) return false
       window.parent.postMessage({
         type: 'awbotdsh-ai-surface:open',
-        kind: String(kind || 'media-vectcut'),
+        kind: String(kind || 'media-aipddcut'),
         title: String(title || '')
       }, window.location.origin)
       return true

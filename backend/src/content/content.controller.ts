@@ -44,7 +44,7 @@ const UPLOAD_EXT_KIND: Record<string, string> = {
   md: 'text',
 };
 
-const UPLOAD_MAX_BYTES = 100 * 1024 * 1024;
+const UPLOAD_MAX_BYTES = 1024 * 1024 * 1024;
 
 export class ContentController {
   constructor(
@@ -661,7 +661,7 @@ export class ContentController {
    * `uploadResultSchema`、`content-media` 的 `imageUrls / video_url.url`）拿到的
    * 始终只有一个 URL，从不使用 AIPDD 资产 id，所以换成本站桶不切断任何链路；
    * 反过来还让这批字节进了台账（可计费、可按账号核对）。
-   * 字节经应用服务器中转，仍受 bodyLimit（/enterprise/content/uploads = 100MB）约束。
+   * 字节经应用服务器中转，仍受 bodyLimit（/enterprise/content/uploads = 1GB）约束。
    */
   async upload(user: CurrentUser, token: string | undefined, file: File) {
     const name = String(file.name || 'upload.bin');
@@ -674,7 +674,10 @@ export class ContentController {
       );
     }
     if (file.size > UPLOAD_MAX_BYTES) {
-      throw new BusinessException(ErrorCode.PAYLOAD_TOO_LARGE);
+      throw new BusinessException(
+        ErrorCode.PAYLOAD_TOO_LARGE,
+        '文件超过 1GB 上限，请压缩或拆分后再上传',
+      );
     }
     if (!file.size) {
       throw new BusinessException(ErrorCode.BAD_REQUEST, '文件内容为空');

@@ -72,15 +72,15 @@
 
 ## 3. AI 剪映自动化（M1 纯本地）
 
-页面：`panel/app.js#renderVectcutAi`；接口：`/api/drama/vectcut/automation/{plan,run,open-editor,cancel}`。
+页面：`panel/app.js#renderAipddCutAi`；接口：`/api/drama/aipddcut/automation/{plan,run,open-editor,cancel}`。
 
 | 验收点 | 说明 | 自动化或手工 | 当前状态 |
 | --- | --- | --- | --- |
-| 表单 | 主题/口播稿、本机素材绝对路径、画幅 7 档、风格 3 种、时长（5–1800）、预览开关、完成后打开剪映；显示项目目录与草稿目录（空则 `$DSH_HOME/awbotdsh-vectcut`） | 自动化（字段、选项数、默认 30 秒、无「生成草稿」） | 已实现 |
+| 表单 | 主题/口播稿、本机素材绝对路径、画幅 7 档、风格 3 种、时长（5–1800）、预览开关、完成后打开剪映；显示项目目录与草稿目录（空则 `$DSH_HOME/awbotdsh-aipddcut`） | 自动化（字段、选项数、默认 30 秒、无「生成草稿」） | 已实现 |
 | plan | 「生成分镜方案」→ 文本模型出分镜；失败写入页面错误条 | 自动化（无文本模型时失败提示可见） | 已实现 |
 | run | 方案存在才出现「生成草稿」；组装草稿、安装到剪映/CapCut、记录进度与日志 | 手工（需文本模型 + 剪映目录） | 已实现 |
 | refresh | 运行中显示「刷新状态」，按记录轮询 | 手工 | 已实现 |
-| cancel | 运行中显示「取消任务」；调用 `/vectcut/automation/cancel` 停止 job 并标记 cancelled，取消中禁用 | 自动化 | 已实现 |
+| cancel | 运行中显示「取消任务」；调用 `/aipddcut/automation/cancel` 停止 job 并标记 cancelled，取消中禁用 | 自动化 | 已实现 |
 | ffmpeg 缺失降级 | 预览渲染先探测 ffmpeg；缺失时跳过预览并记录 warning，不阻断草稿 | 单元/代码核对 | 已实现 |
 | 编辑器缺失降级 | 草稿保存成功但安装失败→`installError`；拉起编辑器失败→打开错误提示；`auto` 选已装编辑器 | 单元/代码核对 | 已实现 |
 | 已有结果 | 显示草稿目录、安装结果、预览视频、打开剪映/CapCut、重新规划 | 手工 | 已实现 |
@@ -108,8 +108,8 @@
 | 验收点 | 说明 | 自动化或手工 | 当前状态 |
 | --- | --- | --- | --- |
 | ffmpeg / ffprobe | 同包；缺失可一键安装，已装可升级；提示 `FFMPEG_PATH` | 自动化（固定报告渲染 + 一键安装按钮） | 已实现 |
-| 剪映 / CapCut 草稿目录 | `vectcut-editor`：检测到显示；未检测到为「信息」，不阻断自定义目录 | 自动化（渲染） | 已实现 |
-| 剪映 / CapCut 客户端 | `vectcut-editor-app`：缺失给官方下载 `capcut.cn`；Linux 标记不支持 | 自动化（官方下载按钮） | 已实现 |
+| 剪映 / CapCut 草稿目录 | `aipddcut-editor`：检测到显示；未检测到为「信息」，不阻断自定义目录 | 自动化（渲染） | 已实现 |
+| 剪映 / CapCut 客户端 | `aipddcut-editor-app`：缺失给官方下载 `capcut.cn`；Linux 标记不支持 | 自动化（官方下载按钮） | 已实现 |
 | ComfyUI | 服务在线/未运行；未运行时给 GitHub Release 下载，不代为安装 | 自动化 | 已实现 |
 | Blender（白模 / 3D 预演） | 版本探测；找到但读版本失败为「注意」；缺失给 `blender.org` 下载 | 自动化 | 已实现 |
 | 下载入口策略 | 第三方软件只提供官方链接；Node/Python/uv/FFmpeg/Ollama 等可一键安装 | 自动化为渲染断言，真实安装需人工 | 已实现 |

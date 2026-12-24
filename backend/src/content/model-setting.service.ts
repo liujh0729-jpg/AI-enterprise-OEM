@@ -283,6 +283,7 @@ export class ContentModelSettingService {
     body: Record<string, unknown>,
     token?: string,
   ) {
+    await this.channelPolicy.assertUserModelConfigAllowed();
     const rows = await this.prisma.contentModelChannel.findMany({
       where: { userId: user.userId },
       select: {
@@ -379,6 +380,7 @@ export class ContentModelSettingService {
   }
 
   async saveChannel(user: CurrentUser, body: Record<string, unknown>) {
+    await this.channelPolicy.assertUserModelConfigAllowed();
     const provider = assertProvider(body.provider);
     if (provider === 'localapi') {
       throw new BusinessException(
@@ -506,6 +508,7 @@ export class ContentModelSettingService {
   }
 
   async removeChannel(user: CurrentUser, id: string) {
+    await this.channelPolicy.assertUserModelConfigAllowed();
     const channelId = Number(id);
     if (!Number.isInteger(channelId) || channelId <= 0) {
       throw new BusinessException(ErrorCode.BAD_REQUEST, '渠道编号无效');
@@ -618,6 +621,7 @@ export class ContentModelSettingService {
     body: Record<string, unknown>,
     token?: string,
   ) {
+    await this.channelPolicy.assertUserModelConfigAllowed();
     const provider = assertProvider(body.provider || 'custom');
     const saved = Number(body.id || 0);
     if (saved === LOCALAPI_CHANNEL_ID || provider === 'localapi') {
@@ -752,6 +756,16 @@ export class ContentModelSettingService {
             channelId: LOCALAPI_CHANNEL_ID,
             ...purposeLimits(purpose),
           };
+        }
+        const allowUserModelConfig =
+          typeof this.channelPolicy.allowUserModelConfig === 'function'
+            ? await this.channelPolicy.allowUserModelConfig()
+            : true;
+        if (!allowUserModelConfig) {
+          throw new BusinessException(
+            ErrorCode.POINTS_INSUFFICIENT,
+            '请先充值积分；充值到账后会自动使用平台默认模型',
+          );
         }
         const inheritable = (
           PLATFORM_CAPABILITIES as readonly string[]

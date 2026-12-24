@@ -182,3 +182,59 @@ describe('DigitalAssetService.storageStatus', () => {
     expect(status.detail).toContain('平台管理后台');
   });
 });
+
+describe('DigitalAssetService 上传大小上限', () => {
+  it('超过 1GB 的文件在 upload / presign 时都给出明确上限错误', async () => {
+    const { service } = setup();
+    const oversized = 1024 * 1024 * 1024 + 1;
+    const file = new File([new Uint8Array(1)], 'huge.mp4', {
+      type: 'video/mp4',
+    });
+    Object.defineProperty(file, 'size', { value: oversized });
+    await expect(
+      service.upload(user, file, { type: 'video' }),
+    ).rejects.toMatchObject({
+      errorCode: { httpStatus: 413 },
+      message: '文件超过 1GB 上限，请压缩或拆分后再上传',
+    });
+    await expect(
+      service.presign(user, {
+        filename: 'huge.mp4',
+        type: 'video',
+        size: oversized,
+      }),
+    ).rejects.toMatchObject({
+      errorCode: { httpStatus: 413 },
+      message: '文件超过 1GB 上限，请压缩或拆分后再上传',
+    });
+  });
+
+  it('恰好 1GB 的文件允许上传（通过大小检查）', async () => {
+    const { service, storage, prisma } = setup();
+    const size = 1024 * 1024 * 1024;
+    const file = new File([new Uint8Array(1)], 'ok.mp4', { type: 'video/mp4' });
+    Object.defineProperty(file, 'size', { value: size });
+    const put = jest.fn().mockResolvedValue({
+      key: 'enterprise/u1/library/ok.mp4',
+      url: 'https://cdn.example.com/ok.mp4',
+      size,
+    });
+    (storage as unknown as { put: jest.Mock }).put = put;
+    (
+      prisma.digitalAssetEntry as unknown as {
+        create: jest.Mock;
+        update: jest.Mock;
+        $transaction: jest.Mock;
+      }
+    ).create = jest.fn().mockResolvedValue(entry({ id: 77, aipddAssetId: -1 }));
+    (prisma.digitalAssetEntry as unknown as { update: jest.Mock }).update = jest
+      .fn()
+      .mockResolvedValue(entry({ id: 77, aipddAssetId: -77, name: 'ok.mp4' }));
+    (prisma as unknown as { $transaction: jest.Mock }).$transaction = jest.fn(
+      async (fn: (tx: typeof prisma) => unknown) => fn(prisma),
+    );
+    const asset = await service.upload(user, file, { type: 'video' });
+    expect(asset.id).toBe(-77);
+    expect(put).toHaveBeenCalled();
+  });
+});

@@ -209,7 +209,7 @@ export class GenerationService extends AppService {
       const targets = episode ? [episode] : project.episodes.map(item => item.index)
       if (targets.length === 0) throw new Error('还没有分集，请先规划分集')
       const results: Record<string, unknown>[] = []
-      controls.progress(0, targets.length, '生成剧本')
+      controls.progress(0, targets.length, '生成分镜')
       for (let index = 0; index < targets.length; index += 1) {
         const target = targets[index]
         if (target === undefined) continue
@@ -217,7 +217,7 @@ export class GenerationService extends AppService {
         const pipe = this.pipe(fresh, controls)
         const episodeState = await generateScript(pipe, target, Number(beats) || fresh.style.targetBeats)
         results.push({ episode: target, title: episodeState.title, beats: episodeState.beats.length })
-        controls.progress(index + 1, targets.length, `第 ${target} 集剧本完成`)
+        controls.progress(index + 1, targets.length, `第 ${target} 集分镜完成`)
       }
       return { episodes: results }
     })
@@ -497,6 +497,12 @@ export class GenerationService extends AppService {
   }
 }
 
+/** 项目内相对路径（不含协议、不以 / 开头、不含 .. 段）：如 `references/a.png`。 */
+function isProjectRelativeReference(url: string): boolean {
+  if (!url || url.startsWith('/') || /^[a-z][a-z0-9+.-]*:/i.test(url)) return false
+  return !url.split(/[\\/]/).some(part => part === '..')
+}
+
 /**
  * 节点配置 → 生成参数（白名单）。
  *
@@ -562,10 +568,11 @@ export function mediaParamsOf(raw: Record<string, unknown> | undefined): {
     if (item && typeof item === 'object' && typeof (item as { url?: unknown }).url === 'string') return (item as { url: string }).url.trim()
     return ''
   }
+  // 参考地址允许公网地址、本地外链与项目内媒体地址：本地素材在生成时按需上传为公网地址。
   const references = Array.isArray(raw.references)
     ? [...new Set(raw.references
       .map(referenceUrl)
-      .filter(url => /^(https?:\/\/|\/drama-asset\/)/i.test(url))
+      .filter(url => /^(https?:\/\/|\/drama-asset\/|\/drama-media\/)/i.test(url) || isProjectRelativeReference(url))
       .map(url => url.slice(0, 2000)))]
     : []
   if (references.length > 0) result.references = references.slice(0, 8)

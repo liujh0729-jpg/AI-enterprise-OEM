@@ -8,6 +8,7 @@ import { strOf } from '../shared/narrow.ts'
 import { BidService } from './bid-service.ts'
 import { CloudTables } from './cloud-tables.ts'
 import { CodeService, type CodeEnvProvider, type CodeExecutor } from './code/service.ts'
+import type { ApiTestRunnerDeps } from './code/apitest/runner.ts'
 import type { ReverseMcpService } from './code/reverse.ts'
 import { ConvertService } from './convert/service.ts'
 import { ExcelService } from './excel-service.ts'
@@ -87,8 +88,8 @@ export interface DailyDeps {
   /** 知识库项目清单（标书章节可绑定的库）。 */
   knowledgeProjects(): Array<{ name: string; count: number }>
   skills: { list(): Promise<Array<{ name: string; description: string }>>; get(name: string): Promise<{ content: string } | undefined> }
-  /** 编程卡片的宿主编译执行器与环境探测；缺省时卡片只读。 */
-  code?: { executor?: CodeExecutor; env?: CodeEnvProvider; reverse?: ReverseMcpService }
+  /** 编程卡片的宿主编译执行器与环境探测；缺省时卡片只读。`apiTest` 为 API/UI 测试框架注入宿主工具、模型网关与 shell。 */
+  code?: { executor?: CodeExecutor; env?: CodeEnvProvider; reverse?: ReverseMcpService; apiTest?: ApiTestRunnerDeps }
   /** 桌面端 Office 引擎；缺省时 Excel 只做模型内编辑与 xlsx 导出。 */
   office?: OfficeDocumentAdapter
   /** 受管浏览器发布桥：Chrome 插件优先，CDP 兜底。 */

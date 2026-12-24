@@ -21,12 +21,11 @@ export class AccessSetupService {
     token: string,
     surface: AccessSurface = 'USER',
   ) {
-    const [rechargeCount, settings, integration] = await Promise.all([
+    const [rechargeCount, settings] = await Promise.all([
       this.prisma.rechargeOrder.count({
         where: { userId: user.userId, status: 'PAID' },
       }),
       this.modelSettings.settings(user, token),
-      this.integration.view(),
     ]);
     const textSlot = settings.slots.find((slot) => slot.mediaType === 'text');
     const channel = settings.channels.find(
@@ -44,12 +43,9 @@ export class AccessSetupService {
           : ('RECHARGE_OR_MODEL' as const),
       rechargeCompleted,
       modelConfigured,
-      // AIPDD 关闭时，首次使用引导不适用：平台必须能进入本地工作台。
-      completed: !integration.enabled
-        ? true
-        : surface === 'ADMIN'
-          ? modelConfigured
-          : rechargeCompleted || modelConfigured,
+      // 不再把积分充值或模型配置作为进入系统的强校验：
+      // 状态字段仅用于界面展示/引导，具体功能不可用时按业务错误提示（积分不足时提示充值积分）。
+      completed: true,
     };
   }
 
@@ -74,6 +70,7 @@ export class AccessSetupService {
         awcoinVisible: gated,
       },
       storage: { configured: oss.configured },
+      allowUserModelConfig: channelPolicy.allowUserModelConfig !== false,
     };
   }
 }

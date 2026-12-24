@@ -443,4 +443,28 @@ describe('上传流失败清理', () => {
     expect(saved.relative).toMatch(/^assets\/uploads\/[0-9a-f-]+\.png$/)
     expect(await readdir(dir)).toHaveLength(1)
   })
+
+  it('超出大小上限时按 MB 口径报错并清理半成品（1MB 上限）', async () => {
+    const dir = join(workspace, 'uploads')
+    const oversized = Readable.from((async function* () {
+      yield Buffer.alloc(600 * 1024)
+      yield Buffer.alloc(600 * 1024)
+    })())
+    await expect(saveUploadStream(
+      oversized as unknown as IncomingMessage,
+      dir,
+      'assets/uploads',
+      'huge.mp4',
+      1024 * 1024,
+    )).rejects.toThrow('上传文件超过 1MB')
+    expect(await readdir(dir)).toEqual([])
+  })
+
+  it('formatUploadLimit：1024MB 及以上显示 GB，其它显示 MB', async () => {
+    const { formatUploadLimit } = await import('../src/assets/files.ts')
+    expect(formatUploadLimit(1024 * 1024 * 1024)).toBe('1GB')
+    expect(formatUploadLimit(2 * 1024 * 1024 * 1024)).toBe('2GB')
+    expect(formatUploadLimit(100 * 1024 * 1024)).toBe('100MB')
+    expect(formatUploadLimit(100)).toBe('0MB')
+  })
 })

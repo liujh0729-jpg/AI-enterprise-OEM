@@ -2,7 +2,7 @@
  * 视频剪辑工作台的纯逻辑层：时间线层的增删改、吸附、缩放换算与可撤销历史。
  *
  * 不碰 DOM 与网络，面板只负责把这里的文档渲染出来并发起播放；
- * 同一份文档也由 Agent 工具（`vectcut_editor_*`）读写，所以所有操作都返回新对象、不改入参。
+ * 同一份文档也由 Agent 工具（`aipddcut_editor_*`）读写，所以所有操作都返回新对象、不改入参。
  */
 
 /** 时间线上一层：一条轨道。 */
@@ -131,6 +131,38 @@ export interface EditorView {
 export const MIN_CLIP_US = 100_000
 const MAX_UNDO = 50
 
+/**
+ * 片段类型 → 应放置的轨道类型：audio 只进音频轨，text 只进文字轨，video / image 只进视频轨。
+ * @param clipKind - 片段类型。
+ * @returns 可容纳该片段的轨道类型。
+ */
+export function trackKindForClipKind(clipKind: EditorClip['kind']): EditorTrack['kind'] {
+  if (clipKind === 'audio') return 'audio'
+  if (clipKind === 'text') return 'text'
+  return 'video'
+}
+
+/** 轨道类型的中文名，用于错误提示。 */
+function trackKindLabel(trackKind: EditorTrack['kind']): string {
+  return trackKind === 'audio' ? '音频轨道' : trackKind === 'text' ? '文字轨道' : '视频轨道'
+}
+
+/** 片段类型的中文名，用于错误提示。 */
+function clipKindLabel(clipKind: EditorClip['kind']): string {
+  return clipKind === 'audio' ? '音频片段' : clipKind === 'text' ? '文字片段' : clipKind === 'image' ? '图片片段' : '视频片段'
+}
+
+/**
+ * 片段类型与轨道类型必须匹配：视频 / 图片片段只能放在视频轨，音频片段只能放在音频轨，文字片段只能放在文字轨。
+ * @param clipKind - 片段类型。
+ * @param trackKind - 目标轨道类型。
+ * @param trackName - 目标轨道名称（用于错误提示）。
+ */
+export function assertClipFitsTrack(clipKind: EditorClip['kind'], trackKind: EditorTrack['kind'], trackName?: string): void {
+  if (trackKindForClipKind(clipKind) === trackKind) return
+  throw new Error(`${clipKindLabel(clipKind)}不能放到${trackKindLabel(trackKind)}${trackName ? `「${trackName}」` : ''}上`)
+}
+
 /** 新建文档：默认一条视频轨、一条音频轨、一条文字轨。 */
 export function createDocument(input: { width?: number; height?: number; fps?: number } = {}): EditorDocument {
   return {
@@ -252,6 +284,7 @@ export function addClip(document: EditorDocument, input: Omit<EditorClip, 'id'>)
   const track = document.tracks.find(item => item.id === input.trackId)
   if (track === undefined) throw new Error(`轨道 ${input.trackId} 不存在`)
   if (track.locked) throw new Error(`轨道「${track.name}」已锁定`)
+  assertClipFitsTrack(input.kind, track.kind, track.name)
   if (input.durationUs < MIN_CLIP_US) throw new Error(`片段至少 ${MIN_CLIP_US / 1_000_000} 秒`)
   if (input.startUs < 0) throw new Error('开始时间不能为负')
   if (input.speed < 0.1 || input.speed > 10) throw new Error('速度范围是 0.1-10')
@@ -279,6 +312,7 @@ export function updateClip(document: EditorDocument, clipId: string, patch: Clip
   const track = document.tracks.find(item => item.id === next.trackId)
   if (track === undefined) throw new Error(`轨道 ${next.trackId} 不存在`)
   if (track.locked) throw new Error(`轨道「${track.name}」已锁定`)
+  assertClipFitsTrack(next.kind, track.kind, track.name)
   if (next.startUs < 0) throw new Error('开始时间不能为负')
   if (next.durationUs < MIN_CLIP_US) throw new Error(`片段至少 ${MIN_CLIP_US / 1_000_000} 秒`)
   if (next.speed < 0.1 || next.speed > 10) throw new Error('速度范围是 0.1-10')
@@ -333,6 +367,7 @@ export function moveClip(document: EditorDocument, clipId: string, trackId: stri
   const track = document.tracks.find(item => item.id === trackId)
   if (track === undefined) throw new Error(`轨道 ${trackId} 不存在`)
   if (track.locked) throw new Error(`轨道「${track.name}」已锁定`)
+  assertClipFitsTrack(current.kind, track.kind, track.name)
   const start = Math.max(0, Math.round(startUs))
   const clash = overlapping(document, trackId, start, current.durationUs, clipId)
   if (clash.length > 0) throw new Error(`轨道「${track.name}」在该时间段已有片段「${clash[0]?.name ?? ''}」`)
@@ -455,6 +490,148 @@ export function renameTrack(document: EditorDocument, trackId: string, name: str
   return commit(document, { tracks: document.tracks.map(item => (item.id === trackId ? { ...item, name: clean } : item)) })
 }
 
+/* ── 视频片段：分离音频 / 人声分离 ── */
+
+/** 分离产物角色：整段音频 / 人声 / 伴奏。 */
+export type SeparationRole = 'audio' | 'vocal' | 'accompaniment'
+
+/** 服务端返回的一个分离产物：生成文件的路径、片段显示名与角色。 */
+export interface SeparationFileInput {
+  readonly path: string
+  readonly name: string
+  readonly role?: SeparationRole
+}
+
+/** 分离角色的中文名，用于片段命名与界面提示。 */
+export function separationRoleLabel(role: SeparationRole): string {
+  return role === 'vocal' ? '人声' : role === 'accompaniment' ? '伴奏' : '音频'
+}
+
+/**
+ * 分离产物的片段显示名：去掉原素材扩展名，拼上角色后缀（如「镜头.mp4」→「镜头-音频」），最长 80 字。
+ * @param sourceName - 原视频片段名。
+ * @param role - 产物角色。
+ * @returns 新片段显示名。
+ */
+export function separationClipName(sourceName: string, role: SeparationRole): string {
+  const raw = String(sourceName ?? '').trim()
+  const withoutExt = raw.replace(/\.[A-Za-z0-9]{1,8}$/u, '')
+  const base = (withoutExt === '' ? raw : withoutExt) || '视频'
+  return `${base.slice(0, 74)}-${separationRoleLabel(role)}`
+}
+
+/**
+ * 是否为可执行「分离音频 / 人声分离」的片段：必须是视频片段且带素材路径。
+ * 音频、图片、文字片段都返回 false，右键菜单据此显示/隐藏两项。
+ * @param clip - 待判断的片段（可为空）。
+ * @returns 可分离时为 true。
+ */
+export function canSeparateAudio(clip: Pick<EditorClip, 'kind' | 'path'> | undefined | null): boolean {
+  if (!clip) return false
+  return clip.kind === 'video' && String(clip.path ?? '').trim() !== ''
+}
+
+/**
+ * 在指定轨道上从 startUs 起找第一个不重叠的起点：先试原位置，冲突时每次后移一个片段时长（最多 60 次）。
+ * 与面板 addClipAt 的找空隙方式一致。
+ * @param document - 当前文档。
+ * @param trackId - 目标轨道 id。
+ * @param startUs - 期望起点（微秒）。
+ * @param durationUs - 片段时长（微秒）。
+ * @returns 可放置的起点；找不到时抛中文错误。
+ */
+export function findFreeStart(document: EditorDocument, trackId: string, startUs: number, durationUs: number): number {
+  let start = Math.max(0, Math.round(startUs))
+  for (let attempt = 0; attempt < 60 && overlapping(document, trackId, start, durationUs).length > 0; attempt += 1) {
+    start += durationUs
+  }
+  if (overlapping(document, trackId, start, durationUs).length > 0) throw new Error('音频轨道没有足够的空位放置分离结果，请先整理时间线')
+  return start
+}
+
+/** 一次分离规划的结果：新文档（含撤销历史）、新增的轨道与片段。 */
+export interface PlannedSeparation {
+  readonly document: EditorDocument
+  readonly tracks: EditorTrack[]
+  readonly clips: EditorClip[]
+}
+
+/**
+ * 把分离出来的音频产物加到文档上：
+ * - 每个产物优先落到与视频片段同一时间的空闲音频轨（未锁定、该区间无重叠）；
+ * - 现有音频轨都被占用时自动新建一条音频轨；
+ * - 新片段 `kind: 'audio'`、`startUs` 尽量与视频片段一致，时长相同，`volume: 1`，保留原视频片段不动；
+ * - 整次分离只记一条撤销历史。
+ * 轨道类型由 `trackKindForClipKind` 决定并经 `assertClipFitsTrack` 校验，音频只会进音频轨。
+ * @param document - 当前文档。
+ * @param sourceClipId - 被分离的视频片段 id。
+ * @param files - 分离产物（路径 / 显示名 / 角色）。
+ * @returns 新文档与新增的轨道/片段；源片段不是视频或产物为空时抛中文错误。
+ */
+export function planSeparatedClips(
+  document: EditorDocument,
+  sourceClipId: string,
+  files: readonly SeparationFileInput[],
+): PlannedSeparation {
+  const source = document.clips.find(clip => clip.id === sourceClipId)
+  if (source === undefined) throw new Error(`片段 ${sourceClipId} 不存在`)
+  if (source.kind !== 'video') throw new Error('只有视频片段支持分离音频或人声分离')
+  if (files.length === 0) throw new Error('没有可添加的分离结果')
+  const durationUs = Math.max(MIN_CLIP_US, Math.round(source.durationUs))
+  let tracks: EditorTrack[] = [...document.tracks]
+  let clips: EditorClip[] = [...document.clips]
+  const createdTracks: EditorTrack[] = []
+  const createdClips: EditorClip[] = []
+  for (const file of files) {
+    const filePath = String(file?.path ?? '').trim()
+    if (filePath === '') throw new Error('分离结果缺少文件路径')
+    const role: SeparationRole = file.role === 'vocal' || file.role === 'accompaniment' ? file.role : 'audio'
+    const name = String(file?.name ?? '').trim() || separationClipName(source.name, role)
+    let working: EditorDocument = { ...document, tracks, clips }
+    // 第一条在该区间空闲的音频轨；找不到就新建一条音频轨，保证新片段与视频片段对齐。
+    let track = tracks.find(item =>
+      item.kind === 'audio'
+      && !item.locked
+      && overlapping(working, item.id, source.startUs, durationUs).length === 0)
+    if (track === undefined) {
+      const count = tracks.filter(item => item.kind === 'audio').length + 1
+      track = {
+        id: `audio-${count}-${Date.now().toString(36)}`,
+        kind: 'audio',
+        name: `音频 ${count}`,
+        locked: false,
+        muted: false,
+        hidden: false,
+      }
+      tracks = [...tracks, track]
+      createdTracks.push(track)
+      working = { ...document, tracks, clips }
+    }
+    assertClipFitsTrack('audio', track.kind, track.name)
+    const startUs = findFreeStart(working, track.id, source.startUs, durationUs)
+    const clip: EditorClip = {
+      id: nextClipId({ clips }),
+      trackId: track.id,
+      name: name.slice(0, 80),
+      path: filePath,
+      kind: 'audio',
+      startUs,
+      durationUs,
+      trimStartUs: 0,
+      speed: 1,
+      volume: 1,
+      text: '',
+    }
+    clips = [...clips, clip]
+    createdClips.push(clip)
+  }
+  return {
+    document: commit(document, { tracks, clips }),
+    tracks: createdTracks,
+    clips: createdClips,
+  }
+}
+
 /** 把播放头移到某个时间点（钳制到不早于 0）。 */
 export function seek(document: EditorDocument, playheadUs: number): EditorDocument {
   return { ...document, playheadUs: Math.max(0, Math.round(playheadUs)) }
@@ -525,6 +702,120 @@ export function timecode(us: number, withMillis = false): string {
 export function clipAtPlayhead(document: EditorDocument, trackId: string): EditorClip | undefined {
   const at = document.playheadUs
   return clipsOfTrack(document, trackId).find(clip => at >= clip.startUs && at < clip.startUs + clip.durationUs)
+}
+
+/* ── 预览：按轨道配置（隐藏 / 静音 / 多视频轨 / 音频轨）挑选播放头处的画面与声音 ── */
+
+/** 预览画面图层：一条可见图片/视频片段，按导出叠层顺序排列（底 → 顶）。 */
+export interface PreviewVisualEntry {
+  readonly trackId: string
+  readonly trackIndex: number
+  readonly clip: EditorClip
+}
+
+/** 预览声音条目：一条未静音、未隐藏轨道上的音频片段。 */
+export interface PreviewAudioEntry {
+  readonly trackId: string
+  readonly trackIndex: number
+  readonly clip: EditorClip
+  /** 片段音量（0–2，与导出 gain() 同口径；`<audio>.volume` 只支持 0–1，播放时钳制）。 */
+  readonly volume: number
+}
+
+/** 预览文字图层：一条可见文字轨在播放头处的文字片段。 */
+export interface PreviewTextEntry {
+  readonly trackId: string
+  readonly trackIndex: number
+  readonly clip: EditorClip
+}
+
+/**
+ * 预览音量：与导出渲染的 gain() 同一口径（见 src/tools/aipddcut/editor-render.ts），
+ * 缺省按 1；非正数或非法值按 0（静音）；上限 2（EditorClip.volume 的合法范围）。
+ * @param volume - 片段上的 volume 字段。
+ * @returns 0..2 的线性音量。
+ */
+export function previewClipVolume(volume: unknown): number {
+  if (volume === undefined || volume === null) return 1
+  const value = Number(volume)
+  if (!Number.isFinite(value) || value <= 0) return 0
+  return Math.min(2, value)
+}
+
+/** 片段在播放头处：playheadUs ∈ [startUs, startUs + durationUs)。 */
+function coversPlayhead(document: EditorDocument, clip: EditorClip): boolean {
+  return document.playheadUs >= clip.startUs && document.playheadUs < clip.startUs + clip.durationUs
+}
+
+/** 轨道索引表：找不到返回 undefined（与导出渲染的 visibleClips 一致，无轨道则跳过）。 */
+function trackIndexById(document: EditorDocument): Map<string, { track: EditorTrack; index: number }> {
+  const byId = new Map<string, { track: EditorTrack; index: number }>()
+  document.tracks.forEach((track, index) => { byId.set(track.id, { track, index }) })
+  return byId
+}
+
+/**
+ * 预览画面图层：所有未隐藏轨道上、覆盖播放头且带素材路径的图片/视频片段，
+ * 顺序与导出渲染 renderMp4 的叠加顺序一致（按 document.clips 顺序，后出现的盖在上面）。
+ * 轨道的静音只影响声音，不影响画面。
+ * @param document - 当前剪辑文档。
+ * @returns 叠层顺序（底 → 顶）的画面图层。
+ */
+export function previewVisualLayers(document: EditorDocument): PreviewVisualEntry[] {
+  const entries: PreviewVisualEntry[] = []
+  const tracks = trackIndexById(document)
+  for (const clip of document.clips) {
+    if (clip.kind !== 'video' && clip.kind !== 'image') continue
+    if (String(clip.path ?? '') === '') continue
+    if (!coversPlayhead(document, clip)) continue
+    const info = tracks.get(clip.trackId)
+    if (info === undefined || info.track.hidden === true) continue
+    // 历史文档里轨道类型与片段类型不匹配（如视频片段落在音频轨）时不当画面渲染。
+    if (trackKindForClipKind(clip.kind) !== info.track.kind) continue
+    entries.push({ trackId: clip.trackId, trackIndex: info.index, clip })
+  }
+  return entries
+}
+
+/**
+ * 预览声音条目：所有未静音、未隐藏轨道上覆盖播放头的音频片段（多轨即混音同时播放）。
+ * 与导出渲染一致（src/tools/aipddcut/editor-render.ts 的 renderWav 注释：只混音频轨道，忽略视频轨的声音），
+ * 视频轨在预览里永远静音。
+ * @param document - 当前剪辑文档。
+ * @returns 按片段顺序排列的发声条目。
+ */
+export function previewAudioLayers(document: EditorDocument): PreviewAudioEntry[] {
+  const entries: PreviewAudioEntry[] = []
+  const tracks = trackIndexById(document)
+  for (const clip of document.clips) {
+    if (clip.kind !== 'audio') continue
+    if (String(clip.path ?? '') === '') continue
+    if (!coversPlayhead(document, clip)) continue
+    const info = tracks.get(clip.trackId)
+    if (info === undefined || info.track.hidden === true || info.track.muted === true) continue
+    if (trackKindForClipKind(clip.kind) !== info.track.kind) continue
+    entries.push({ trackId: clip.trackId, trackIndex: info.index, clip, volume: previewClipVolume(clip.volume) })
+  }
+  return entries
+}
+
+/**
+ * 预览文字图层：所有未隐藏轨道上覆盖播放头且有内容的文字片段，按导出烧录顺序排列。
+ * @param document - 当前剪辑文档。
+ * @returns 文字图层（底 → 顶）。
+ */
+export function previewTextLayers(document: EditorDocument): PreviewTextEntry[] {
+  const entries: PreviewTextEntry[] = []
+  const tracks = trackIndexById(document)
+  for (const clip of document.clips) {
+    if (clip.kind !== 'text' || !clip.text) continue
+    if (!coversPlayhead(document, clip)) continue
+    const info = tracks.get(clip.trackId)
+    if (info === undefined || info.track.hidden === true) continue
+    if (trackKindForClipKind(clip.kind) !== info.track.kind) continue
+    entries.push({ trackId: clip.trackId, trackIndex: info.index, clip })
+  }
+  return entries
 }
 
 /* ── 向导式计算：淡入淡出曲线 / 分贝换算 / 均衡器预设 / 混合模式 / 响度增益 ── */

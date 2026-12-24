@@ -47,10 +47,10 @@ describe('创作功能要求矩阵', () => {
     const checksOf = (id: string): string[] => capabilityOf(id).requirements.map(requirement => requirement.check)
     expect(checksOf('drama-compose')).toEqual(['ffmpeg', 'ffmpeg-encoders', 'ffprobe', 'disk'])
     expect(checksOf('jianying-automation')).toEqual([
-      'key-aipdd', 'ffmpeg', 'ffprobe', 'vectcut-editor', 'vectcut-draft-writable', 'vectcut-editor-app', 'disk',
+      'key-aipdd', 'ffmpeg', 'ffprobe', 'aipddcut-editor', 'aipddcut-draft-writable', 'aipddcut-editor-app', 'disk',
     ])
     expect(checksOf('video-editor')).toEqual([
-      'ffmpeg', 'ffprobe', 'key-aipdd', 'memory', 'vectcut-draft-writable', 'vectcut-editor', 'disk',
+      'ffmpeg', 'ffprobe', 'key-aipdd', 'memory', 'aipddcut-draft-writable', 'aipddcut-editor', 'disk',
     ])
     expect(checksOf('image-editor')).toEqual(['memory', 'disk'])
     expect(checksOf('media-gen')).toEqual(['key-aipdd', 'key-mediakit', 'key-tos', 'disk'])
@@ -164,7 +164,7 @@ describe('环境监测新增检测项', () => {
 
     const report = await scan(runWith(''))
     const byId = new Map(report.items.map(item => [item.id, item]))
-    expect(byId.get('vectcut-draft-writable')).toMatchObject({ group: 'vectcut', status: 'ok', path: draft })
+    expect(byId.get('aipddcut-draft-writable')).toMatchObject({ group: 'aipddcut', status: 'ok', path: draft })
     expect(byId.get('comfyui-custom-nodes')).toMatchObject({ group: 'render', status: 'ok', path: customNodes })
     expect(report.items.filter(item => item.id === 'memory')).toHaveLength(1)
     expect(report.items.filter(item => item.id === 'disk')).toHaveLength(1)
@@ -240,7 +240,7 @@ describe('环境监测新增检测项', () => {
     const unconfigured = await scan(runWith(''))
     const byId = new Map(unconfigured.items.map(item => [item.id, item]))
     expect(byId.get('comfyui-custom-nodes')).toMatchObject({ status: 'info' })
-    expect(byId.get('vectcut-draft-writable')).toMatchObject({ status: 'info' })
+    expect(byId.get('aipddcut-draft-writable')).toMatchObject({ status: 'info' })
 
     await mkdir(join(dir, 'comfyui'), { recursive: true })
     await writeFile(join(dir, 'comfyui', 'config.json'), JSON.stringify({ customNodesDir: join(dir, 'does-not-exist') }))

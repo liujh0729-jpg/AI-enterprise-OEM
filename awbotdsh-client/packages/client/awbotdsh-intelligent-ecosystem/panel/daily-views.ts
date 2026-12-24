@@ -371,6 +371,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       codeWechatPage: '',
       codeTaskDetail: '',
       codeUseUx: true,
+      codeUsePrinciples: true,
       codeSkills: null,
       codePlans: null,
       codeSkillId: '',
@@ -412,6 +413,14 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       codePreviewRunId: 0,
       codePreviewUrl: '',
       codeAutoPreview: true,
+      // API/UI 测试框架：用例文件列表、当前编辑的用例、最近一次运行与运行记录。
+      apiTests: null,
+      apiTestPath: 'demo.json',
+      apiTestText: '',
+      apiTestBusy: false,
+      apiTestMessage: '',
+      apiTestRun: null,
+      apiTestRuns: null,
       codeReverse: null,
       codeReverseOpen: false,
       codeReverseLoading: false,
@@ -4039,6 +4048,12 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       D.wsFile = ''
       D.wsText = ''
       D.wsEntries = null
+      D.apiTests = null
+      D.apiTestRun = null
+      D.apiTestRuns = null
+      D.apiTestMessage = ''
+      D.apiTestPath = 'demo.json'
+      D.apiTestText = ''
       if (silent) renderKeepScroll()
       else render()
       void loadWorkspace('.')
@@ -4047,6 +4062,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       loadGit(project)
       loadScripts(project)
       if (D.codeTab === 'reverse') loadCodeReverse()
+      if (D.codeTab === 'apitest') loadApiTests(project)
     }
 
     /**
@@ -4529,6 +4545,304 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       })
     }
 
+    /* ------------------------------------------------ API/UI 测试框架（熔炼自 HttpRunner v5） */
+
+    function loadApiTests (project) {
+      if (!project) return
+      apiGet('code/apitest/list', { projectId: project.id }).then(function (items) {
+        D.apiTests = items || []
+        renderKeepScroll()
+      }).catch(function (error) {
+        D.apiTests = []
+        D.apiTestMessage = error && error.message ? error.message : String(error)
+        renderKeepScroll()
+      })
+    }
+
+    /** 打开一个用例文件：读取文本到编辑器，并刷新运行记录。 */
+    function openApiTest (project, path) {
+      if (!project || !path) return
+      D.apiTestPath = path
+      D.apiTestMessage = ''
+      apiGet('code/apitest/read', { projectId: project.id, path: path }).then(function (result) {
+        D.apiTestText = result && typeof result.text === 'string' ? result.text : ''
+        render()
+      }).catch(function (error) {
+        D.apiTestMessage = error && error.message ? error.message : String(error)
+        render()
+      })
+    }
+
+    /** 新建一个默认模板用例（JSON），填入编辑器等待保存。 */
+    function newApiTest (project) {
+      D.apiTestMessage = ''
+      if (!D.apiTests) loadApiTests(project)
+      apiGet('code/apitest/template', { format: 'json' }).then(function (result) {
+        D.apiTestPath = uniqueApiTestPath('demo.json')
+        D.apiTestText = result && typeof result.text === 'string' ? result.text : ''
+        render()
+      }).catch(function (error) {
+        D.apiTestMessage = error && error.message ? error.message : String(error)
+        render()
+      })
+    }
+
+    /** 生成不重名的默认文件名：demo.json → demo-2.json → demo-3.json。 */
+    function uniqueApiTestPath (base) {
+      var existing = (D.apiTests || []).map(function (item) { return item.path })
+      if (existing.indexOf(base) < 0) return base
+      var dot = base.lastIndexOf('.')
+      var stem = dot > 0 ? base.slice(0, dot) : base
+      var ext = dot > 0 ? base.slice(dot) : ''
+      for (var index = 2; index < 1000; index += 1) {
+        var candidate = stem + '-' + index + ext
+        if (existing.indexOf(candidate) < 0) return candidate
+      }
+      return base
+    }
+
+    /** 保存编辑器里的用例文本到工程目录。 */
+    function saveApiTest (project, thenRun?) {
+      if (!project) return
+      var path = String(D.apiTestPath || '').trim()
+      if (!path) { toast(t('daily.apiTestPathRequired'), 'error'); return }
+      if (!String(D.apiTestText || '').trim()) { toast(t('daily.apiTestTextRequired'), 'error'); return }
+      D.apiTestBusy = true
+      D.apiTestMessage = ''
+      render()
+      api('code/apitest/save', { projectId: project.id, path: path, text: D.apiTestText }).then(function (result) {
+        D.apiTestMessage = t('daily.apiTestSaved', { path: result && result.path ? result.path : path })
+        toast(D.apiTestMessage, 'ok')
+        loadApiTests(project)
+        if (thenRun) runApiTest(project, path)
+      }).catch(function (error) {
+        D.apiTestMessage = error && error.message ? error.message : String(error)
+        toast(D.apiTestMessage, 'error')
+      }).finally(function () {
+        D.apiTestBusy = false
+        render()
+      })
+    }
+
+    /** 运行一个用例文件（path）或编辑器里的文本（runText=true 时先不保存直接跑文本）。 */
+    function runApiTest (project, path, runText?) {
+      if (!project) return
+      var target = path || D.apiTestPath
+      var body: Record<string, unknown> = { projectId: project.id }
+      if (runText) {
+        if (!String(D.apiTestText || '').trim()) { toast(t('daily.apiTestTextRequired'), 'error'); return }
+        body.text = D.apiTestText
+        body.format = /\.ya?ml$/i.test(String(target || '')) ? 'yaml' : 'json'
+      } else {
+        if (!target) { toast(t('daily.apiTestPathRequired'), 'error'); return }
+        body.path = target
+      }
+      D.apiTestBusy = true
+      D.apiTestMessage = ''
+      render()
+      api('code/apitest/run', body).then(function (record) {
+        D.apiTestRun = record || null
+        D.apiTestMessage = record && record.success ? t('daily.apiTestPassed') : t('daily.apiTestFailed')
+        toast(D.apiTestMessage, record && record.success ? 'ok' : 'error')
+        loadApiTestRuns(project)
+      }).catch(function (error) {
+        D.apiTestMessage = error && error.message ? error.message : String(error)
+        toast(D.apiTestMessage, 'error')
+      }).finally(function () {
+        D.apiTestBusy = false
+        render()
+      })
+    }
+
+    function loadApiTestRuns (project) {
+      if (!project) return
+      apiGet('code/apitest/runs', { projectId: project.id }).then(function (items) {
+        D.apiTestRuns = items || []
+        renderKeepScroll()
+      }).catch(function () {
+        D.apiTestRuns = []
+      })
+    }
+
+    function openApiTestRun (id) {
+      apiGet('code/apitest/run-detail', { id: id }).then(function (record) {
+        D.apiTestRun = record || null
+        renderKeepScroll()
+      }).catch(function (error) {
+        D.apiTestMessage = error && error.message ? error.message : String(error)
+        renderKeepScroll()
+      })
+    }
+
+    function removeApiTest (project, path) {
+      if (!project || !path) return
+      confirmDialog(t('daily.apiTestRemoveConfirm', { path: path }), { confirmLabel: t('common.delete') }).then(function (ok) {
+        if (!ok) return
+        api('code/apitest/remove', { projectId: project.id, path: path }).then(function () {
+          if (D.apiTestPath === path) { D.apiTestPath = ''; D.apiTestText = '' }
+          toast(t('daily.apiTestRemoved'), 'ok')
+          loadApiTests(project)
+        }).catch(reportError)
+      })
+    }
+
+    function clearApiTestRuns (project) {
+      if (!project) return
+      api('code/apitest/clear-runs', { projectId: project.id }).then(function () {
+        D.apiTestRuns = []
+        D.apiTestRun = null
+        toast(t('daily.apiTestRunsCleared'), 'ok')
+        renderKeepScroll()
+      }).catch(reportError)
+    }
+
+    /** 把「用 daily_code_apitest 写并跑测试」的任务提示复制到剪贴板。 */
+    function copyApiTestPrompt (project) {
+      var prompt = t('daily.apiTestPrompt', { name: project.name, path: project.path, projectId: String(project.id) })
+      copyCodeText(prompt)
+    }
+
+    /** 渲染一条运行结果：每步的状态、耗时、断言与错误。 */
+    function apiTestRunView (record) {
+      if (!record) return null
+      var summary = record.summary || {}
+      var details = Array.isArray(summary.details) ? summary.details : []
+      return h('div', { class: 'panel code-apitest-result' },
+        h('div', { class: 'toolbar' },
+          h('strong', null, (record.success ? '✓ ' : '✗ ') + (record.name || t('daily.apiTestRunTitle'))),
+          h('span', { class: 'pill ' + (record.success ? 'status-completed' : 'status-failed') },
+            t('daily.apiTestSummary', { passed: String(summary.passed || 0), total: String(summary.total || 0), errors: String(summary.errors || 0) })),
+          h('span', { class: 'muted' }, (record.elapsed_ms !== undefined ? String(record.elapsed_ms) : String(summary.elapsed_ms || 0)) + ' ms')),
+        details.length
+          ? h('div', null, details.map(function (step, stepIndex) {
+            var response = step.response || {}
+            return h('div', { class: 'code-apitest-step ' + (step.success ? 'pass' : 'fail') },
+              h('div', { class: 'toolbar' },
+                h('span', { class: 'pill ' + (step.success ? 'status-completed' : 'status-failed') }, step.success ? '✓' : '✗'),
+                h('strong', null, String(step.name || ('#' + (stepIndex + 1)))),
+                h('span', { class: 'muted' }, String(step.step_type || 'request')),
+                step.response ? h('span', { class: 'pill' }, t('daily.apiTestStatusCode', { code: String(response.status_code) })) : null,
+                h('span', { class: 'muted' }, String(step.elapsed_ms || 0) + ' ms')),
+              step.request ? h('div', { class: 'muted code-path' }, String(step.request.method || '') + ' ' + String(step.request.url || '')) : null,
+              step.error ? h('div', { class: 'notice error' }, step.error) : null,
+              (step.validators && step.validators.length)
+                ? h('div', null, step.validators.map(function (item) {
+                  return h('div', { class: 'muted' },
+                    (item.check_result ? '✓ ' : '✗ ') + item.check + ' ' + item.comparator + ' ' + JSON.stringify(item.expect_value) +
+                    (item.check_result ? '' : '（实际 ' + JSON.stringify(item.actual_value) + '）') + (item.msg ? ' · ' + item.msg : ''))
+                }))
+                : null,
+              step.export_vars && Object.keys(step.export_vars).length
+                ? h('div', { class: 'muted' }, t('daily.apiTestExtracted') + '：' + JSON.stringify(step.export_vars))
+                : null)
+          }))
+          : h('div', { class: 'muted' }, t('daily.apiTestNoSteps')))
+    }
+
+    function codeApiTestPanel (project) {
+      var tests = D.apiTests
+      var active = tests || []
+      var runs = D.apiTestRuns || []
+      return h('div', { class: 'code-stack code-apitest' },
+        h('div', { class: 'panel code-output-card' },
+          h('div', { class: 'code-task-head' },
+            h('strong', null, t('daily.apiTestTitle')),
+            h('span', { class: 'muted' }, t('daily.apiTestHint')),
+            h('span', { class: 'spacer' }),
+            h('button', { class: 'btn small', disabled: D.apiTestBusy, onclick: function () { copyApiTestPrompt(project) } }, t('daily.apiTestCopyPrompt'))),
+          D.apiTestMessage ? h('div', { class: 'notice', role: 'status' },
+            D.apiTestMessage,
+            h('button', { class: 'btn small', onclick: function () { D.apiTestMessage = ''; renderKeepScroll() } }, '×')) : null,
+          h('div', { class: 'toolbar' },
+            h('button', { class: 'btn small', disabled: D.apiTestBusy, onclick: function () { loadApiTests(project) } }, t('common.refresh')),
+            h('button', { class: 'btn small', disabled: D.apiTestBusy, onclick: function () { newApiTest(project) } }, t('daily.apiTestNew')),
+            h('button', {
+              class: 'btn small', disabled: D.apiTestBusy,
+              onclick: function () { runApiTest(project, D.apiTestPath, true) },
+            }, t('daily.apiTestRunText')),
+            h('button', {
+              class: 'btn small primary', disabled: D.apiTestBusy,
+              onclick: function () { saveApiTest(project, true) },
+            }, t('daily.apiTestSaveAndRun'))),
+          active.length
+            ? h('div', { class: 'code-apitest-files' }, active.map(function (item) {
+              var isActive = item.path === D.apiTestPath
+              return h('div', { class: 'row-between code-apitest-file' },
+                h('button', {
+                  class: 'link code-apitest-open' + (isActive ? ' active' : ''),
+                  title: item.path,
+                  onclick: function () { openApiTest(project, item.path) },
+                }, item.path),
+                h('div', { class: 'toolbar' },
+                  h('span', { class: 'muted' }, String(item.size || 0) + ' B'),
+                  h('button', {
+                    class: 'btn small', disabled: D.apiTestBusy,
+                    onclick: function () { openApiTest(project, item.path) },
+                  }, t('daily.apiTestEdit')),
+                  h('button', {
+                    class: 'btn small', disabled: D.apiTestBusy,
+                    onclick: function () { runApiTest(project, item.path) },
+                  }, t('daily.apiTestRun')),
+                  h('button', {
+                    class: 'btn small danger', disabled: D.apiTestBusy,
+                    onclick: function () { removeApiTest(project, item.path) },
+                  }, t('common.delete'))))
+            }))
+            : h('div', { class: 'muted' }, tests === null ? t('common.loading') : t('daily.apiTestEmpty')),
+          h('div', { class: 'toolbar' },
+            field(t('daily.apiTestFilePath'), 'code-apitest-path', h('input', {
+              type: 'text',
+              id: 'code-apitest-path',
+              placeholder: 'demo.json',
+              value: D.apiTestPath,
+              class: 'grow-input',
+              onchange: function (event) { D.apiTestPath = event.target.value },
+            })),
+            h('button', { class: 'btn small', disabled: D.apiTestBusy, onclick: function () { saveApiTest(project) } }, t('daily.apiTestSave'))),
+          h('textarea', {
+            class: 'code-apitest-editor',
+            id: 'code-apitest-text',
+            rows: 12,
+            spellcheck: false,
+            placeholder: t('daily.apiTestEditorPlaceholder'),
+            oninput: function (event) { D.apiTestText = event.target.value },
+          }, D.apiTestText)),
+        codeApiTestResultCard(),
+        codeApiTestRunsCard(project))
+    }
+
+    function codeApiTestResultCard () {
+      if (!D.apiTestRun) return h('div', { class: 'panel code-output-card' },
+        h('div', { class: 'muted' }, t('daily.apiTestResultEmpty')))
+      return h('div', { class: 'panel code-output-card' },
+        h('div', { class: 'code-task-head' },
+          h('strong', null, t('daily.apiTestResultTitle')),
+          h('span', { class: 'spacer' }),
+          h('button', { class: 'btn small', onclick: function () { D.apiTestRun = null; renderKeepScroll() } }, t('common.close'))),
+        apiTestRunView(D.apiTestRun))
+    }
+
+    function codeApiTestRunsCard (project) {
+      var runs = D.apiTestRuns
+      return h('div', { class: 'panel code-output-card' },
+        h('div', { class: 'code-task-head' },
+          h('strong', null, t('daily.apiTestRunsTitle')),
+          h('span', { class: 'spacer' }),
+          h('button', { class: 'btn small', disabled: D.apiTestBusy, onclick: function () { loadApiTestRuns(project) } }, t('daily.apiTestRefreshRuns')),
+          h('button', { class: 'btn small', disabled: D.apiTestBusy, onclick: function () { clearApiTestRuns(project) } }, t('daily.apiTestClearRuns'))),
+        runs === null
+          ? h('div', { class: 'muted' }, t('common.loading'))
+          : runs.length
+            ? h('div', null, runs.slice(0, 20).map(function (item) {
+              return h('div', { class: 'row-between code-apitest-run' },
+                h('div', { style: 'min-width:0' },
+                  h('strong', null, (item.success ? '✓ ' : '✗ ') + (item.name || t('daily.apiTestRunTitle'))),
+                  h('div', { class: 'muted' }, '#' + String(item.id) + ' · ' + String(item.startedAt || '') + ' · ' + String(item.elapsed_ms || 0) + ' ms')),
+                h('button', { class: 'btn small', onclick: function () { openApiTestRun(item.id) } }, t('daily.apiTestViewRun')))
+            }))
+            : h('div', { class: 'muted' }, t('daily.apiTestRunsEmpty')))
+    }
+
     function runSelectedScript () {
       var found = (D.codeScripts || []).filter(function (item) { return item.name === D.codeScript })[0]
       if (!found) { toast(t('daily.codeNoScripts'), 'error'); return }
@@ -4888,20 +5202,50 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       }).catch(reportError)
     }
 
+    /** 把 code/principles 的返回拼成可放进提示词的文本（ub-mode 在前，UX/IxD 在后）。 */
+    function principlesBlock (res) {
+      if (!res) return ''
+      var parts: string[] = []
+      if (res.ubMode) parts.push(String(res.ubMode))
+      if (res.uxIxd) parts.push(String(res.uxIxd))
+      return parts.join('\n\n')
+    }
+
+    /** 预览编程原则（ub-mode 工程原则 + UX/IxD 设计规范）。 */
+    function previewCodePrinciples () {
+      apiGet('code/principles').then(function (res) {
+        var block = principlesBlock(res)
+        showModal(t('daily.codePrinciplesPreview'),
+          h('div', { class: 'code-principles-preview' },
+            h('pre', { class: 'code-ux-preview' }, block || t('daily.codePrinciplesEmpty'))),
+          [{ label: t('common.close'), kind: 'ghost' }], true)
+      }).catch(reportError)
+    }
+
     function copyCodePrompt (project) {
       var preset = D.codeTaskPreset || 'fix'
       var taskKey = 'daily.codeTask' + preset.charAt(0).toUpperCase() + preset.slice(1)
       var detail = D.codeTaskDetail.trim()
       var base = t('daily.codePrompt', { name: project.name, path: project.path }) + t(taskKey) + (detail ? '\n\n' + detail : '')
+      // 编程原则（减少屎山代码 + 优化客户体验）：默认附带，可在「附带编程原则」里关闭。
+      var principlesPromise = D.codeUsePrinciples === false
+        ? Promise.resolve(null)
+        : apiGet('code/principles').catch(function () { return null })
       var finishPrompt = function (text) {
-        if (!D.codeSkillId && !D.codePlanId) { copyCodeText(text); return }
+        var withPrinciples = function (body) {
+          principlesPromise.then(function (res) {
+            var block = principlesBlock(res)
+            copyCodeText(block ? body + '\n\n' + block : body)
+          })
+        }
+        if (!D.codeSkillId && !D.codePlanId) { withPrinciples(text); return }
         var params: Record<string, unknown> = { projectId: project.id }
         if (D.codePlanId) params.planId = D.codePlanId
         if (D.codeSkillId) params.skillIds = [D.codeSkillId]
         apiGet('code/superpowers/prompt', params).then(function (res) {
           var extra = res && res.prompt ? String(res.prompt) : ''
-          copyCodeText(extra ? text + '\n\n' + extra : text)
-        }).catch(function () { copyCodeText(text) })
+          withPrinciples(extra ? text + '\n\n' + extra : text)
+        }).catch(function () { withPrinciples(text) })
       }
       if (D.codeUseUx === false || preset === 'explain') {
         finishPrompt(base + '\n\n' + t('daily.codeUxOfflineHint'))
@@ -5216,7 +5560,16 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
               onchange: function (event) { D.codeUseUx = event.target.checked },
             }),
             h('span', null, t('daily.codeUseUx'))),
+          h('label', { class: 'check-row code-principles-toggle', title: t('daily.codeUsePrinciplesHint') },
+            h('input', {
+              type: 'checkbox',
+              id: 'code-use-principles',
+              checked: D.codeUsePrinciples !== false,
+              onchange: function (event) { D.codeUsePrinciples = event.target.checked },
+            }),
+            h('span', null, t('daily.codeUsePrinciples'))),
           h('button', { class: 'btn', disabled: D.codeBusy, onclick: function () { previewCodeUx(project) } }, t('daily.codePreviewUx')),
+          h('button', { class: 'btn', disabled: D.codeBusy, onclick: previewCodePrinciples }, t('daily.codePreviewPrinciples')),
           h('button', { class: 'btn primary', disabled: D.codeBusy, onclick: function () { copyCodePrompt(project) } }, t('daily.codeCopyTask'))),
         h('div', { class: 'toolbar code-task-superpowers' },
           field(t('daily.codeSkill'), 'code-task-skill',
@@ -5857,6 +6210,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
             },
           }, '▦ ' + (D.codeProject ? D.codeProject.name : t('daily.codeProjectButton')) + ' ▾'),
           codeProjectMenu()),
+        h('button', { class: 'btn small', title: t('daily.codeUsePrinciplesHint'), onclick: previewCodePrinciples }, '§ ' + t('daily.codePrinciples')),
         h('button', { class: 'btn small', onclick: codeEnvModal }, '⚙ ' + t('daily.codeEnv')))
     }
 
@@ -5890,7 +6244,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       }
     }
 
-    /** 工程主标签：工作区 / 运行 / 设备预览 / AI 助手 / 版本管理 / 产物与打包 / 逆向工程。 */
+    /** 工程主标签：工作区 / 运行 / 设备预览 / AI 助手 / API 测试 / 版本管理 / 产物与打包 / 逆向工程。 */
     function codeMainTabs (project) {
       var tabs = [
         ['workspace', t('daily.codeTabWorkspace')],
@@ -5898,6 +6252,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       ]
       if (codeDevicePanel(project)) tabs.push(['devices', t('daily.codeDevices')])
       tabs.push(['assistant', t('daily.codeTabAssistant')])
+      tabs.push(['apitest', t('daily.codeTabApiTest')])
       tabs.push(['git', t('daily.codeGit')])
       tabs.push(['artifacts', t('daily.codeArtifactsSection')])
       tabs.push(['reverse', t('daily.codeReverse')])
@@ -5924,6 +6279,8 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         body = h('div', { class: 'code-stack' },
           codeTaskPanel(project),
           codeSuperpowersPanel(project))
+      } else if (current === 'apitest') {
+        body = codeApiTestPanel(project)
       } else if (current === 'git') {
         body = h('div', { class: 'panel code-output-card' }, codeGitPanel(project))
       } else if (current === 'artifacts') {
@@ -5955,6 +6312,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         if (tab === 'git' && D.codeWorktrees === null) loadWorktrees(project)
         else if (tab === 'artifacts' && !D.codeArtifacts) loadArtifacts(project)
         else if (tab === 'assistant' && !D.codePlans) loadSuperpowers(project.id)
+        else if (tab === 'apitest') { loadApiTests(project); loadApiTestRuns(project) }
         else if (tab === 'reverse') loadCodeReverse()
         else if (tab === 'workspace' && !D.wsEntries) void loadWorkspace(D.wsPath || '.')
       }

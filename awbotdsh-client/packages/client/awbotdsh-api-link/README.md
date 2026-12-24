@@ -75,7 +75,7 @@ Local compute configuration lives in the same `awbotdsh-api-link` namespace:
 | `comfyuiUrl` | `http://127.0.0.1:8188` | ComfyUI URL; loopback only |
 | `comfyuiMode` | `bundled` | `bundled` uses the plugin-managed source; `external` uses the user's existing ComfyUI |
 | `defaultModel` | `qwen2.5:0.5b` | Default model for local inference |
-| `funasrUrl` / `lightx2vUrl` / `vectcutUrl` | Loopback defaults | Local service URLs; loopback only |
+| `funasrUrl` / `lightx2vUrl` / `aipddcutUrl` | Loopback defaults | Local service URLs; loopback only |
 | `comfyuiDir` | Empty | Existing ComfyUI install directory in `external` mode; when empty it is auto-detected |
 
 Local compute adds the `awbotdshLocalCompute` service and the tools `awbotdsh_local_compute_status`, `awbotdsh_local_infer`, `awbotdsh_local_compute_control` and `awbotdsh_local_compute_diagnostics`. Points are computed by the platform; the plugin never calculates or displays them locally.

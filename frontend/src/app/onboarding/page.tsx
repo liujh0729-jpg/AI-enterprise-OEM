@@ -16,12 +16,17 @@ import { pointsAccessApi } from "@/api/points-access";
 import { Notice, PageHero, Panel } from "@/components/ui/panel";
 import { useI18n } from "@/lib/i18n/i18n";
 import { useSession } from "@/lib/session";
-import { aipddDisabled, useCapabilities } from "@/lib/capabilities";
+import {
+  aipddDisabled,
+  modelConfigDisabled,
+  useCapabilities,
+} from "@/lib/capabilities";
 
 export default function OnboardingPage() {
   const { t } = useI18n();
   const capabilities = useCapabilities();
   const aipddOff = aipddDisabled(capabilities);
+  const modelConfigOff = modelConfigDisabled(capabilities);
   const { me } = useSession();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -70,11 +75,11 @@ export default function OnboardingPage() {
   return (
     <>
       <PageHero
-        title={admin ? "平台管理初始化引导" : "欢迎使用，请先完成一项准备"}
+        title={admin ? "平台管理初始化引导" : "欢迎使用"}
         desc={t(
           admin
-            ? "进入平台管理前，请先为当前账号配置一个可用的文本模型。平台配置不会读取或修改其他账号的模型凭证。"
-            : "为防止未准备就使用产生额外消耗，请先完成积分充值或模型配置中的任意一项。完成后即可使用全部业务功能。",
+            ? "积分充值和模型配置均为可选项，不再作为进入平台管理的强制条件；使用功能时如积分不足，系统会提醒你充值积分。"
+            : "积分充值和模型配置均为可选项，不再作为进入业务功能的强制条件；使用功能时如积分不足，系统会提醒你充值积分。",
         )}
         extra={
           <Button icon={<ReloadOutlined />} onClick={() => void load()} loading={loading}>
@@ -98,15 +103,11 @@ export default function OnboardingPage() {
 
       {status ? (
         <>
-          <Notice variant={status.completed ? "success" : "info"}>
+          <Notice variant="info">
             {t(
-              status.completed
-                ? admin
-                  ? "模型配置已完成，可以进入平台管理。"
-                  : "使用准备已完成，可以进入业务功能。"
-                : admin
-                  ? "平台管理尚未开放：请先完成模型配置。"
-                  : "业务功能尚未开放：积分充值或模型配置完成任意一项即可。",
+              admin
+                ? "不再强制校验积分充值与模型配置，你可以直接进入平台管理；以下准备项可按需完成。"
+                : "不再强制校验积分充值与模型配置，你可以直接使用业务功能；积分不足时会提醒你充值积分。",
             )}
           </Notice>
 
@@ -127,43 +128,49 @@ export default function OnboardingPage() {
               </Card>
             ) : null}
 
-            <Card
-              title={<Space><RobotOutlined /><span>{t("模型配置")}</span></Space>}
-              extra={status.modelConfigured ? <Tag color="success">{t("已完成")}</Tag> : <Tag>{t("未完成")}</Tag>}
-            >
-              <p className="muted">
-                {t(
-                  aipddOff
-                    ? "添加自定义 OpenAI 兼容渠道并测试通过，然后在「模型设置」中为文本类型选择一个可用模型。"
-                    : "绑定 AIPDD API Key，或添加自定义 OpenAI 兼容渠道并测试通过，然后在「模型设置」中为文本类型选择一个可用模型。",
-                )}
-              </p>
-              <Space wrap>
-                {aipddOff ? null : (
-                  <Link href="/developer/keys">
-                    <Button>{t("绑定 API Key")}</Button>
+            {modelConfigOff ? (
+              <Card title={<Space><RobotOutlined /><span>{t("模型配置")}</span></Space>}>
+                <p className="muted">
+                  平台管理员已关闭用户自行配置模型，当前统一使用平台默认模型；使用功能时如积分不足，系统会提醒你充值积分。
+                </p>
+              </Card>
+            ) : (
+              <Card
+                title={<Space><RobotOutlined /><span>{t("模型配置")}</span></Space>}
+                extra={status.modelConfigured ? <Tag color="success">{t("已完成")}</Tag> : <Tag>{t("未完成")}</Tag>}
+              >
+                <p className="muted">
+                  {t(
+                    aipddOff
+                      ? "添加自定义 OpenAI 兼容渠道并测试通过，然后在「模型设置」中为文本类型选择一个可用模型。"
+                      : "绑定 AIPDD API Key，或添加自定义 OpenAI 兼容渠道并测试通过，然后在「模型设置」中为文本类型选择一个可用模型。",
+                  )}
+                </p>
+                <Space wrap>
+                  {aipddOff ? null : (
+                    <Link href="/developer/keys">
+                      <Button>{t("绑定 API Key")}</Button>
+                    </Link>
+                  )}
+                  <Link href="/model-settings">
+                    <Button type={status.modelConfigured ? "default" : "primary"}>
+                      {status.modelConfigured ? t("查看模型设置") : t("去配置模型")}
+                    </Button>
                   </Link>
-                )}
-                <Link href="/model-settings">
-                  <Button type={status.modelConfigured ? "default" : "primary"}>
-                    {status.modelConfigured ? t("查看模型设置") : t("去配置模型")}
-                  </Button>
-                </Link>
-              </Space>
-            </Card>
+                </Space>
+              </Card>
+            )}
           </div>
 
-          {status.completed ? (
-            <Panel title="准备完成">
-              <Space>
-                <CheckCircleOutlined style={{ color: "#52c41a", fontSize: 22 }} />
-                <span>{t(admin ? "现在可以进入平台管理。" : "现在可以进入业务功能。")}</span>
-                <Button type="primary" icon={<ArrowRightOutlined />} onClick={enter}>
-                  {admin ? t("进入平台管理") : t("开始使用")}
-                </Button>
-              </Space>
-            </Panel>
-          ) : null}
+          <Panel title={t("进入系统")}>
+            <Space>
+              <CheckCircleOutlined style={{ color: "#52c41a", fontSize: 22 }} />
+              <span>{t(admin ? "现在可以进入平台管理。" : "现在可以进入业务功能。")}</span>
+              <Button type="primary" icon={<ArrowRightOutlined />} onClick={enter}>
+                {admin ? t("进入平台管理") : t("开始使用")}
+              </Button>
+            </Space>
+          </Panel>
         </>
       ) : null}
     </>

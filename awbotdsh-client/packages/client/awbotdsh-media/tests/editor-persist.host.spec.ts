@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { bindRoot } from '../src/tools/vectcut/paths.js'
+import { bindRoot } from '../src/tools/aipddcut/paths.js'
 import {
   addEditorClip,
   exportEditorDraft,
@@ -13,7 +13,7 @@ import {
   saveEditorDocument,
   splitEditorClip,
   updateEditorClip,
-} from '../src/tools/vectcut/editor-persist.js'
+} from '../src/tools/aipddcut/editor-persist.js'
 
 let home = ''
 
@@ -70,6 +70,48 @@ describe('剪辑文档存储与 Agent 工具逻辑', () => {
   it('不存在的文档与越界 id 都明确报错', async () => {
     await expect(loadEditorDocument('missing-doc')).rejects.toThrow(/不存在/)
     expect(() => normalizeEditorDocument({}, '../escape')).toThrow(/id 无效/)
+  })
+
+  it('轨道类型校验：addEditorClip / updateEditorClip 拒绝类型不匹配，normalizeEditorDocument 丢弃历史错误片段', async () => {
+    const base = normalizeEditorDocument({
+      tracks: [
+        { id: 'video-1', kind: 'video', name: '视频 1' },
+        { id: 'audio-1', kind: 'audio', name: '音频 1' },
+        { id: 'text-1', kind: 'text', name: '文字 1' },
+      ],
+    })
+    expect(() => addEditorClip(base, { trackId: 'audio-1', kind: 'video', durationUs: 2_000_000 })).toThrow('视频片段不能放到音频轨道「音频 1」上')
+    expect(() => addEditorClip(base, { trackId: 'audio-1', kind: 'image', durationUs: 2_000_000 })).toThrow('图片片段不能放到音频轨道「音频 1」上')
+    expect(() => addEditorClip(base, { trackId: 'video-1', kind: 'audio', durationUs: 2_000_000 })).toThrow('音频片段不能放到视频轨道「视频 1」上')
+    expect(() => addEditorClip(base, { trackId: 'video-1', kind: 'text', durationUs: 2_000_000 })).toThrow('文字片段不能放到视频轨道「视频 1」上')
+    expect(() => addEditorClip(base, { trackId: 'text-1', kind: 'video', durationUs: 2_000_000 })).toThrow('视频片段不能放到文字轨道「文字 1」上')
+    // 合法组合仍可添加。
+    const withVideo = addEditorClip(base, { trackId: 'video-1', kind: 'video', durationUs: 2_000_000 })
+    const videoId = withVideo.clips[0]!.id
+    const withAudio = addEditorClip(withVideo, { trackId: 'audio-1', kind: 'audio', durationUs: 2_000_000 })
+    const audioId = withAudio.clips[1]!.id
+    expect(withAudio.clips.map(item => item.kind)).toEqual(['video', 'audio'])
+    // updateEditorClip 换轨到类型不匹配的轨道被拒绝；同类型轨道迁移成功。
+    expect(() => updateEditorClip(withAudio, videoId, { trackId: 'audio-1' })).toThrow('视频片段不能放到音频轨道「音频 1」上')
+    expect(() => updateEditorClip(withAudio, audioId, { trackId: 'video-1' })).toThrow('音频片段不能放到视频轨道「视频 1」上')
+    expect(() => updateEditorClip(withAudio, videoId, { trackId: 'missing' })).toThrow(/不存在/)
+    expect(updateEditorClip(withAudio, videoId, { trackId: 'video-1', name: '改名' }).clips[0]?.name).toBe('改名')
+    // 历史错误数据：视频片段在音频轨、音频片段在视频轨、文字片段在音频轨，都应在归一化时丢弃。
+    const normalized = normalizeEditorDocument({
+      tracks: [
+        { id: 'video-1', kind: 'video', name: '视频 1' },
+        { id: 'audio-1', kind: 'audio', name: '音频 1' },
+      ],
+      clips: [
+        { id: 'bad-video-in-audio', trackId: 'audio-1', kind: 'video', durationUs: 2_000_000 },
+        { id: 'bad-audio-in-video', trackId: 'video-1', kind: 'audio', durationUs: 2_000_000 },
+        { id: 'bad-text-in-audio', trackId: 'audio-1', kind: 'text', durationUs: 2_000_000 },
+        { id: 'ok-video', trackId: 'video-1', kind: 'video', durationUs: 2_000_000 },
+        { id: 'ok-image', trackId: 'video-1', kind: 'image', durationUs: 2_000_000, startUs: 2_000_000 },
+        { id: 'ok-audio', trackId: 'audio-1', kind: 'audio', durationUs: 2_000_000 },
+      ],
+    })
+    expect(normalized.clips.map(item => item.id)).toEqual(['ok-video', 'ok-image', 'ok-audio'])
   })
 
   it('剪辑文档导出为剪映草稿：文字层与合法片段写入，坏片段只记警告', async () => {

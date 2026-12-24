@@ -1876,6 +1876,15 @@
   gap: 6px;
 }
 
+/** 错误卡片里的定位信息：工具、模型、任务 id。 */
+.aiErrorMeta {
+  margin: 0;
+  color: var(--ed-muted);
+  font-size: 10px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
 /* Shortcut reference dialog. */
 .helpPanel {
   display: flex;

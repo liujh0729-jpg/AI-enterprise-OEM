@@ -115,6 +115,8 @@ export interface GeoEnterpriseKb {
   promoImages: string
   trustMaterials: string
   attachments: GeoAttachment[]
+  /** 绑定的宿主知识库项目（分类）名；为空表示不绑定。由用户自建，可任意选择。 */
+  knowledgeProject: string
   createdAt: string
   updatedAt: string
 }
@@ -124,6 +126,8 @@ export interface GeoProductKb {
   id: number
   projectId: number
   name: string
+  /** 绑定的宿主知识库项目（分类）名；为空表示不绑定。由用户自建，可任意选择。 */
+  knowledgeProject: string
   spec: string
   category: string
   origin: string

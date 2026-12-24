@@ -10,6 +10,7 @@ import { ArtifactLibrary } from '../library/artifact-library.js'
 import { generateImageFile, generateVideoFile, resolveMediaModel, synthesizeSpeechFile } from '../media/aipdd.js'
 import { enhanceVideoFile, probeVolc } from '../media/volc.js'
 import { uploadTosFile, CLOUD_ASSET_SOURCE_HINT } from '../media/tos.js'
+import { isPublicReferenceUrl, localReferenceFile, resolvePublicReferenceUrls } from '../media/reference-urls.js'
 import {
   beatSpeechText,
   buildImagePrompt,
@@ -578,12 +579,25 @@ export async function generateSceneImages(pipe: PipelineContext, options: MediaO
 
 const REFERENCE_MAX_BYTES = 20 * 1024 * 1024
 
-/** 把资产库给的参考 URL 物化为本地文件，供需要 multipart 的图片接口使用。 */
+/**
+ * 把资产库给的参考地址物化为本地文件，供需要 multipart 的图片接口使用。
+ *
+ * 公网地址先下载字节；本机地址（`/drama-media/...`、`/drama-asset/...` 或项目内相对路径）
+ * 直接读取本机文件，不要求配置公网地址或上传。
+ */
 async function materializeReferenceUrls(pipe: PipelineContext, urls: string[] | undefined): Promise<string[]> {
-  const list = (urls || []).filter(url => /^https?:\/\//i.test(url)).slice(0, 4)
+  const list = (urls || []).filter(url => typeof url === 'string' && url.trim() !== '').slice(0, 4)
   const out: string[] = []
   for (const url of list) {
     try {
+      if (!isPublicReferenceUrl(url)) {
+        const local = await localReferenceFile(pipe.workspaceDir, url, pipe.project.id)
+        if (!local) throw new Error('本机参考素材不存在')
+        const info = await stat(local.filePath)
+        if (info.size > REFERENCE_MAX_BYTES) throw new Error('参考文件超过 20MB')
+        out.push(local.filePath)
+        continue
+      }
       const response = await fetch(url, { signal: AbortSignal.timeout(60_000) })
       if (!response.ok) throw new Error(`HTTP ${response.status}`)
       const bytes = Buffer.from(await response.arrayBuffer())
@@ -621,7 +635,7 @@ export async function generateFrames(pipe: PipelineContext, options: MediaOption
   const { project, settings } = pipe
   const episodes = selectedEpisodes(project, options.episodes)
   const total = episodes.reduce((sum, episode) => sum + episode.beats.length, 0)
-  if (total === 0) throw new Error('还没有剧本，无法生成首帧')
+  if (total === 0) throw new Error('还没有分镜，无法生成首帧')
   const model = resolveMediaModel(pipe.ctx, 'image', options.imageModel || settings.imageModel, pipe.signal)
   const size = options.size || imageSizeFor(options.ratio || project.style.aspectRatio)
   const ratio = options.ratio || project.style.aspectRatio
@@ -737,6 +751,15 @@ export async function generateVideos(pipe: PipelineContext, options: MediaOption
     const volc = await probeVolc(pipe.ctx)
     if (!volc.available) throw new Error(`超清增强需要火山 AI MediaKit：${volc.detail}`)
   }
+  // 视频接口按 URL 拉取参考素材：已有公网地址直接使用，本地素材自动上传换取公网地址。
+  // 所有分镜共享同一份解析结果，避免重复上传。
+  const referenceUrls = await resolvePublicReferenceUrls(
+    pipe.ctx,
+    settings,
+    pipe.workspaceDir,
+    options.references?.slice(0, 8),
+    project.id,
+  )
   const writer = await MediaArtifactWriter.open(pipe)
   markMedia(pipe, 'running')
   await pipe.save()
@@ -804,7 +827,6 @@ export async function generateVideos(pipe: PipelineContext, options: MediaOption
         const prompt = options.prompt || buildVideoPrompt(project, beat)
         const durationSec = options.durationSec || beat.durationSec
         const ratio = options.ratio || project.style.aspectRatio
-        const referenceUrls = options.references?.slice(0, 8) ?? []
         claim.invoking()
         const file = await generateVideoFile(pipe.ctx, {
           prompt,

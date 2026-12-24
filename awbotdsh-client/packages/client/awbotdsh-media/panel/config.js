@@ -275,7 +275,12 @@
     var list = Array.isArray(fields && fields.references) ? fields.references : []
     return list.map(function (ref) {
       if (typeof ref === 'string') return { url: ref, name: ref.split('/').pop() || ref }
-      return ref && ref.url ? { url: ref.url, name: ref.name || ref.url.split('/').pop() || ref.url } : null
+      if (!ref || !ref.url) return null
+      return {
+        url: ref.url,
+        name: ref.name || ref.url.split('/').pop() || ref.url,
+        ...(ref.relative ? { relative: ref.relative } : {})
+      }
     }).filter(Boolean)
   }
 
@@ -1426,9 +1431,16 @@
     closeAssetModal()
   }
 
-  function addReference(nodeId, url, name) {
+  /** 参考地址是否可用：公网 http(s) 或本机媒体地址（生成时自动上传换取公网地址），其它相对/协议地址拒绝。 */
+  function referenceUrlUsable(url) {
+    if (/^https?:\/\//i.test(url)) return true
+    if (/^\/drama-(asset|media)\//i.test(url)) return true
+    return false
+  }
+
+  function addReference(nodeId, url, name, relative) {
     if (!nodeId || !url) return
-    if (url.charAt(0) === '/') {
+    if (!referenceUrlUsable(url)) {
       DP.setMessage('error', DP.t('canvas.assetPublicUrlRequired'))
       return
     }
@@ -1437,7 +1449,9 @@
     var fields = bag[nodeId] || (bag[nodeId] = {})
     var list = Array.isArray(fields.references) ? fields.references.slice() : []
     if (list.some(function (ref) { return ref.url === url })) return
-    list.push({ url: url, name: name || url.split('/').pop() || url })
+    var entry = { url: url, name: name || url.split('/').pop() || url }
+    if (relative) entry.relative = relative
+    list.push(entry)
     fields.references = list.slice(0, 8)
     persistConfigs()
     mounted = null
@@ -1455,9 +1469,10 @@
       relative: item.relative,
       name: item.name,
       kind: item.group,
+      allowLocal: true,
       ...(item.folderId ? { folderId: item.folderId } : {})
     }).then(function (data) {
-      addReference(nodeId, data.url, item.name)
+      addReference(nodeId, data.url, item.name, data.relative || item.relative)
       closeAssetModal()
     }).catch(function (error) {
       DP.setMessage('error', error.message)
@@ -1536,7 +1551,7 @@
       target.value = ''
       if (!file) return
       DP.upload('/reference-upload', file, { query: 'projectId=' + encodeURIComponent(DP.state.currentId) }).then(function (data) {
-        addReference(DP.state.selectedNode, data.url, (data.entry && data.entry.name) || file.name)
+        addReference(DP.state.selectedNode, data.url, (data.entry && data.entry.name) || file.name, data.entry && data.entry.relative)
       }).catch(function (error) {
         DP.setMessage('error', error.message)
       })

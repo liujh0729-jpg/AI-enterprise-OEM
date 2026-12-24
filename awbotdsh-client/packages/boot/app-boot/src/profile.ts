@@ -227,10 +227,10 @@ autoInstallPeers: false
  * （`mountRemote`），再作为独立 bundle 加载会让 `dshRemote` 注册两次。
  */
 export const DEFAULT_PROFILE_PLUGINS: Readonly<Record<string, string>> = {
-  '@aipdd/dsh-awbotdsh-media': '0.6.7',
-  '@aipdd/dsh-awbotdsh-intelligent-ecosystem': '0.2.8',
-  '@aipdd/dsh-awbotdsh-market': '0.2.15',
-  '@aipdd/dsh-awbotdsh-api-link': '0.3.8',
+  '@aipdd/dsh-awbotdsh-media': '0.6.9',
+  '@aipdd/dsh-awbotdsh-intelligent-ecosystem': '0.2.10',
+  '@aipdd/dsh-awbotdsh-market': '0.2.17',
+  '@aipdd/dsh-awbotdsh-api-link': '0.3.10',
   // Computer Use 属于默认桌面自动化面；权限仍按应用单独授予。
   '@deepseek-ai/dsh-cua-bundle': '1.8.4',
 }

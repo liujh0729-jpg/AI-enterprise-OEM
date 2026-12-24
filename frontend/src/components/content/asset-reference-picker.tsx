@@ -65,7 +65,7 @@ const EXT_MEDIA: Record<string, ReferenceMedia> = {
   m4a: "audio",
 };
 
-const MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
+const MAX_UPLOAD_BYTES = 1024 * 1024 * 1024;
 const UPLOAD_LABELS = ["content-reference"];
 
 export function isReferenceMedia(value: string): value is ReferenceMedia {
@@ -180,7 +180,7 @@ function validateLocalFiles(files: File[], allowedMedia: ReferenceMedia[]) {
       continue;
     }
     if (file.size > MAX_UPLOAD_BYTES) {
-      errors.push(`「${file.name}」超过 100MB，请压缩后重试`);
+      errors.push(`「${file.name}」超过 1GB，请压缩后重试`);
       continue;
     }
     accepted.push({ file, type });
@@ -673,7 +673,7 @@ export function AssetReferencePicker({
                     {uploading ? "正在上传，请稍候" : "点击选择文件，或拖拽文件到这里"}
                   </p>
                   <p className="ant-upload-hint" style={{ margin: 0 }}>
-                    {`支持${supportedLabel}，单个文件不超过 100MB；可一次选择多个，上传后自动登记到数字资产。`}
+                    {`支持${supportedLabel}，单个文件不超过 1GB；可一次选择多个，上传后自动登记到数字资产。`}
                   </p>
                 </Upload.Dragger>
                 {uploadTask ? (

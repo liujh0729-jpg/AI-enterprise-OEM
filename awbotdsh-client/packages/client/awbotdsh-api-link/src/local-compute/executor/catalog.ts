@@ -10,7 +10,7 @@ import type { ProbeResult } from '../environment/probe.js'
 import type { TaskKind } from './types.js'
 
 /** 能力依赖的本机运行时。 */
-export type RuntimeKind = 'ollama' | 'comfyui' | 'funasr' | 'lightx2v' | 'vectcut'
+export type RuntimeKind = 'ollama' | 'comfyui' | 'funasr' | 'lightx2v' | 'aipddcut'
 
 /** 模型来源：仓库根（HF / ModelScope）或直链。 */
 export interface CapabilityModelSource {
@@ -180,9 +180,9 @@ export const CAPABILITIES: readonly Capability[] = [
     platformTaskType: '', kinds: ['lightx2v-video', 'lightx2v-image'], runtime: 'lightx2v', models: LIGHTX2V_MODELS,
   },
   {
-    key: 'local_vectcut', label: '本地剪辑',
-    description: '通过本地 VectCutAPI 执行剪辑编排',
-    platformTaskType: '', kinds: ['vectcut'], runtime: 'vectcut', models: [],
+    key: 'local_aipddcut', label: '本地剪辑',
+    description: '通过本地 AIPDDCutAPI 执行剪辑编排',
+    platformTaskType: '', kinds: ['aipddcut'], runtime: 'aipddcut', models: [],
     retryPolicy: { maxRetries: 3, leaseSeconds: 1800, executionTimeoutSecs: 1800 },
   },
 ]
@@ -211,7 +211,7 @@ export const RUNTIME_LABELS: Readonly<Record<RuntimeKind, string>> = {
   comfyui: 'ComfyUI',
   funasr: 'FunASR',
   lightx2v: 'LightX2V',
-  vectcut: 'VectCutAPI',
+  aipddcut: 'AIPDDCutAPI',
 }
 
 /**

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   AI_TOOL_RULES, aiOperationReadiness, aiRegionBox, aiRegionRect, aiRequestSize, aiSelectionMask,
-  aiToolRule, draftAiOperation, fitInto, planAiApply, replaceLayer, selectionRect, withAiTool,
+  aiToolRule, draftAiOperation, fitInto, planAiApply, preferredAiChoice, replaceLayer, selectionRect, withAiTool,
   type AiCandidate, type AiDraftInput, type AiOperationMetadata,
 } from '../src/client/editor/ai-operation.ts'
 import { AI_TOOL_DEFAULT_SETTINGS } from '../src/client/editor/ai-tools.ts'
@@ -220,6 +220,14 @@ describe('AI candidate application', () => {
     const plan = planAiApply(doc, candidate, 'discard')
     expect(plan.kind).toBe('discard')
     expect(plan.doc).toBe(doc)
+  })
+
+  it('maps the panel output pick to the candidate card primary choice', () => {
+    expect(preferredAiChoice('new-layer', true)).toBe('new-layer')
+    expect(preferredAiChoice('new-document', true)).toBe('new-document')
+    expect(preferredAiChoice('replace-active', true)).toBe('replace-active')
+    // 没有活动图层时不能死路：退回新图层。
+    expect(preferredAiChoice('replace-active', false)).toBe('new-layer')
   })
 
   it('swaps a replacement at the original index', () => {

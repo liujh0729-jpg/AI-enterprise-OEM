@@ -26,10 +26,17 @@ export const OBJECTION_GROUPS: readonly string[] = ['价格', '竞品', '效果'
 
 /**
  * 构造诊断提示词：结合预设异议、聊天文本与截图说明，输出结构化的诊断与话术。
- * @param input - 异议、产品、客户聊天文本、是否附截图。
+ * 传入 `template: 'sales-pitch'` 时，按原「销售异议应对话术」技能要求组织输出（共情-证据-推进），JSON 结构不变。
+ * @param input - 异议、产品、客户聊天文本、是否附截图、话术模板。
  * @returns 传给文本模型的一段中文提示。
  */
-export function buildObjectionPrompt (input: { objection: string; product: string; chatText: string; hasScreenshots: boolean }): string {
+export function buildObjectionPrompt (input: {
+  objection: string
+  product: string
+  chatText: string
+  hasScreenshots: boolean
+  template?: string
+}): string {
   const chat = input.chatText.trim().slice(0, 12_000)
   return [
     '你是资深销售赋能顾问。请基于客户聊天记录诊断异议，并给出可直接使用的中文话术。',
@@ -37,6 +44,11 @@ export function buildObjectionPrompt (input: { objection: string; product: strin
     input.product.trim() ? `我方产品 / 方案：「${input.product.trim()}」` : '',
     chat ? `客户聊天记录（可能包含双方发言，注意区分）：\n${chat}` : '',
     input.hasScreenshots ? '另附聊天截图，请结合截图中的文字理解客户处境。' : '',
+    input.template === 'sales-pitch'
+      ? '按「销售异议应对话术」模板组织输出：先给出异议背后的真实顾虑（写入 diagnosis），'
+        + '再给出 3 段应对话术，严格按「共情-证据-推进」顺序组织（写入 script），'
+        + '然后列出需要准备的证据材料清单（写入 evidence）与后续跟进动作（写入 followUp）。'
+      : '',
     '只输出一个 JSON 对象，不要解释、不要 markdown 代码块：',
     '{"customer":"客户或公司名（推断不出就留空）","stage":"销售阶段（如初次接触/需求确认/报价后/决策期）",',
     '"diagnosis":"客户异议背后的真实顾虑与需求画像，3~6 句","script":"应对话术，按 共情-证据-推进 三段组织，可直接照读",',

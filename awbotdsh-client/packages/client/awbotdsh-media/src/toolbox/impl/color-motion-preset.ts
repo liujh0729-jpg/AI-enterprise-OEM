@@ -36,7 +36,7 @@ export function toHex(color: Rgb): string {
  * 调色与动效预设：一条输入 → 调色结果、特效参数、转场与文字动效的草稿映射。
  *
  * 熔炼自 OpenReel 的 color / effects / presets / motion / easing：全部纯计算，
- * 输出是可直接喂给 VectCut 草稿或渲染器的参数，不调用外部服务。
+ * 输出是可直接喂给 AIPDDCut 草稿或渲染器的参数，不调用外部服务。
  */
 async function runColorMotionPreset(input: Record<string, unknown>, run: ToolRun): Promise<Record<string, unknown>> {
   const color = parseHex(text(input.color) || '#808080')

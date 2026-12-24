@@ -8,6 +8,8 @@ import {
   type ContentChannelProvider,
   type ContentMediaType,
 } from '@enterprise/contracts';
+import { BusinessException } from '../common/business.exception';
+import { ErrorCode } from '../common/error-code';
 import { CurrentUser } from '../auth/current-user';
 import { IdentityService } from '../identity/identity.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -53,6 +55,7 @@ function normalize(body: unknown): ContentChannelPolicy {
     presetTypes,
     disabledProviders,
     platformComputeOnly: source.platformComputeOnly === true,
+    allowUserModelConfig: source.allowUserModelConfig !== false,
   };
 }
 
@@ -109,6 +112,7 @@ export class ContentChannelPolicyService {
           ? `关闭算力渠道：${next.disabledProviders.join('、')}`
           : '全部算力渠道可用',
         next.platformComputeOnly ? '禁止非本平台算力' : '允许非本平台算力',
+        next.allowUserModelConfig ? '允许用户配置模型' : '禁止用户配置模型',
       ].join('；'),
     );
     return next;
@@ -116,6 +120,20 @@ export class ContentChannelPolicyService {
 
   async allowCustom(): Promise<boolean> {
     return (await this.view()).allowCustom;
+  }
+
+  /** 是否允许用户自行配置模型；关闭时统一使用平台默认模型，由用户按积分计费。 */
+  async allowUserModelConfig(): Promise<boolean> {
+    return (await this.view()).allowUserModelConfig !== false;
+  }
+
+  /** 用户配置模型写入口的统一校验：关闭时明确报错，前端同步隐藏入口。 */
+  async assertUserModelConfigAllowed(): Promise<void> {
+    if (await this.allowUserModelConfig()) return;
+    throw new BusinessException(
+      ErrorCode.BAD_REQUEST,
+      '平台管理员已关闭用户自行配置模型，当前统一使用平台默认模型；如需使用请先充值积分',
+    );
   }
 
   /** 某个算力渠道是否被平台开启支持（默认全部支持）。 */

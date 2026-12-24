@@ -60,7 +60,7 @@ export const RETIRED_BUNDLES: ReadonlySet<string> = new Set([
   // 2026-12-08 知识库与知识中心并入 @aipdd/dsh-awbotdsh-intelligent-work，2026-12-09 退役旧包。
   // 旧包同时注册 /kb 与同名侧栏项，会和 insight 抢 webserver 路由（重复路径直接抛错）。
   '@aipdd/dsh-awbotdsh-knowledge',
-  // 2026-12-09：VectCut 并入 @aipdd/dsh-awbotdsh-media，剪辑工具、草稿模板与技能由创作插件提供。
+  // 2026-12-09：VectCut（现 AIPDDCut）并入 @aipdd/dsh-awbotdsh-media，剪辑工具、草稿模板与技能由创作插件提供；退役包名保留旧名。
   '@aipdd/dsh-awbotdsh-vectcut',
   // 2026-12-14：智慧工作 + 小世界合并为 @aipdd/dsh-awbotdsh-intelligent-ecosystem；不退役旧名，
   // 老 profile 里的残留条目会继续加载并报「包不可用」。

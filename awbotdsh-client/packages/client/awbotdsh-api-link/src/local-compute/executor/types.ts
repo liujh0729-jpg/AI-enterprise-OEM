@@ -4,7 +4,7 @@
  */
 
 /** 本插件支持的任务类别，与平台 taskTypeCode 对齐（映射集中在 `catalog.ts`）。 */
-export type TaskKind = 'llm' | 'comfyui-image' | 'comfyui-video' | 'funasr' | 'lightx2v-video' | 'lightx2v-image' | 'vectcut'
+export type TaskKind = 'llm' | 'comfyui-image' | 'comfyui-video' | 'funasr' | 'lightx2v-video' | 'lightx2v-image' | 'aipddcut'
 
 /** 平台派发的一次任务。 */
 export interface ComputeTask {

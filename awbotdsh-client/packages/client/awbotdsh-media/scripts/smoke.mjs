@@ -148,11 +148,11 @@ const ctx = {
 await module.apply(ctx)
 assert.equal(module.name, 'awbotdsh-media')
 // 注册面：18 个旧名工具（17 个 drama_* + creation_models）、6 个 creation_* 上下文别名、
-// creation_tools 与 30 个 aipdd_drama_*、29 个 vectcut_*，合计 84。
+// creation_tools 与 30 个 aipdd_drama_*、29 个 aipddcut_*，合计 84。
 assert.ok(ctx.tools.defs.length >= 80, '工具未注册：' + ctx.tools.defs.length)
 const skillNames = ctx.skills.list.map(skill => skill.name)
 assert.ok(skillNames.includes('aipdd-drama'), '创作技能未注册')
-assert.ok(skillNames.includes('aipdd-vectcut'), '剪辑技能未注册')
+assert.ok(skillNames.includes('aipddcut'), '剪辑技能未注册')
 assert.ok(ctx.webServer.routes.length >= 3, '路由未注册')
 
 const tools = new Map(ctx.tools.defs.map(def => [def.name, def]))

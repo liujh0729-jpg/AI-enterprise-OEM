@@ -99,7 +99,7 @@ Web 客户端的界面由 `@deepseek-ai/dsh-client-ui-slots` 的槽位系统组�
 自研插件均以 `@aipdd/dsh-awbotdsh-*` 命名，位于 `packages/client/`：
 
 - **awbotdsh-api-link**：底层插件。承载 API 连接、模型网关、P2P 环境配置、平台资产与消息中心等共享能力，以及 AI 处理面与浏览器工作台（原独立 `awbotdsh-ai-surface`、`awbotdsh-browser` 已并入）；很多插件依赖它的配置与服务。
-- **awbotdsh-media**（原 awbotdsh-drama）：音视频创作（含 AIPDD-VectCut 本地剪辑草稿，原独立插件已并入）。
+- **awbotdsh-media**（原 awbotdsh-drama）：音视频创作（含 AIPDDCut 本地剪辑草稿，原独立插件已并入）。
 - **awbotdsh-intelligent-ecosystem**（`@aipdd/dsh-awbotdsh-intelligent-ecosystem`）：智慧生态。原 `awbotdsh-intelligent-work`（智慧工作）与 `awbotdsh-small-world`（小世界）合并为一个侧栏入口，旧插件 id 只作为迁移来源；数据根为 `$DSH_HOME/awbotdsh-ecosystem`。插件内按域组织：世界（社交、私域直播、供需）、应用中心、智慧分析、日常工作（含编程卡片）、营销工具、AI 邮箱、知识库与数字资产；域之间经服务或签名记录协作，不互相 import 运行时实现。`src/p2p/` 仍是插件内公共 P2P 服务（`awbotdshP2P`）：大数据分片按声明可用母机（Origin），数字资产记录自签、无母机。日常工作里的演示画布（`src/daily/presentation/`）以帧序列组织画布，帧只引用已有产物（PPT 页、表格视图、Markdown、HTML 原型、思维导图、公开网页嵌入），放映页在 `/api/intelligent-work/daily/presentation/present` 按需解析。知识库沿用文档/纲要/摘要/剪藏线（`src/knowledge/doc-markdown.ts`、`src/knowledge/clip.ts`），PDF 分节读取在 `src/daily/pdf/outline.ts`。
 - **awbotdsh-market**：AIPDD 技能与插件市场。
 

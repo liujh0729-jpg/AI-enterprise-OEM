@@ -901,6 +901,89 @@
       ], data.items) : h('div', { class: 'notice', style: 'margin-top:8px' }, t('hub.cr.empty')))
   })
 
+  // ---------------- 渠道连接（原营销首页「渠道连接」卡片的业务能力，迁入矩阵运营） ----------------
+  function capabilitiesState (S) {
+    if (!S.hubCapabilities) S.hubCapabilities = { rows: null, loading: false }
+    return S.hubCapabilities
+  }
+
+  hub.register('capabilities', function (ctx) {
+    var core = window.__AWBHUB__.core
+    var h = core.h
+    var t = core.t
+    var state = capabilitiesState(core.S)
+    if (!state.rows) {
+      if (!state.loading) {
+        state.loading = true
+        core.api('skills').then(function (data) {
+          state.rows = (data && data.capabilities) || []
+        }).catch(function (error) {
+          state.rows = []
+          core.reportError(t('common.error'), error)
+        }).then(function () {
+          state.loading = false
+          core.render()
+        })
+      }
+      return h('div', { class: 'panel' }, h('div', { class: 'notice' }, t('common.loading')))
+    }
+    var reload = function () {
+      state.rows = null
+      core.render()
+    }
+    var openCapabilityForm = function (row) {
+      core.openForm({
+        title: row ? t('common.edit') : t('skills.connect'),
+        submitText: t('common.save'),
+        fields: [
+          { name: 'key', label: t('skills.capKey'), value: row ? row.key : '', required: true },
+          { name: 'name', label: t('skills.capName'), value: row ? row.name : '' },
+          { name: 'accountName', label: t('skills.capAccount'), value: row ? row.accountName : '', required: true },
+          { name: 'credential', label: t('skills.capCredential'), type: 'password', placeholder: t('skills.capCredentialHint') },
+          { name: 'note', label: t('skills.capNote'), value: row ? row.note : '' }
+        ],
+        onSubmit: function (values) {
+          return core.api('capability/connect', values).then(function () {
+            core.toast(t('common.saved'), 'ok')
+            reload()
+          })
+        }
+      })
+    }
+    var disconnectCapability = function (row) {
+      core.confirmDialog(t('skills.disconnect'), t('skills.disconnectConfirm', { name: row.name }), { confirmLabel: t('skills.disconnect') }).then(function (yes) {
+        if (!yes) return
+        core.api('capability/disconnect', { key: row.key }).then(function () {
+          core.toast(t('common.saved'), 'ok')
+          reload()
+        }).catch(function (error) { core.reportError(t('common.error'), error) })
+      })
+    }
+    var rows = state.rows
+    return h('div', { class: 'panel' },
+      h('div', { class: 'toolbar' },
+        h('h3', { style: 'margin:0' }, t('skills.capabilities')),
+        h('div', { class: 'spacer' }),
+        h('button', { class: 'btn primary', onclick: function () { openCapabilityForm(null) } }, '＋ ' + t('skills.connect'))),
+      h('div', { class: 'notice', style: 'margin-top:8px' }, t('skills.capabilitiesHint')),
+      rows.length ? core.table([
+        { title: t('skills.capName'), key: 'name', class: 'cell-strong' },
+        { title: t('skills.capAccount'), key: 'accountName' },
+        { title: t('skills.capState'), render: function (row) { return row.connected ? core.badge(t('skills.connected'), 'green') : core.badge(t('skills.disconnected'), 'gray') } },
+        { title: t('skills.capSync'), render: function (row) { return row.lastSyncAt ? new Date(row.lastSyncAt).toLocaleString() : '—' } },
+        {
+          title: t('common.actions'),
+          render: function (row) {
+            return h('div', { class: 'toolbar', style: 'margin:0' },
+              h('button', { class: 'btn small', onclick: function () { openCapabilityForm(row) } }, t('common.edit')),
+              row.connected ? h('button', { class: 'btn small danger', onclick: function () { disconnectCapability(row) } }, t('skills.disconnect')) : null
+            )
+          }
+        }
+      ], rows) : h('div', { class: 'notice', style: 'margin-top:8px' }, t('skills.noCapabilities'))
+    )
+  })
+
   // ---------------- 技能库 ----------------
   hub.text['hub.sk.title'] = { zh: '技能库', en: 'Skill library' }
   hub.text['hub.sk.search'] = { zh: '搜索技能…', en: 'Search skills…' }

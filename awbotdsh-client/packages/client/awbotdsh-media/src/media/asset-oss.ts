@@ -4,7 +4,7 @@ import { sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { credentialRef, type CredentialRef } from '@deepseek-ai/dsh-credentials'
 import type { DramaSettings } from '../types.js'
-import { normalizeAssetPublicBaseUrl } from '../assets/link.js'
+import { normalizeAssetPublicBaseUrl, LOCAL_PUBLIC_URL_REQUIRED } from '../assets/link.js'
 import { CLOUD_ASSET_SOURCE_HINT, loadTosConfig, presignGet } from './tos.js'
 
 const ALIYUN_AK = credentialRef('ALIYUN_OSS_ACCESS_KEY_ID')
@@ -297,7 +297,7 @@ export async function assetChannelStatus(ctx: Context, settings: DramaSettings):
       ? `IPv6 直连已配置；${DIGITAL_ASSETS_UNAVAILABLE}`
       : localAddressError
         ? `IPv6 直连地址无效：${localAddressError}；${DIGITAL_ASSETS_UNAVAILABLE}`
-        : `IPv6 直连缺少公开地址：本机相对地址无法被外部模型访问，请填写本机可被外部访问的 IPv6/域名地址（如 http://[240e::1]:3080）；${DIGITAL_ASSETS_UNAVAILABLE}`,
+        : `IPv6 直连缺少公开地址：${LOCAL_PUBLIC_URL_REQUIRED}；${DIGITAL_ASSETS_UNAVAILABLE}`,
     ...legacy,
   }
 }

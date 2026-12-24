@@ -75,7 +75,7 @@ Host 另提供 `awbotdshBrowser` 服务：`distribute`（通过内置 AIPDD 扩�
 | `comfyuiUrl` | `http://127.0.0.1:8188` | ComfyUI 地址，只允许回环主机 |
 | `comfyuiMode` | `bundled` | `bundled` 使用插件托管源码；`external` 使用用户已有 ComfyUI |
 | `defaultModel` | `qwen2.5:0.5b` | 本地推理默认模型 |
-| `funasrUrl` / `lightx2vUrl` / `vectcutUrl` | 回环默认值 | 各本机服务地址，只允许回环主机 |
+| `funasrUrl` / `lightx2vUrl` / `aipddcutUrl` | 回环默认值 | 各本机服务地址，只允许回环主机 |
 | `comfyuiDir` | 空 | `external` 模式下用户已有 ComfyUI 的安装目录；留空时自动探测 |
 
 本地算力新增 `awbotdshLocalCompute` 服务，以及 `awbotdsh_local_compute_status`、`awbotdsh_local_infer`、`awbotdsh_local_compute_control`、`awbotdsh_local_compute_diagnostics` 工具。积分由平台计算，本插件不计算、不展示。

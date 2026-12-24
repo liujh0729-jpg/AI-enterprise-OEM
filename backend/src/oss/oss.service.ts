@@ -516,7 +516,8 @@ export class OssService {
         method: 'PUT',
         headers,
         body: new Uint8Array(content),
-        timeoutMs: 20000,
+        // 单件上限 1GB：小文件很快返回，大文件需要足够的传输时间。
+        timeoutMs: 600000,
         readAs: 'text',
         operation: 'oss:upload',
         redirect: 'error',

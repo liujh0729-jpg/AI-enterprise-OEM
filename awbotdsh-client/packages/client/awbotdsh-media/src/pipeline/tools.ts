@@ -26,8 +26,8 @@ import { ditherThreshold, nearestPaletteIndex, type DitherKind } from './pixel-d
 import { listCaptionTemplates } from './caption-templates.js'
 import { rankBoardHtml } from './rank-board.js'
 import { planCommentStickers } from './sticker.js'
-import { exportNle, fromVectcutProject, type NleFormat } from '../tools/vectcut/nle-export.js'
-import type { Project } from '../tools/vectcut/types.js'
+import { exportNle, fromAipddCutProject, type NleFormat } from '../tools/aipddcut/nle-export.js'
+import type { Project } from '../tools/aipddcut/types.js'
 
 const tool: typeof defineTool = defineTool
 
@@ -274,19 +274,19 @@ export function mediaTools(): ToolDefinition[] {
     }),
     tool({
       name: 'media_nle_export',
-      description: '把 VectCut 项目 JSON 导出成其他剪辑软件可导入的工程：premiere_xml（Premiere 等）、fcpxml（Final Cut Pro 7 风格 xmeml）、edl（CMX3600）。'
-        + ' Export a VectCut project JSON to an importable NLE project: premiere_xml, fcpxml or edl.',
+      description: '把 AIPDDCut 项目 JSON 导出成其他剪辑软件可导入的工程：premiere_xml（Premiere 等）、fcpxml（Final Cut Pro 7 风格 xmeml）、edl（CMX3600）。'
+        + ' Export a AIPDDCut project JSON to an importable NLE project: premiere_xml, fcpxml or edl.',
       parameters: {
-        project: { type: 'object', required: true, additionalProperties: true, description: 'VectCut 项目 JSON（含 width/height/fps/items）' },
+        project: { type: 'object', required: true, additionalProperties: true, description: 'AIPDDCut 项目 JSON（含 width/height/fps/items）' },
         format: { type: 'string', enum: ['premiere_xml', 'fcpxml', 'edl'], description: '导出格式，默认 premiere_xml' },
       },
       output,
       // oxlint-disable-next-line typescript/require-await -- execute 契约要求返回 Promise；同步实现由 defineTool 包装成拒绝
       async execute(rawArgs: Record<string, unknown>) {
         const project = rawArgs.project
-        if (project === null || typeof project !== 'object' || Array.isArray(project)) throw new Error('project 必须是 VectCut 项目对象')
+        if (project === null || typeof project !== 'object' || Array.isArray(project)) throw new Error('project 必须是 AIPDDCut 项目对象')
         const format = (['premiere_xml', 'fcpxml', 'edl'].includes(text(rawArgs, 'format')) ? text(rawArgs, 'format') : 'premiere_xml') as NleFormat
-        const timeline = fromVectcutProject(project as unknown as Project)
+        const timeline = fromAipddCutProject(project as unknown as Project)
         const content = exportNle(timeline, format)
         return `已导出 ${format}（${timeline.tracks.length} 轨，${timeline.width}x${timeline.height} @ ${String(timeline.fps)}fps）：\n${content}`
       },

@@ -2,6 +2,7 @@ import { createWriteStream } from 'node:fs'
 import { copyFile, mkdir, stat, writeFile } from 'node:fs/promises'
 import { basename, extname, join, relative } from 'node:path'
 import type { IncomingMessage } from 'node:http'
+import { formatUploadLimit } from '../assets/files.js'
 import { projectDir } from '../store.js'
 
 const UPLOAD_DIR = 'toolbox/uploads'
@@ -56,7 +57,7 @@ export async function saveUpload(
     for await (const chunk of req) {
       const piece: Buffer = typeof chunk === 'string' ? Buffer.from(chunk) : Buffer.from(chunk as Uint8Array)
       bytes += piece.byteLength
-      if (bytes > maxBytes) throw new Error(`上传文件超过 ${Math.round(maxBytes / 1024 / 1024)}MB`)
+      if (bytes > maxBytes) throw new Error(`上传文件超过 ${formatUploadLimit(maxBytes)}`)
       if (!out.write(piece)) await new Promise<void>(resolve => out.once('drain', resolve))
     }
   } catch (error) {

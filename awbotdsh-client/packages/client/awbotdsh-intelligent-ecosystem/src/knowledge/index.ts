@@ -106,6 +106,8 @@ export async function apply(ctx:Context):Promise<KnowledgeAssembly>{
   ctx.effect(()=>setKnowledgeContext(context))
   const projects=()=>{
     const counts=new Map<string,number>()
+    // 注册表里的项目即使尚无条目（数量 0）也要列出，供营销工具/GEO 等域选择。
+    for(const name of service.projectNames())counts.set(name,0)
     for(const entry of service.store.entries.values()){
       if(entry.archived||!entry.project)continue
       counts.set(entry.project,(counts.get(entry.project)||0)+1)
@@ -117,11 +119,23 @@ export async function apply(ctx:Context):Promise<KnowledgeAssembly>{
   const importEntries = (inputs: Parameters<KnowledgeService['importExternal']>[0], options?: { project?: string }) =>
     service.importExternal(inputs, options || {})
   const createEntry = (input: Record<string, unknown>) => service.createEntry(input)
+  // 按项目名取该项目下未归档条目的全文（标题 + 正文），供 GEO 绑定知识库分类后直接引用。
+  const projectEntries = (project: string, limit = 6) => {
+    const name = String(project || '').trim()
+    if (!name) return []
+    const max = Math.max(1, Math.min(50, Math.floor(Number(limit) || 6)))
+    return [...service.store.entries.values()]
+      .filter(entry => !entry.archived && entry.project === name)
+      .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')))
+      .slice(0, max)
+      .map(entry => ({ id: entry.id, title: entry.title, body: entry.body }))
+  }
   ctx.effect(()=>ctx.provide('awbotdshKnowledge',{
     context,
     projects,
     personas:listPersonas,
     knowledge:(query:string,limit=6)=>knowledgeExcerpt(service.store.entries.values(),query||'',limit),
+    projectEntries,
     createEntry,
     importEntries,
   }))
@@ -293,6 +307,8 @@ export function registerRoutes(ctx:Context,service:KnowledgeService,online:Onlin
       if(req.method==='GET')switch(action){case 'imports':result=service.imports.jobs;break;case 'models':result=service.host.listModels?await service.host.listModels():{ models:[],warning:'宿主未提供模型目录' };break;case 'graph-activity':result=service.graphActivity.page(service.store.root,Number(url.searchParams.get('after'))||0);break;case 'tool-catalog':result=await manualToolDirectory(service.store.tools);break;case 'jobs':result=jobPage(service.jobs,Number(url.searchParams.get('offset')),Number(url.searchParams.get('limit')||50));break;case 'related':result=relatedGraph(service.store.entries.values(),service.store.tools,url.searchParams.get('id')||'');break;case 'graph':result=buildGraph(service.store.entries.values(),service.store.tools,{ scope:url.searchParams.get('scope')||'all',project:url.searchParams.get('project')||'',type:url.searchParams.get('type')||'',archived:url.searchParams.get('archived')==='1',limit:Number(url.searchParams.get('limit')||1500),cluster:url.searchParams.get('cluster')||'',focus:url.searchParams.get('focus')||'' });break;case 'state':result=await service.state();break;case 'sessions':result=await service.host.listSessions();break;case 'session':{const s=await service.host.snapshot(url.searchParams.get('id')||'');result={ id:s.id,title:s.title,cwd:s.cwd,messageCount:s.messages.length,lastSeq:s.lastSeq,model:s.model };break}case 'aliases':result=new SearchService(service.store).aliases();break;case 'search':if(url.searchParams.has('mode')){result=await new SearchService(service.store,service.host).search(url.searchParams.get('q')||'',{ mode:url.searchParams.get('mode')||'hybrid',type:url.searchParams.get('type')||'',project:url.searchParams.get('project')||'',archived:url.searchParams.get('archived')==='1',validOnly:url.searchParams.get('validOnly')!=='0',offset:Number(url.searchParams.get('offset')),limit:Number(url.searchParams.get('limit')||20),smartRewrite:url.searchParams.get('rewrite')==='1',updatedAfter:url.searchParams.get('updatedAfter')||undefined,updatedBefore:url.searchParams.get('updatedBefore')||undefined });break}result=service.store.search(url.searchParams.get('q')||'',url.searchParams.get('type')||'',url.searchParams.get('archived')==='1',url.searchParams.get('project')||'').map(e=>({ ...e,body:e.body.slice(0,1200) }));break;default:send(res,404,{ error:'接口不存在' });return}
       else switch(action){case 'import/start':result=await service.imports.upload(data.files,data.title as string);break;case 'import/retry':result=await service.imports.retry(strOf(data.id));break;case 'import/cancel':result=service.imports.cancel(strOf(data.id));break;case 'storage/reorganize':case 'storage/rollback':result=await service.mutations.run(async()=>{if(service.imports.busy||service.jobs.some(j=>['running','queued'].includes(j.status))||service.metadataJobs.status==='running')throw new Error('请等待后台任务结束');return action==='storage/rollback'?rollbackReorganize(service.store):reorganize(service.store,data.preview!==false)});break;case 'aliases/save':await service.mutations.run(()=>atomic(service.store.local('.awbotdsh-kb/aliases.json'),JSON.stringify(validateAliases(data),null,2)));result={ ok:true };break;case 'metadata/start':if(service.imports.busy)throw new Error('请等待文件导入完成');service.metadataJobs.start();result={ ok:true };break;case 'metadata/cancel':service.metadataJobs.cancel();result={ ok:true };break;case 'generate':result=await service.generate(strOf(data.sessionId),data.mode as 'ai'|'export'|undefined);break;case 'cancel':result=service.cancel(strOf(data.id));break;case 'edit':{if(typeof data.body!=='string'||typeof data.title!=='string')throw new Error('笔记内容无效');result=await service.mutations.run(async()=>{const next=await service.store.edit(text(data.id),text(data.body),text(data.title),text(data.expected),data.archived===true);const patch:Partial<typeof next>={};if(data.tags!==undefined)patch.tags=Array.isArray(data.tags)?data.tags.map(tag=>text(tag).trim()).filter(Boolean).slice(0,12):text(data.tags).split(/[,，]/).map(tag=>tag.trim()).filter(Boolean).slice(0,12);if(data.project!==undefined)patch.project=text(data.project).trim();if(data.visibility!==undefined)patch.visibility=text(data.visibility)==='public'?'public':'private';if(Object.keys(patch).length){Object.assign(next,patch);next.updatedAt=new Date().toISOString();await service.store.save(next)}return next});break}
         case 'entry/create':result=await service.createEntry(data);break
+        case 'project/create':result=await service.createProject(String(data.name||''));break
+        case 'project/delete':result=await service.deleteProject(String(data.name||''));break
         case 'entry/delete':result=await service.deleteEntry(text(data.id));break;case 'rebuild':if(service.imports.busy)throw new Error('请等待文件导入完成');if(service.jobs.some(j=>['running','queued'].includes(j.status)))throw new Error('请等待落库完成后重建索引');result=await service.mutations.run(()=>service.store.rebuild());break;case 'settings':result=await service.updateSettings(data);break;case 'sync':result=await online.sync();break;case 'tool/save':result=await service.mutations.run(()=>service.store.saveTool(data));break;case 'tool/remove':await service.mutations.run(()=>service.store.removeTool(strOf(data.id)));result={ ok:true };break;case 'tool/detect':result=await service.mutations.run(()=>service.detect(strOf(data.id)));break;case 'pending/dismiss':await service.mutations.run(async()=>{Reflect.deleteProperty(service.pending,strOf(data.id));await service.persistPending()});result={ ok:true };break;case 'open':{let file=service.settings.root;if(data.id){const e=service.store.entries.get(strOf(data.id));if(!e)throw new Error('知识不存在');file=path.dirname(service.store.local(e.file))}result=await openDirectory(file);break}default:send(res,404,{ error:'接口不存在' });return}
       send(res,200,result)
     }catch(e){

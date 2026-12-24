@@ -3,10 +3,10 @@ import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { createFunasrExecutor } from '../../src/local-compute/executor/funasr.js'
 import { createLightX2vExecutor } from '../../src/local-compute/executor/lightx2v.js'
-import { createVectcutExecutor } from '../../src/local-compute/executor/vectcut.js'
+import { createAipddCutExecutor } from '../../src/local-compute/executor/aipddcut.js'
 
 /**
- * 本机假服务：模拟 FunASR、LightX2V 与 VectCutAPI 的真实 HTTP 契约，
+ * 本机假服务：模拟 FunASR、LightX2V 与 AIPDDCutAPI 的真实 HTTP 契约，
  * 覆盖请求方法、路径与轮询到终态的完整往返。
  */
 let server: Server
@@ -39,7 +39,7 @@ afterAll(async () => {
   await new Promise<void>((resolve) => server.close(() => resolve()))
 })
 
-describe('FunASR / LightX2V / VectCut 执行器（真实 HTTP）', () => {
+describe('FunASR / LightX2V / AIPDDCut 执行器（真实 HTTP）', () => {
   it('FunASR 提交、轮询到成功', async () => {
     const result = await createFunasrExecutor(base, 'out').run(
       { id: 't1', kind: 'funasr', payload: { capabilityCode: 'asr', inputs: {} } },
@@ -58,17 +58,17 @@ describe('FunASR / LightX2V / VectCut 执行器（真实 HTTP）', () => {
     expect(result.output).toEqual({ outputs: ['a.mp4'] })
   })
 
-  it('VectCut 成功时返回草稿响应', async () => {
-    const result = await createVectcutExecutor(base).run(
-      { id: 't3', kind: 'vectcut', payload: { endpoint: 'create_draft', body: {} } },
+  it('AIPDDCut 成功时返回草稿响应', async () => {
+    const result = await createAipddCutExecutor(base).run(
+      { id: 't3', kind: 'aipddcut', payload: { endpoint: 'create_draft', body: {} } },
       new AbortController().signal,
     )
     expect(result.ok).toBe(true)
   })
 
-  it('VectCut 业务失败（success=false）按失败返回', async () => {
-    const result = await createVectcutExecutor(base).run(
-      { id: 't4', kind: 'vectcut', payload: { endpoint: 'broken_op', body: {} } },
+  it('AIPDDCut 业务失败（success=false）按失败返回', async () => {
+    const result = await createAipddCutExecutor(base).run(
+      { id: 't4', kind: 'aipddcut', payload: { endpoint: 'broken_op', body: {} } },
       new AbortController().signal,
     )
     expect(result.ok).toBe(false)
@@ -76,8 +76,8 @@ describe('FunASR / LightX2V / VectCut 执行器（真实 HTTP）', () => {
   })
 
   it('拒绝非法 endpoint', async () => {
-    const result = await createVectcutExecutor(base).run(
-      { id: 't5', kind: 'vectcut', payload: { endpoint: '../etc/passwd' } },
+    const result = await createAipddCutExecutor(base).run(
+      { id: 't5', kind: 'aipddcut', payload: { endpoint: '../etc/passwd' } },
       new AbortController().signal,
     )
     expect(result.ok).toBe(false)

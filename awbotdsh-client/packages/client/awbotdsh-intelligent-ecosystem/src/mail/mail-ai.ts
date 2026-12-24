@@ -45,6 +45,73 @@ export function htmlMailPrompt(input: { topic: string; intent: string; sender: s
   }
 }
 
+/** 营销序列中的一封邮件（尚未落库）。 */
+export interface CampaignEmail {
+  stage: string
+  subject: string
+  subjectB: string
+  body: string
+  cta: string
+}
+
+/** 邮件营销序列的提示词：主题、受众与转化目标 → 3 封渐进式邮件。 */
+export function campaignPrompt(input: { topic: string; audience: string; goal: string; sender: string }): { system: string; prompt: string } {
+  return {
+    system: `你是邮件营销专家，输出 3 封渐进式营销邮件：第 1 封建立认知（钩子）、第 2 封给价值与案例、第 3 封转化行动。
+要求：
+- 只输出 JSON 数组，共 3 项，每项字段：
+  {"stage":"钩子|价值|转化","subject":"主题行 A","subjectB":"主题行 B","body":"邮件正文","cta":"行动号召"}
+- 主题与用户输入保持同一种语言；不要编造未提供的事实、数据或客户名。
+- body 可以是纯文本或简单 HTML；不要使用脚本、表单、外部图片。
+- 不要输出 JSON 以外的解释文字。`,
+    prompt: [
+      `发件人：${input.sender}`,
+      `邮件主题：${input.topic}`,
+      `受众画像：${input.audience}`,
+      `转化目标：${input.goal}`,
+    ].join('\n'),
+  }
+}
+
+/** 解析营销序列 JSON；容忍代码块围栏、对象包裹与坏项。 */
+export function parseCampaign(raw: string): CampaignEmail[] {
+  const rows = jsonCampaignRows(raw)
+  return rows.slice(0, 3).flatMap((row) => {
+    if (row === null || typeof row !== 'object') return []
+    const item = row as Record<string, unknown>
+    const subject = str(item.subject, 200)
+    const body = str(item.body, 10000)
+    if (subject === '' && body === '') return []
+    return [{
+      stage: str(item.stage, 20),
+      subject,
+      subjectB: str(item.subjectB, 200),
+      body,
+      cta: str(item.cta, 300),
+    }]
+  })
+}
+
+/** 从模型输出里取营销序列的行数组：数组、{ emails: [] } 或首个 JSON 数组。 */
+function jsonCampaignRows(text: string): unknown[] {
+  const raw = text.replace(/```(?:json)?/gi, '').trim()
+  const start = raw.search(/[[{]/)
+  const end = Math.max(raw.lastIndexOf(']'), raw.lastIndexOf('}'))
+  if (start >= 0 && end > start) {
+    try {
+      const value: unknown = JSON.parse(raw.slice(start, end + 1))
+      if (Array.isArray(value)) return value
+      if (value !== null && typeof value === 'object') {
+        const emails = (value as Record<string, unknown>).emails
+        if (Array.isArray(emails)) return emails
+      }
+    } catch {
+      // 整体不是合法 JSON 时退回按数组切片解析。
+    }
+  }
+  return jsonArray(text)
+}
+
 /**
  * Host 侧的最小 HTML 消毒（没有 DOMParser）：去掉可执行标签、事件属性与 javascript: 链接。
  * 面板渲染时还会再做一次基于 DOM 的消毒，这里是纵深防御的第一层。

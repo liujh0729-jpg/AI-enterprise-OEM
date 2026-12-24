@@ -17,12 +17,12 @@ import { JobStepJournal } from './jobs/step-journal.js'
 import { createLlmRunner, type LlmRunner } from './llm.js'
 import { assistPrompt, type PromptAssistInput, type PromptAssistResult } from './toolbox/prompt-assist.js'
 import { loadSettingsReport, pluginRoot } from './settings.js'
-import { bindRoot } from './tools/vectcut/paths.js'
+import { bindRoot } from './tools/aipddcut/paths.js'
 import { DramaToolbox } from './toolbox/service.js'
 import { ToolTaskManager } from './toolbox/tasks.js'
-import type { AutomationRecord } from './tools/vectcut/automation-types.js'
-import type { DetectedEditor } from './tools/vectcut/editor.js'
-import type { VectcutToolBridge } from './tools/vectcut/tools.js'
+import type { AutomationRecord } from './tools/aipddcut/automation-types.js'
+import type { DetectedEditor } from './tools/aipddcut/editor.js'
+import type { AipddCutToolBridge } from './tools/aipddcut/tools.js'
 import type { MediaKitKeyStatus } from './media/mediakit.js'
 import type { ModelCatalogPayload } from './models/model-catalog.js'
 import type { PromptPresetPayload } from './story/prompt-presets.js'
@@ -38,7 +38,7 @@ import { StageService } from './app/stage-service.js'
 import { GarmentService } from './app/garment-service.js'
 import { SystemService, type DramaState } from './app/system-service.js'
 import { ToolboxService } from './app/toolbox-service.js'
-import { VectcutService } from './app/vectcut-service.js'
+import { AipddCutService } from './app/aipddcut-service.js'
 
 export type { DramaState } from './app/system-service.js'
 export { mediaParamsOf } from './app/generation-service.js'
@@ -64,7 +64,7 @@ export class CreationService {
   private assetCache: AssetService | undefined
   private modelCache: ModelService | undefined
   private generationCache: GenerationService | undefined
-  private vectcutCache: VectcutService | undefined
+  private aipddcutCache: AipddCutService | undefined
   private toolboxCache: ToolboxService | undefined
   /** 桌面软件 harness 服务；测试经 static create 的选项预置。 */
   harnessCache: HarnessService | undefined
@@ -81,7 +81,7 @@ export class CreationService {
     private readonly settingsWarnings: readonly string[] = [],
   ) {
     this.settings = settings
-    bindRoot(settings.vectcutDir)
+    bindRoot(settings.aipddcutDir)
     this.llm = createLlmRunner(ctx, () => this.settings)
     this.toolbox = new DramaToolbox(ctx, () => this.workspaceDir, () => this.settings, this.llm, toolTasks)
   }
@@ -178,9 +178,9 @@ export class CreationService {
     return this.generationCache
   }
 
-  private get vectcut(): VectcutService {
-    this.vectcutCache ??= new VectcutService(this.deps())
-    return this.vectcutCache
+  private get aipddcut(): AipddCutService {
+    this.aipddcutCache ??= new AipddCutService(this.deps())
+    return this.aipddcutCache
   }
 
   private get toolboxApp(): ToolboxService {
@@ -359,107 +359,107 @@ export class CreationService {
     return this.system.updateSettings(patch)
   }
 
-  async planVectcutAutomation(body: Record<string, unknown>): Promise<Record<string, unknown>> {
-    return this.vectcut.planVectcutAutomation(body)
+  async planAipddCutAutomation(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.aipddcut.planAipddCutAutomation(body)
   }
 
-  async replanVectcutSegment(body: Record<string, unknown>): Promise<Record<string, unknown>> {
-    return this.vectcut.replanVectcutSegment(body)
+  async replanAipddCutSegment(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.aipddcut.replanAipddCutSegment(body)
   }
 
-  async vectcutEditorAction(body: Record<string, unknown>): Promise<Record<string, unknown>> {
-    return this.vectcut.vectcutEditorAction(body)
+  async aipddcutEditorAction(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.aipddcut.aipddcutEditorAction(body)
   }
 
-  async vectcutEditorPolish(body: Record<string, unknown>): Promise<Record<string, unknown>> {
-    return this.vectcut.vectcutEditorPolish(body)
+  async aipddcutEditorPolish(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.aipddcut.aipddcutEditorPolish(body)
   }
 
-  async vectcutEditorAgent(body: Record<string, unknown>): Promise<Record<string, unknown>> {
-    return this.vectcut.vectcutEditorAgent(body)
+  async aipddcutEditorAgent(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.aipddcut.aipddcutEditorAgent(body)
   }
 
-  async startVectcutAutomation(body: Record<string, unknown>): Promise<Record<string, unknown>> {
-    return this.vectcut.startVectcutAutomation(body)
+  async startAipddCutAutomation(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.aipddcut.startAipddCutAutomation(body)
   }
 
-  async batchVectcutAutomation(body: Record<string, unknown>): Promise<Record<string, unknown>> {
-    return this.vectcut.batchVectcutAutomation(body)
+  async batchAipddCutAutomation(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.aipddcut.batchAipddCutAutomation(body)
   }
 
-  async cancelVectcutAutomation(id: string): Promise<Record<string, unknown>> {
-    return this.vectcut.cancelVectcutAutomation(id)
+  async cancelAipddCutAutomation(id: string): Promise<Record<string, unknown>> {
+    return this.aipddcut.cancelAipddCutAutomation(id)
   }
 
-  async vectcutAutomation(id: string): Promise<AutomationRecord> {
-    return this.vectcut.vectcutAutomation(id)
+  async aipddcutAutomation(id: string): Promise<AutomationRecord> {
+    return this.aipddcut.aipddcutAutomation(id)
   }
 
-  async recentVectcutAutomations(limit = 10): Promise<AutomationRecord[]> {
-    return this.vectcut.recentVectcutAutomations(limit)
+  async recentAipddCutAutomations(limit = 10): Promise<AutomationRecord[]> {
+    return this.aipddcut.recentAipddCutAutomations(limit)
   }
 
-  async resumeVectcutAutomation(id: string): Promise<Record<string, unknown>> {
-    return this.vectcut.resumeVectcutAutomation(id)
+  async resumeAipddCutAutomation(id: string): Promise<Record<string, unknown>> {
+    return this.aipddcut.resumeAipddCutAutomation(id)
   }
 
-  async vectcutAutomations(): Promise<AutomationRecord[]> {
-    return this.vectcut.vectcutAutomations()
+  async aipddcutAutomations(): Promise<AutomationRecord[]> {
+    return this.aipddcut.aipddcutAutomations()
   }
 
-  async vectcutAutomationPreview(id: string): Promise<string> {
-    return this.vectcut.vectcutAutomationPreview(id)
+  async aipddcutAutomationPreview(id: string): Promise<string> {
+    return this.aipddcut.aipddcutAutomationPreview(id)
   }
 
-  async openVectcutEditor(editor: string): Promise<DetectedEditor> {
-    return this.vectcut.openVectcutEditor(editor)
+  async openAipddCutEditor(editor: string): Promise<DetectedEditor> {
+    return this.aipddcut.openAipddCutEditor(editor)
   }
 
-  vectcutTemplatePreviewRelative(id: string): string | null {
-    return this.vectcut.vectcutTemplatePreviewRelative(id)
+  aipddcutTemplatePreviewRelative(id: string): string | null {
+    return this.aipddcut.aipddcutTemplatePreviewRelative(id)
   }
 
-  async vectcutLibrary(): Promise<Record<string, unknown>> {
-    return this.vectcut.vectcutLibrary()
+  async aipddcutLibrary(): Promise<Record<string, unknown>> {
+    return this.aipddcut.aipddcutLibrary()
   }
 
-  vectcutDraftCover(id: string): string {
-    return this.vectcut.vectcutDraftCover(id)
+  aipddcutDraftCover(id: string): string {
+    return this.aipddcut.aipddcutDraftCover(id)
   }
 
-  async vectcutDraftAction(body: Record<string, unknown>): Promise<Record<string, unknown>> {
-    return this.vectcut.vectcutDraftAction(body)
+  async aipddcutDraftAction(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.aipddcut.aipddcutDraftAction(body)
   }
 
-  async vectcutTemplateAction(body: Record<string, unknown>): Promise<Record<string, unknown>> {
-    return this.vectcut.vectcutTemplateAction(body)
+  async aipddcutTemplateAction(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.aipddcut.aipddcutTemplateAction(body)
   }
 
   /** 自建模板封面文件（视频或图片）；没有封面返回 null。 */
-  async vectcutTemplateCover(id: string): Promise<{ file: string; kind: 'video' | 'image' } | null> {
-    return this.vectcut.vectcutTemplateCover(id)
+  async aipddcutTemplateCover(id: string): Promise<{ file: string; kind: 'video' | 'image' } | null> {
+    return this.aipddcut.aipddcutTemplateCover(id)
   }
 
-  async vectcutPresetAction(body: Record<string, unknown>): Promise<Record<string, unknown>> {
-    return this.vectcut.vectcutPresetAction(body)
+  async aipddcutPresetAction(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.aipddcut.aipddcutPresetAction(body)
   }
 
-  async vectcutNleExport(body: Record<string, unknown>): Promise<Record<string, unknown>> {
-    return this.vectcut.vectcutNleExport(body)
+  async aipddcutNleExport(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.aipddcut.aipddcutNleExport(body)
   }
 
   /** 下载真实导出渲染的成品文件：id 与文件名都校验，越界或不存在返回 null。 */
-  vectcutEditorExportFile(documentId: string, file: string): string | null {
-    return this.vectcut.vectcutEditorExportFile(documentId, file)
+  aipddcutEditorExportFile(documentId: string, file: string): string | null {
+    return this.aipddcut.aipddcutEditorExportFile(documentId, file)
   }
 
   /** 剪辑器预览用的本地媒体文件：只接受媒体扩展名的绝对路径。 */
-  vectcutEditorLocalMedia(path: string): string | null {
-    return this.vectcut.vectcutEditorLocalMedia(path)
+  aipddcutEditorLocalMedia(path: string): string | null {
+    return this.aipddcut.aipddcutEditorLocalMedia(path)
   }
 
-  vectcutToolBridge(): VectcutToolBridge {
-    return this.vectcut.vectcutToolBridge()
+  aipddcutToolBridge(): AipddCutToolBridge {
+    return this.aipddcut.aipddcutToolBridge()
   }
 
   async modelCatalog(): Promise<Record<string, unknown>> {
@@ -709,11 +709,52 @@ export class CreationService {
     // 单测桩用 Object.create 造宿主，`jobs` 可能未赋值，仍按「未加载」处理。
     const jobs = this.jobs as JobStarter | null | undefined
     if (jobs === null || jobs === undefined) return jobId ? { job: null } : { jobs: [] }
-    if (jobId) return { job: this.jobProjects.view(jobs.get(jobId as Parameters<typeof jobs.get>[0])) }
+    if (jobId) {
+      try {
+        return { job: this.jobProjects.view(jobs.get(jobId as Parameters<typeof jobs.get>[0])) }
+      } catch (error) {
+        // 工具箱任务 id（`tool_…`）不是宿主任务 id：映射成对应宿主任务，
+        // 或直接由工具任务记录给出任务视图。否则 `/jobs/{id}` 与事件流都会失败，
+        // 编辑器拿不到终态，只能卡在「生成中」直到超时。
+        const mapped = this.toolTaskJobView(jobId)
+        if (mapped !== null) return { job: mapped }
+        throw error
+      }
+    }
     const rows = jobs.list()
       .filter(job => projectId === undefined || this.jobProjects.projectIdOf(job.id) === projectId)
       .map(job => jobSummary(this.jobProjects.view(job)))
     return { jobs: rows }
+  }
+
+  /** Job-shaped view of one tool task; null when the id is not a tool task. */
+  private toolTaskJobView(taskId: string): object | null {
+    if (!taskId.startsWith('tool_')) return null
+    // 单测桩可能没有装配 toolbox 字段。
+    const toolbox = this.toolbox as DramaToolbox | undefined
+    const task = toolbox?.get(taskId)
+    if (task === undefined || task === null) return null
+    const jobs = this.jobs as JobStarter | null | undefined
+    if (jobs !== null && jobs !== undefined && task.harnessJobId !== undefined) {
+      try {
+        return this.jobProjects.view(jobs.get(task.harnessJobId as Parameters<typeof jobs.get>[0]))
+      } catch {
+        // 宿主任务已被收起：退回由工具任务记录合成任务视图（状态与错误仍完整）。
+      }
+    }
+    const hostStatus = task.status === 'done' ? 'completed' : task.status === 'cancelled' ? 'killed' : task.status
+    const created = Date.parse(task.createdAt)
+    const updated = Date.parse(task.updatedAt)
+    return {
+      id: task.id,
+      kind: 'drama',
+      label: task.kind,
+      status: hostStatus === 'queued' || hostStatus === 'running' ? 'running' : hostStatus,
+      progress: task.progress.label,
+      ...(task.error === undefined ? {} : { detail: task.error }),
+      startedAt: Number.isFinite(created) ? created : Date.now(),
+      ...(Number.isFinite(updated) ? { finishedAt: updated } : {}),
+    }
   }
 
   cancelJob(jobId: string): Record<string, unknown> {

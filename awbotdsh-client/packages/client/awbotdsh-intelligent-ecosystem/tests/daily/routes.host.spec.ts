@@ -72,6 +72,19 @@ function fakeService () {
         diagnose: vi.fn(async (input: Record<string, unknown>) => ({ summary: `问题：${String(input.module)}：${String(input.error)}`, ...input })),
         report: vi.fn(async (input: Record<string, unknown>) => ({ reported: false, queued: true, message: '已暂存', endpoint: '/api/backend/enterprise/client-errors', ...input })),
       },
+      apiTest: {
+        list: vi.fn(async () => [{ path: 'demo.json', name: 'demo.json', size: 10, updatedAt: '2026-01-01T00:00:00.000Z' }]),
+        read: vi.fn(async (_projectId: number, path: string) => ({ path, text: '{"config":{}}' })),
+        save: vi.fn(async (_projectId: number, path: string, text: string) => ({ path, name: '示例 API 测试', text })),
+        remove: vi.fn(async () => ({ removed: true })),
+        run: vi.fn(async (projectId: number, input: Record<string, unknown>) => ({
+          id: 1, projectId, name: '示例 API 测试', success: true, source: 'inline', summary: { success: true, passed: 1, total: 1, details: [] }, ...input,
+        })),
+        runs: vi.fn(async () => [{ id: 1, name: '示例 API 测试', success: true, summary: { success: true, passed: 1, total: 1, details: [] } }]),
+        runDetail: vi.fn(async (id: number) => ({ id, name: '示例 API 测试', success: true, summary: { success: true, passed: 1, total: 1, details: [] } })),
+        clearRuns: vi.fn(async () => ({ cleared: 1 })),
+        template: vi.fn((format: string) => ({ format, text: `# ${format}` })),
+      },
     },
     state: vi.fn(async () => ({ sources: [] })),
     account: vi.fn(async () => ({ connected: true })),
@@ -155,6 +168,45 @@ describe('daily action dispatch', () => {
       question: '登录流程',
       mode: 'android',
     })
+  })
+
+  it('routes API/UI test framework actions (list/read/save/run/runs/detail/template/remove/clear)', async () => {
+    const mocks = fakeService()
+    const service = asService(mocks)
+    const apiTest = mocks.code.apiTest
+    await expect(dailyAction(service, 'GET', 'code/apitest/list', {}, new URLSearchParams('projectId=3'))).resolves.toEqual([
+      { path: 'demo.json', name: 'demo.json', size: 10, updatedAt: '2026-01-01T00:00:00.000Z' },
+    ])
+    await expect(dailyAction(service, 'GET', 'code/apitest/read', {}, new URLSearchParams('projectId=3&path=demo.json'))).resolves.toMatchObject({ path: 'demo.json' })
+    await expect(dailyAction(service, 'GET', 'code/apitest/runs', {}, new URLSearchParams('projectId=3'))).resolves.toHaveLength(1)
+    await expect(dailyAction(service, 'GET', 'code/apitest/run-detail', {}, new URLSearchParams('id=1'))).resolves.toMatchObject({ id: 1 })
+    await expect(dailyAction(service, 'GET', 'code/apitest/template', {}, new URLSearchParams('format=yaml'))).resolves.toEqual({ format: 'yaml', text: '# yaml' })
+    await dailyAction(service, 'POST', 'code/apitest/save', { projectId: '3', path: 'demo.json', text: '{}' }, new URLSearchParams())
+    expect(apiTest.save).toHaveBeenCalledWith(3, 'demo.json', '{}')
+    const run = await dailyAction(service, 'POST', 'code/apitest/run', {
+      projectId: '3', path: 'demo.json', variables: { a: 1 },
+    }, new URLSearchParams()) as { projectId: number; path: string; variables: Record<string, unknown> }
+    expect(run).toMatchObject({ projectId: 3, path: 'demo.json', variables: { a: 1 } })
+    expect(apiTest.run).toHaveBeenCalledWith(3, { path: 'demo.json', variables: { a: 1 } })
+    await dailyAction(service, 'POST', 'code/apitest/run', { projectId: '3', text: '{"config":{}}', format: 'json' }, new URLSearchParams())
+    expect(apiTest.run).toHaveBeenLastCalledWith(3, { text: '{"config":{}}', format: 'json' })
+    await expect(dailyAction(service, 'POST', 'code/apitest/remove', { projectId: '3', path: 'demo.json' }, new URLSearchParams())).resolves.toEqual({ removed: true })
+    await expect(dailyAction(service, 'POST', 'code/apitest/clear-runs', { projectId: '3' }, new URLSearchParams())).resolves.toEqual({ cleared: 1 })
+    expect(apiTest.clearRuns).toHaveBeenCalledWith(3)
+  })
+
+  it('serves the coding principles (ub-mode + UX/IxD) for the panel', async () => {
+    const service = asService(fakeService())
+    const payload = await dailyAction(service, 'GET', 'code/principles', {}, new URLSearchParams()) as {
+      ubMode: string
+      uxIxd: string
+      ubModeSkill: string
+      uxIxdSkill: string
+    }
+    expect(payload.ubMode).toContain('First Make it Work')
+    expect(payload.uxIxd).toContain('P1 以用户为中心')
+    expect(payload.ubModeSkill).toBe('ub-mode')
+    expect(payload.uxIxdSkill).toBe('ux-ixd-design')
   })
 
   it('routes code/self-heal diagnose and report actions', async () => {

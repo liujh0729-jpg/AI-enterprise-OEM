@@ -153,6 +153,7 @@ export function registerRoutes (ctx: Context, service: MarketingService, creator
               : await service.hubApi().read(action.slice('hub/'.length), url.searchParams))
           }
           if (action === 'models') return reply(200, await service.models())
+          if (action === 'knowledge/projects') return reply(200, { projects: service.knowledgeProjects() })
           if (action === 'project') return reply(200, await service.projectDetail(num(url.searchParams.get('id'))))
           if (action === 'report') {
             return reply(200, service.report(

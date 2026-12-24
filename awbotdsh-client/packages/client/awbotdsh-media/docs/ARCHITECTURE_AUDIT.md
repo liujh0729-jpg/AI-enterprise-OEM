@@ -24,7 +24,7 @@
 | Models | 多套目录 DTO + 模型名正则推断能力 | 无统一 ModelRef/Capability，等同内置模型清单 |
 | Jobs | 宿主 jobs + 各模块自建状态/轮询 | 双执行、双状态机、projectId 靠 label 反解 |
 | Tools | 3 组工具共约 76 个平面注册 | `drama_*`/`aipdd_drama_*` 双前缀、结果泄漏整库 |
-| VectCut | 13 个平铺文件 + 记录状态机 | 与 jobs 双轨、取消不传播、模板两份事实 |
+| AIPDDCut | 13 个平铺文件 + 记录状态机 | 与 jobs 双轨、取消不传播、模板两份事实 |
 | ComfyUI | 自建 HTTP 反代 + MCP + 自有任务 | 反代绕过租约、token 明文、产物不进 Artifact |
 | Panel | 经典脚本 + DP + 14 节点插件 | 配置多写者、三套轮询、裸 fetch、inline 样式 |
 | Client/Editor | React 工作台 + 6265 行编辑器 | 无 typed SDK、直接 fetch、轮询、状态无 owner |
@@ -41,7 +41,7 @@
 | 画布配置多写者，全量 `/configs` 覆盖 | `panel/config.js:98,371`；`panel/canvas.js:876`；`panel/events.js:1157`；`panel/nodes/note.js:45`、`results.js:60`、`white-model.js:59` | 最后写入者覆盖并发修改 |
 | 面板生成按钮对未声明节点固定发 `frames` | `panel/config.js:230-233,311` | 7 个扩展节点可能误触发生成 |
 | 取消后阶段停在 running：`markMedia` 不执行，无 cancelled 终态 | `src/pipeline/media.ts:115,154,254,299,434,480` | 任务长期“运行中”，无法恢复 |
-| VectCut 取消不能传到草稿生成（无 signal） | `src/vectcut-automation.ts:452`；`src/service.ts:232` | 取消后仍继续写草稿 |
+| AIPDDCut 取消不能传到草稿生成（无 signal） | `src/aipddcut-automation.ts:452`；`src/service.ts:232` | 取消后仍继续写草稿 |
 | 预签名 URL 与临时令牌持久化进 `library.json` | `src/media/asset-oss.ts:144,220`；`src/media/tos.ts:229`；`src/assets/library.ts:118` | 过期/泄密；应只存对象 key，用时再签 |
 
 ## 3. A0 架构阻断
@@ -54,7 +54,7 @@
 | 错误只有 `{error:string}`，无 code/requestId/retryable | `src/routes.ts:406` |
 | 无 `Idempotency-Key`、无游标分页 | 全包 |
 | 无 Job 事件/SSE；客户端与面板各自轮询 | `src/client/tasks.ts:34`；`src/client/editor/ai.ts:322`；`panel/core.js:760-800` |
-| 工具名双前缀且平面注册 | `src/tools.ts`；`src/toolbox/agent-tools.ts:83`；`src/vectcut-tools.ts:92` |
+| 工具名双前缀且平面注册 | `src/tools.ts`；`src/toolbox/agent-tools.ts:83`；`src/aipddcut-tools.ts:92` |
 | 存储无统一 `schemaVersion`，`configs.json` 与架构 `node-configs.json` 不一致 | `src/types.ts:207`；`src/store.ts:283` |
 | 协议字面量在 panel 与 client 双写 | `src/client/protocol.ts:14`；`panel/core.js:920-930`；`panel/events.js:95,452-468` |
 
@@ -95,12 +95,12 @@
 | 无 pricing/limits/cost；`drama_models` 描述与实现不符 | `src/tools.ts:231`；`src/service.ts:802-805` |
 | 工具结果回整库/全量设置，无 taskId/artifactId | `src/tools.ts:52,226,235`；`src/toolbox/service.ts:128-133` |
 
-### 3.5 VectCut / ComfyUI
+### 3.5 AIPDDCut / ComfyUI
 
 | 问题 | 证据 |
 | --- | --- |
-| VectCut 记录状态机与 jobs 双轨，进度/阶段双份 | `src/service.ts:220-263,295`；`src/vectcut-automation.ts:779` |
-| 模板两份事实、两个 `templateById`、枚举重复 | `src/vectcut-automation.ts:68,184`；`src/vectcut-templates.ts:24,156` |
+| AIPDDCut 记录状态机与 jobs 双轨，进度/阶段双份 | `src/service.ts:220-263,295`；`src/aipddcut-automation.ts:779` |
+| 模板两份事实、两个 `templateById`、枚举重复 | `src/aipddcut-automation.ts:68,184`；`src/aipddcut-templates.ts:24,156` |
 | ComfyUI 无 ports/domain/contract，租约/写计划在适配层 | `src/comfyui/host/write-plan.js:16`；`runtime.ts:131` |
 | ComfyUI run 无幂等/检查点；取消只停通知 | `src/comfyui/host/mcp.ts:284-293`；`completion-job.ts:96` |
 | ComfyUI 产物不进 Artifact，无 provenance | `src/comfyui/assets/gallery.js:45` |
@@ -127,7 +127,7 @@
 - Generation：模型 id 只正则校验不比对能力目录；引用过滤规则不一致。
 - Library：本地通道无公开地址时外链不可达；上传流失败残留半文件；同步按 kind 过滤会重复。
 - Models/Tools：工具缺上下文分组；参数自由字符串；`__tools__` 无法经 Agent 使用；upload 在 schema 映射阶段产生副作用。
-- VectCut：三处安装入口；草稿 ID 两种口径；helpers 重复。
+- AIPDDCut：三处安装入口；草稿 ID 两种口径；helpers 重复。
 - ComfyUI：安装链任意 URL 无哈希/白名单；UI 直连 fetch/EventSource；路由 `/dsh-comfyui/*` 非统一前缀。
 - Client：文案三套并存（panel/locales、client/locales、editor-translations）；`--ed-*` 调色板与硬编码 hex；未使用的 client inject。
 - Panel：中文串做 i18n 键、错误仅文案无 code；节点 `order` 冲突；`DP.state` 未声明键。
@@ -135,8 +135,8 @@
 **P2**
 
 - 命名：`Drama*`→`Creation*`、`configs.json`→`node-configs.json`、`drama-*` 客户端标识、`Job.result` 与 Artifact 混用、`workspaceDir` vs `projectDir`。
-- 目录：VectCut 13 文件平铺、ComfyUI 多入口/多版本号、helpers 重复。
-- 文档计数漂移：README `drama_*` 16/17、工具 30/31。——**已校正**：README 现记 `drama_*` 17 个 + `creation_models` + 6 个 `creation_*` 别名（旧名合计 18，注册工具共 84）、工具箱 30 个、画布 23 节点（9 内置 + 14 插件）、`vectcut_*` 29 个；验收口径见 [COMPONENT_ACCEPTANCE.md](COMPONENT_ACCEPTANCE.md)。
+- 目录：AIPDDCut 13 文件平铺、ComfyUI 多入口/多版本号、helpers 重复。
+- 文档计数漂移：README `drama_*` 16/17、工具 30/31。——**已校正**：README 现记 `drama_*` 17 个 + `creation_models` + 6 个 `creation_*` 别名（旧名合计 18，注册工具共 84）、工具箱 30 个、画布 23 节点（9 内置 + 14 插件）、`aipddcut_*` 29 个；验收口径见 [COMPONENT_ACCEPTANCE.md](COMPONENT_ACCEPTANCE.md)。
 - UI：整页 `aria-live`、inline style、`style-src unsafe-inline`。
 
 ## 5. 已符合，迁移中必须保持
@@ -147,7 +147,7 @@
 - 节点注册有 id 白名单、重复告警、动作统一 `node:<id>:<verb>`、异常降级；locales 中英对齐。
 - 协议解析按 origin/source 校验并白名单；项目文件带 format+version。
 - ComfyUI 命令只投本会话活页面；租约单所有者 + TTL + abandon；安装不执行压缩包内程序。
-- VectCut 草稿写盘/路径校验在适配器；恢复会跳过已提交步骤；安装/拉起失败降级不中断。
+- AIPDDCut 草稿写盘/路径校验在适配器；恢复会跳过已提交步骤；安装/拉起失败降级不中断。
 - 像素尺寸只读文件事实，探测失败不影响生成结果；供应商差异收口在适配器。
 
 ## 6. 迁移批次
@@ -159,7 +159,7 @@
 1. 修工具箱双执行：`work` 只由一个执行器持有，任务记录只观察。——队列只做并发闸门与持久化（`src/toolbox/tasks.ts`），有宿主任务中心时由 job 持有 `work`。
 2. ComfyUI 反代接入会话/租约校验，token 改为鉴权后发放。——控制 token 只以 `ValueSecret` 形式存在，页面改为签发 HMAC 凭据，画布写租约在唯一入口校验（`src/comfyui/host/runtime.ts`）。
 3. 修面板 `targetOf`：无 `generate` 声明不渲染生成按钮。——`panel/config.js` `targetOf`。
-4. 生成/合成取消落 `cancelled` 终态；VectCut 草稿生成接收 signal。——`src/pipeline/media.ts` 全链 `signal.throwIfAborted()`；`src/app/vectcut-service.ts` 落 `cancelled`。
+4. 生成/合成取消落 `cancelled` 终态；AIPDDCut 草稿生成接收 signal。——`src/pipeline/media.ts` 全链 `signal.throwIfAborted()`；`src/app/aipddcut-service.ts` 落 `cancelled`。
 5. 画布配置只保留 `storeNodeConfig → persistConfigs` 单写者。——`persistConfigs` 收敛为 `panel/config.js` 内部函数，画布/事件/节点统一走 `DP.storeNodeConfig`。
 6. 预签名 URL 不持久化，只存对象 key，读取时再签。——`src/assets/library.ts` 台账不再写签名 URL。
 
@@ -187,7 +187,7 @@
 
 ### 批次 3：Job 统一 ｜ 状态：**部分实施**
 
-1. 单一 Job/Step/Event/Checkpoint 模型；删除模块自建状态机与记录状态。——**部分实施**：`src/contract/job.ts`（状态机、迁移表、事件名）与 `src/jobs/event-log.ts` 已落地，SSE 由 `src/api/job-events.ts` 提供；工具箱任务与 VectCut 记录仍自带状态字段。
+1. 单一 Job/Step/Event/Checkpoint 模型；删除模块自建状态机与记录状态。——**部分实施**：`src/contract/job.ts`（状态机、迁移表、事件名）与 `src/jobs/event-log.ts` 已落地，SSE 由 `src/api/job-events.ts` 提供；工具箱任务与 AIPDDCut 记录仍自带状态字段。
 2. 幂等键、取消传播、按 Step 重试、断点恢复、成本记账。——**已实施（媒体生成）**：`src/jobs/step-journal.ts` 记录 resolve-input/resolve-model/invoke/download/commit-artifact 五类 Step 与检查点，`POST /jobs/{id}/resume` 只重跑失败且可重试的 Step（`tests/job-steps.host.spec.ts`）；成本按 Step 汇总，无价格记 unknown；ComfyUI 运行幂等为 `workflowHash + inputHash`（`tests/comfyui-run-idempotency.host.spec.ts`）。文本阶段仍按项目状态幂等，不单独记 Step。
 3. SSE `/jobs/{id}/events`；轮询只作降级。——**已实施**（事件先落盘再推帧，`Last-Event-ID` 可重放；客户端仍有轮询降级）。
 4. 删除双执行、shadow LegacyJob 与 label 反解 projectId。——**已实施**：projectId 只来自提交时的登记表（`src/jobs-adapters.ts` `JobProjects`），不再解析 label；LegacyJob 投影仍作为兼容读模型保留。
@@ -210,9 +210,9 @@
 
 ### 批次 6：目录与命名 ｜ 状态：**部分实施**
 
-1. 按上下文落目录：Project/Story/Canvas/Generation/Library/Models/Jobs/Tools/Editor。——**部分实施**：已出现 `src/app`、`src/api`、`src/contract`、`src/library`、`src/jobs`、`src/tools/vectcut`；其余仍是平铺文件。
+1. 按上下文落目录：Project/Story/Canvas/Generation/Library/Models/Jobs/Tools/Editor。——**部分实施**：已出现 `src/app`、`src/api`、`src/contract`、`src/library`、`src/jobs`、`src/tools/aipddcut`；其余仍是平铺文件。
 2. `Drama*`→`Creation*`，`configs.json`→`node-configs.json`，旧名只留边界别名。——**已实施别名收口**：新增 `CreationSettings/CreationService/CreationState/CreationKey/CreationLocales`，旧名保留兼容；`node-configs.json` 与旧文件备份已落。
-3. VectCut 收进 `tools/vectcut/`；ComfyUI 收进 `tools/comfyui/`。——VectCut **已实施**（`src/tools/vectcut/`，16 个文件）；ComfyUI **未实施**（仍在 `src/comfyui/`）。
+3. AIPDDCut 收进 `tools/aipddcut/`；ComfyUI 收进 `tools/comfyui/`。——AIPDDCut **已实施**（`src/tools/aipddcut/`，16 个文件）；ComfyUI **未实施**（仍在 `src/comfyui/`）。
 4. 删除迁移期死代码、重复 helpers 与旧 action。——**部分实施**。
 
 ## 7. 功能准入

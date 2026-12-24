@@ -22,8 +22,8 @@ import { ComfyUiClient, comfyuiTools } from './harness/adapters/comfyui.js'
 import { obsTools } from './harness/adapters/obs-tools.js'
 import { kdenliveTools } from './harness/adapters/kdenlive.js'
 import { harnessTools } from './harness/tools.js'
-import { VECTCUT_SKILL_CONTENT, VECTCUT_SKILL_DESCRIPTION, VECTCUT_SKILL_NAME } from './tools/vectcut/skill.js'
-import { vectcutTools } from './tools/vectcut/tools.js'
+import { AIPDDCUT_SKILL_CONTENT, AIPDDCUT_SKILL_DESCRIPTION, AIPDDCUT_SKILL_NAME } from './tools/aipddcut/skill.js'
+import { aipddcutTools } from './tools/aipddcut/tools.js'
 
 export const name = 'awbotdsh-media'
 
@@ -54,7 +54,7 @@ export async function apply(ctx: Context): Promise<void> {
   if (jobs !== undefined) ctx.effect(() => jobs.attachController('awbotdsh-media'))
   for (const definition of dramaTools(service)) ctx.effect(() => ctx.tools.register(definition))
   for (const definition of toolboxTools(service)) ctx.effect(() => ctx.tools.register(definition))
-  for (const definition of vectcutTools(service.vectcutToolBridge())) ctx.effect(() => ctx.tools.register(definition))
+  for (const definition of aipddcutTools(service.aipddcutToolBridge())) ctx.effect(() => ctx.tools.register(definition))
   // 视频逆向/方法论工具（提示词检查、画面方式判定、工具箱体检）：注册后经 /mcp 自动对 MCP Hub 可见。
   for (const definition of reverseTools(service)) ctx.effect(() => ctx.tools.register(definition))
   // 音视频加工工具（字幕对齐、SRT 导出、排版、配色、节拍网格、关键帧、像素抖动）：同样经 /mcp 对 MCP Hub 可见。
@@ -82,10 +82,10 @@ export async function apply(ctx: Context): Promise<void> {
     whenToUse: DRAMA_SKILL_WHEN,
   }))
   ctx.effect(() => ctx.skills.register({
-    name: VECTCUT_SKILL_NAME,
-    description: VECTCUT_SKILL_DESCRIPTION,
+    name: AIPDDCUT_SKILL_NAME,
+    description: AIPDDCUT_SKILL_DESCRIPTION,
     source: 'runtime',
-    content: VECTCUT_SKILL_CONTENT,
+    content: AIPDDCUT_SKILL_CONTENT,
     whenToUse: '用户要把本机视频、图片、音频或字幕剪成一条片子，或要求生成剪映/CapCut 可编辑草稿时使用。',
   }))
   // 视频方法论技能：正文是入口页，参考手册与脚本原样放在 skill-assets/ 下，

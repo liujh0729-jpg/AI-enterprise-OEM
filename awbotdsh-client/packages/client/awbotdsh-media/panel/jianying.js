@@ -8,12 +8,12 @@
  *   不再渲染剪映 logo、四张快捷卡片（视频翻译·图文成片·智能裁剪·创作脚本）、登录账户 / 我的云空间 / 热门活动、
  *   教程 / 反馈 / 窗口按钮。
  *
- * 模板子页（模板库 / 预设库）复用旧模板库渲染（DP.renderVectcutLegacy），但旧库的「使用模板」
+ * 模板子页（模板库 / 预设库）复用旧模板库渲染（DP.renderAipddCutLegacy），但旧库的「使用模板」
  * 在首页里不再进入旧制作表单，而是在捕获阶段被拦截，改为把模板信息拼成提示词交给宿主 AI Agent；
  * 模板子页顶部另有「创建模板」入口，进入旧库的创建模板表单。
  *
  * 页面只往 DP.state.automation 里读写 `jy` 命名空间，不碰旧模板库状态；
- * 草稿数据继续来自 /api/drama/vectcut/library 的 drafts / trashed，动作走 /api/drama/vectcut/drafts。
+ * 草稿数据继续来自 /api/drama/aipddcut/library 的 drafts / trashed，动作走 /api/drama/aipddcut/drafts。
  * 交互动作以 data-jy="..." 标记，由本文件末尾的 DP.app 点击分派处理。
  */
 (function () {
@@ -50,7 +50,7 @@
   /** 草稿封面：有封面就显示图，没有就显示一个纯黑圆角块（与剪映默认封面一致）。 */
   function coverHtml(draft, sizeClass) {
     var cover = draft && draft.cover
-      ? '<img src="/api/drama/vectcut/draft/cover?id=' + encodeURIComponent(draft.id) +
+      ? '<img src="/api/drama/aipddcut/draft/cover?id=' + encodeURIComponent(draft.id) +
         '&t=' + encodeURIComponent(draft.updatedAt || '') + '" alt="" loading="lazy" />'
       : ''
     return '<div class="' + (sizeClass || 'jy-draft-cover') + '">' + cover + '</div>'
@@ -172,13 +172,13 @@
     var body =
       '<div class="jy-settings">' +
       '<section class="jy-settings-group">' +
-      '<h3 class="jy-settings-heading">' + esc(t('jy.settingsVectcutTitle')) + '</h3>' +
-      '<div class="jy-settings-row"><span class="jy-settings-label">' + esc(t('settings.vectcutDir')) + '</span>' +
+      '<h3 class="jy-settings-heading">' + esc(t('jy.settingsAipddCutTitle')) + '</h3>' +
+      '<div class="jy-settings-row"><span class="jy-settings-label">' + esc(t('settings.aipddcutDir')) + '</span>' +
       '<div class="jy-settings-pick-row">' +
-      '<input type="text" class="jy-settings-input" id="jy-set-vectcut-dir" data-jy-field="vectcutDir" value="' + esc(settings.vectcutDir || '') +
-      '" placeholder="' + esc(t('settings.vectcutDirPlaceholder')) + '" />' +
-      '<button type="button" class="jy-settings-pick" data-jy="pick-vectcut-dir">' + esc(t('jy.pickFolder')) + '</button></div>' +
-      '<span class="jy-settings-hint">' + esc(t('settings.vectcutDirHint')) + '</span></div>' +
+      '<input type="text" class="jy-settings-input" id="jy-set-aipddcut-dir" data-jy-field="aipddcutDir" value="' + esc(settings.aipddcutDir || '') +
+      '" placeholder="' + esc(t('settings.aipddcutDirPlaceholder')) + '" />' +
+      '<button type="button" class="jy-settings-pick" data-jy="pick-aipddcut-dir">' + esc(t('jy.pickFolder')) + '</button></div>' +
+      '<span class="jy-settings-hint">' + esc(t('settings.aipddcutDirHint')) + '</span></div>' +
       '<label class="jy-settings-row"><span class="jy-settings-label">' + esc(t('jy.settingsDefaultAspect')) + '</span>' +
       '<select class="jy-settings-input" id="jy-set-aspect" data-jy-field="aspectRatio">' + aspectOptions + '</select>' +
       '<span class="jy-settings-hint">' + esc(t('jy.settingsDefaultAspectHint')) + '</span></label>' +
@@ -204,11 +204,11 @@
         ['presets', 'jy.presetsTitle'],
         ['editor', 'jy.editorTitle']
       ]
-      var legacyAvailable = typeof DP.renderVectcutLegacy === 'function'
+      var legacyAvailable = typeof DP.renderAipddCutLegacy === 'function'
       // 模板子页里处于创建/制作模式（mode === 'create'/'featured'/'custom'）时，
-      // DP.renderVectcutLegacy 只返回库列表，因此这里直接渲染创建表单（与旧库 vcRenderWorkbench 一致）。
+      // DP.renderAipddCutLegacy 只返回库列表，因此这里直接渲染创建表单（与旧库 vcRenderWorkbench 一致）。
       var createMode = nav === 'templates' && (auto.mode === 'create' || auto.mode === 'featured' || auto.mode === 'custom')
-      var legacy = createMode ? legacyCreateHtml() : (legacyAvailable ? DP.renderVectcutLegacy(nav, library, auto) : '')
+      var legacy = createMode ? legacyCreateHtml() : (legacyAvailable ? DP.renderAipddCutLegacy(nav, library, auto) : '')
       // 模板库列表里旧库工具栏已有「创建模板」按钮；只有旧库缺失时才在子标签栏补一个，避免重复。
       var hasCreateBtn = legacy.indexOf('data-act="vc-template-create"') >= 0
       var createBtn = (nav === 'templates' && !createMode && !hasCreateBtn)
@@ -259,7 +259,9 @@
         if (DP.state.message !== message) return
         DP.state.message = null
         scheduledMessage = null
-        if (DP.state.view === 'vectcut-ai') DP.render()
+        // 面板 DOM 已被新的视图实例替换（旧沙箱 / 测试重开）时不再渲染，避免覆盖当前界面。
+        if (!DP.app || !DP.app.isConnected) return
+        if (DP.state.view === 'aipddcut-ai') DP.render()
       }, 3200)
     }
     return '<div class="jy-toast' + (message.kind === 'error' ? ' is-error' : '') + '" role="status">' + esc(DP.messageText(message)) + '</div>'
@@ -274,12 +276,12 @@
   /** 整屏视图：侧栏 + 主区；剪辑界面是整屏（自带顶栏），不套首页侧栏。 */
   function renderHome(library, auto) {
     var jy = jyState()
-    // 首次进入（含 URL 直达 ?view=vectcut-ai）时拉一次草稿库；放在微任务里避免 render 期间递归重绘。
+    // 首次进入（含 URL 直达 ?view=aipddcut-ai）时拉一次草稿库；放在微任务里避免 render 期间递归重绘。
     if (!jy.loaded && !auto.libraryLoading) {
       jy.loaded = true
       setTimeout(function () {
-        if (typeof DP.loadVectcutLibrary === 'function') DP.loadVectcutLibrary()
-        if (typeof DP.loadVectcutAutomations === 'function' && jy.nav === 'presets') DP.loadVectcutAutomations()
+        if (typeof DP.loadAipddCutLibrary === 'function') DP.loadAipddCutLibrary()
+        if (typeof DP.loadAipddCutAutomations === 'function' && jy.nav === 'presets') DP.loadAipddCutAutomations()
       }, 0)
     }
     var nav = jy.nav
@@ -333,7 +335,7 @@
     } else if (String(template.exampleBrief || '').trim()) {
       lines.push('示例主题：' + String(template.exampleBrief).trim())
     }
-    lines.push('请先向我确认主题和文案，再调用相关工具（vectcut_* / aipdd_vectcut_*）生成剪映草稿。')
+    lines.push('请先向我确认主题和文案，再调用相关工具（aipddcut_*）生成剪映草稿。')
     return lines.join('\n')
   }
 
@@ -377,7 +379,7 @@
 
   /**
    * 旧模板库在剪映子页里渲染「创建模板」表单（mode === 'create'）时：
-   * DP.renderVectcutLegacy 只返回库列表，不返回制作/创建表单，因此这里补渲染一份
+   * DP.renderAipddCutLegacy 只返回库列表，不返回制作/创建表单，因此这里补渲染一份
    * 与旧库 vcRenderWorkbench 一致的创建表单，保证点击「创建模板」后真的进入表单。
    */
   function legacyCreateHtml() {
@@ -429,7 +431,7 @@
   /* ── 交互动作：data-jy="..." 的点击分派 ───────────────────────────── */
 
   function refreshLibrary() {
-    if (typeof DP.loadVectcutLibrary === 'function') return DP.loadVectcutLibrary()
+    if (typeof DP.loadAipddCutLibrary === 'function') return DP.loadAipddCutLibrary()
     DP.render()
     return Promise.resolve()
   }
@@ -449,7 +451,7 @@
 
   function openDraftInEditor(id) {
     if (!id) return
-    DP.api('/vectcut/editor', { action: 'fromDraft', draftId: id }).then(function (data) {
+    DP.api('/aipddcut/editor', { action: 'fromDraft', draftId: id }).then(function (data) {
       var record = data && data.document
       if (!record) { flash('error', 'jy.draftOpenFailed'); return }
       window.EditorBridge = window.EditorBridge || {}
@@ -502,13 +504,13 @@
         : Promise.resolve(window.prompt ? window.prompt(DP.t('vc.draftRenamePrompt'), name) : null)
       ask.then(function (next) {
         if (next === null || next === undefined || String(next).trim() === '') return
-        DP.api('/vectcut/drafts', { action: 'rename', id: id, name: String(next).trim() }).then(function () {
+        DP.api('/aipddcut/drafts', { action: 'rename', id: id, name: String(next).trim() }).then(function () {
           refreshLibrary()
         }).catch(function (error) { DP.setMessage('error', error.message || String(error)) })
       })
     },
     'draft-duplicate': function (button) {
-      DP.api('/vectcut/drafts', { action: 'duplicate', id: button.getAttribute('data-id') || '' }).then(function () {
+      DP.api('/aipddcut/drafts', { action: 'duplicate', id: button.getAttribute('data-id') || '' }).then(function () {
         refreshWithMessage('vc.draftDuplicated')
       }).catch(function (error) { DP.setMessage('error', error.message || String(error)) })
     },
@@ -517,19 +519,19 @@
       var name = button.getAttribute('data-name') || id
       DP.confirm(DP.t('vc.draftDeleteConfirm', { name: name }), { confirmLabel: DP.t('jy.draftDelete') }).then(function (yes) {
         if (!yes) return
-        DP.api('/vectcut/drafts', { action: 'trash', id: id }).then(function () {
+        DP.api('/aipddcut/drafts', { action: 'trash', id: id }).then(function () {
           refreshWithMessage('jy.draftDeleted')
         }).catch(function (error) { DP.setMessage('error', error.message || String(error)) })
       })
     },
     'draft-install': function (button) {
-      DP.api('/vectcut/drafts', { action: 'install', id: button.getAttribute('data-id') || '', overwrite: true }).then(function (data) {
+      DP.api('/aipddcut/drafts', { action: 'install', id: button.getAttribute('data-id') || '', overwrite: true }).then(function (data) {
         var installed = data && data.installed ? data.installed : null
         DP.notify('ok', 'vc.draftInstalled', { dir: (installed && installed.draftDir) || '' })
       }).catch(function (error) { DP.setMessage('error', error.message || String(error)) })
     },
     restore: function (button) {
-      DP.api('/vectcut/drafts', { action: 'restore', id: button.getAttribute('data-id') || '' }).then(function () {
+      DP.api('/aipddcut/drafts', { action: 'restore', id: button.getAttribute('data-id') || '' }).then(function () {
         refreshWithMessage('jy.draftRestored')
       }).catch(function (error) { DP.setMessage('error', error.message || String(error)) })
     },
@@ -538,7 +540,7 @@
       var name = button.getAttribute('data-name') || id
       DP.confirm(DP.t('vc.draftDeleteConfirm', { name: name }), { confirmLabel: DP.t('jy.draftPermanentDelete') }).then(function (yes) {
         if (!yes) return
-        DP.api('/vectcut/drafts', { action: 'purge', id: id }).then(function () {
+        DP.api('/aipddcut/drafts', { action: 'purge', id: id }).then(function () {
           refreshLibrary()
         }).catch(function (error) { DP.setMessage('error', error.message || String(error)) })
       })
@@ -560,12 +562,12 @@
     },
     'deleted-toggle': toggleDeleted,
     /** 剪辑草稿目录：用宿主原生文件夹选择器选目录并回填输入框（也可直接手动输入路径）。 */
-    'pick-vectcut-dir': function () {
-      var input = document.getElementById('jy-set-vectcut-dir')
+    'pick-aipddcut-dir': function () {
+      var input = document.getElementById('jy-set-aipddcut-dir')
       if (typeof DP.pickDirectory !== 'function') return
       DP.pickDirectory().then(function (picked) {
         if (!picked) return
-        var current = document.getElementById('jy-set-vectcut-dir') || input
+        var current = document.getElementById('jy-set-aipddcut-dir') || input
         if (current) current.value = picked
       })
     },
@@ -575,16 +577,16 @@
     },
     /** 保存剪映自动化设置（剪辑草稿目录、默认画幅）并刷新当前页。 */
     'save-settings': function () {
-      var dirInput = document.getElementById('jy-set-vectcut-dir')
+      var dirInput = document.getElementById('jy-set-aipddcut-dir')
       var aspectInput = document.getElementById('jy-set-aspect')
       var patch = {}
-      if (dirInput) patch.vectcutDir = String(dirInput.value || '').trim()
+      if (dirInput) patch.aipddcutDir = String(dirInput.value || '').trim()
       if (aspectInput) patch.aspectRatio = String(aspectInput.value || '9:16')
       DP.api('/settings', patch).then(function (data) {
         var saved = data && data.settings
         if (saved && DP.state.data) DP.state.data.settings = Object.assign({}, DP.state.data.settings || {}, saved)
         DP.notify('ok', 'message.settingsSaved')
-        if (typeof DP.loadVectcutLibrary === 'function') DP.loadVectcutLibrary()
+        if (typeof DP.loadAipddCutLibrary === 'function') DP.loadAipddCutLibrary()
       }).catch(function (error) {
         DP.setMessage('error', error && error.message ? error.message : String(error))
       })

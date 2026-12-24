@@ -197,19 +197,19 @@ export async function generateScript(pipe: PipelineContext, episodeIndex: number
   const bible = requireBible(project)
   const episode = requireEpisode(project, episodeIndex)
   const story = episode.story.trim() || episode.summary
-  if (!story) throw new Error(`第 ${episodeIndex} 集没有故事或大纲，无法生成剧本`)
+  if (!story) throw new Error(`第 ${episodeIndex} 集没有故事或大纲，无法生成分镜`)
   episode.stages.script = 'running'
   await pipe.save()
   try {
     if (project.characters.length === 0) project.characters = deriveCharacters(bible)
-    pipe.progress(0, 1, `第 ${episodeIndex} 集剧本`)
+    pipe.progress(0, 1, `第 ${episodeIndex} 集分镜`)
     const payload = await pipe.llm.json<{ beats?: unknown[] }>({
       ...scriptPrompt(project, { ...episode, story }, project.characters, project.scenes, targetBeats),
       signal: pipe.signal,
       maxTokens: 16000,
     })
     const rows = Array.isArray(payload.beats) ? payload.beats : []
-    if (rows.length === 0) throw new Error('剧本没有返回任何 beat，请重试或换用能力更强的文本模型')
+    if (rows.length === 0) throw new Error('分镜没有返回任何镜头，请重试或换用能力更强的文本模型')
     episode.beats = rows.map((raw, index) => normalizeBeat(raw, index + 1))
     const dir = episodeDir(pipe.workspaceDir, project.id, episode.index)
     episode.scriptFile = `ep${String(episode.index).padStart(3, '0')}/script.json`
@@ -222,7 +222,7 @@ export async function generateScript(pipe: PipelineContext, episodeIndex: number
     episode.updatedAt = new Date().toISOString()
     project.stages.prompts = 'pending'
     await pipe.save()
-    pipe.progress(1, 1, `第 ${episodeIndex} 集剧本完成`)
+    pipe.progress(1, 1, `第 ${episodeIndex} 集分镜完成`)
     return episode
   } catch (error) {
     episode.stages.script = 'failed'
@@ -258,7 +258,7 @@ export async function planCharacters(pipe: PipelineContext): Promise<CharacterCa
 export async function planScenes(pipe: PipelineContext): Promise<SceneCard[]> {
   const { project } = pipe
   const digest = scriptDigest(project)
-  if (!digest.trim()) throw new Error('还没有剧本，无法规划场景')
+  if (!digest.trim()) throw new Error('还没有分镜，无法规划场景')
   pipe.progress(0, 1, '场景规划')
   const payload = await pipe.llm.json<{ scenes?: unknown[] }>({
     ...scenesPrompt(project, digest),
@@ -279,7 +279,7 @@ export async function planScenes(pipe: PipelineContext): Promise<SceneCard[]> {
 export async function planProps(pipe: PipelineContext): Promise<PropCard[]> {
   const { project } = pipe
   const digest = scriptDigest(project)
-  if (!digest.trim()) throw new Error('还没有剧本，无法规划道具')
+  if (!digest.trim()) throw new Error('还没有分镜，无法规划道具')
   pipe.progress(0, 1, '道具规划')
   const payload = await pipe.llm.json<{ props?: unknown[] }>({
     ...propsPrompt(project, digest),
@@ -302,7 +302,7 @@ export async function planProps(pipe: PipelineContext): Promise<PropCard[]> {
 export async function generatePrompts(pipe: PipelineContext): Promise<Record<string, unknown>> {
   const { project } = pipe
   const episodes = project.episodes.filter(episode => episode.beats.length > 0)
-  if (episodes.length === 0) throw new Error('还没有剧本，无法生成分镜提示词')
+  if (episodes.length === 0) throw new Error('还没有分镜，无法生成分镜提示词')
   let total = 0
   for (const episode of episodes) {
     pipe.signal.throwIfAborted()

@@ -376,8 +376,8 @@ export const DEFAULT_VIDEO_RESOLUTION: VideoResolution = '720p'
 export interface DramaSettings {
   appearance: DramaAppearance
   workspaceDir: string
-  /** 剪辑项目与草稿的存储根；空串按 `$DSH_HOME/awbotdsh-vectcut`。 */
-  vectcutDir: string
+  /** 剪辑项目与草稿的存储根；空串按 `$DSH_HOME/awbotdsh-aipddcut`。 */
+  aipddcutDir: string
   textSelection: { provider: string; model: string } | null
   /** 分镜自检/修复、单段重写用的可选文本模型；null 表示沿用 textSelection。 */
   repairSelection: { provider: string; model: string } | null

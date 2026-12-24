@@ -102,7 +102,7 @@ const config = () => ({
   comfyuiUrl: { get: () => 'http://127.0.0.1:8188' },
   funasrUrl: { get: () => 'http://127.0.0.1:8741' },
   lightx2vUrl: { get: () => 'http://127.0.0.1:18752' },
-  vectcutUrl: { get: () => 'http://127.0.0.1:9000' },
+  aipddcutUrl: { get: () => 'http://127.0.0.1:9000' },
   defaultModel: { get: () => 'qwen2.5:0.5b' },
   comfyuiDir: { get: () => '' },
 })

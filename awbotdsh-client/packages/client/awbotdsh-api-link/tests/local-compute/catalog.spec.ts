@@ -22,7 +22,7 @@ describe('能力目录', () => {
 
   it('按任务类别找到对应能力', () => {
     expect(capabilityFor('llm')?.key).toBe('local_llm')
-    expect(capabilityFor('vectcut')?.key).toBe('local_vectcut')
+    expect(capabilityFor('aipddcut')?.key).toBe('local_aipddcut')
   })
 
   it('能力目录带描述、模型依赖与运行策略（对照 AIPDD 源码预设）', () => {
@@ -39,8 +39,8 @@ describe('能力目录', () => {
       'seedvr2_3b_sr_720p', 'seedvr2_3b_sr', 'ltx23_distilled_fp8_i2av', 'wan22_i2v_a14b_4step',
     ])
 
-    const vectcut = rows.find(row => row.capability.key === 'local_vectcut')?.capability
-    expect(vectcut?.retryPolicy).toEqual({ maxRetries: 3, leaseSeconds: 1800, executionTimeoutSecs: 1800 })
-    expect(vectcut?.models).toEqual([])
+    const aipddcut = rows.find(row => row.capability.key === 'local_aipddcut')?.capability
+    expect(aipddcut?.retryPolicy).toEqual({ maxRetries: 3, leaseSeconds: 1800, executionTimeoutSecs: 1800 })
+    expect(aipddcut?.models).toEqual([])
   })
 })

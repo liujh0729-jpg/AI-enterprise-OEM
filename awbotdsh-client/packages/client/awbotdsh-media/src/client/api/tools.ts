@@ -111,13 +111,22 @@ export async function fetchToolTasks(projectId: string, options: RequestOptions 
 
 /**
  * 读取一个任务的当前快照。
+ *
+ * 宿主 `GET /api/drama/tools/task` 返回 `{ task }`（面板的旧 JS 也是取 `payload.task`），
+ * 与 `submitTool` 同一个包络约定；这里解开它，同时容忍裸任务对象，避免调用方
+ * 拿到一个有 `task` 字段的对象后 `status` 永远读不到而卡在「生成中」。
  * @throws ApiError 查询失败时。
  */
 export async function fetchToolTask(taskId: string, options: RequestOptions = {}): Promise<ToolTask> {
   try {
-    return await getJson<ToolTask>(API_PATHS.tools.task(taskId), {
+    const payload = await getJson<unknown>(API_PATHS.tools.task(taskId), {
       ...(options.signal === undefined ? {} : { signal: options.signal }),
     })
+    if (isRecord(payload) && isRecord(payload.task)) return payload.task as unknown as ToolTask
+    if (!isRecord(payload) || typeof payload.id !== 'string') {
+      throw new ApiError({ code: 'INVALID_REQUEST', message: `宿主没有返回工具任务：${taskId}` })
+    }
+    return payload as unknown as ToolTask
   } catch (error) {
     throw toApiError(error)
   }

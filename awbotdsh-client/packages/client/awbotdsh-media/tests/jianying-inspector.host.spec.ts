@@ -18,7 +18,7 @@ import {
   createDocument,
   updateClip,
 } from '../panel/editor-core.ts'
-import * as Persist from '../src/tools/vectcut/editor-persist.ts'
+import * as Persist from '../src/tools/aipddcut/editor-persist.ts'
 
 const panelDir = resolve(import.meta.dirname, '../panel')
 
@@ -353,6 +353,28 @@ describe('editor-core.js 浏览器副本与 editor-core.ts 行为一致', () => 
     expect(() => js.updateClip(origin.document, id, { outlineWidth: 100 })).toThrow()
     const ok = js.updateClip(origin.document, id, { fadeInCurve: 'easeOut', blendMode: 'screen', fontSize: 88, color: '#00c0cc', reversed: true, freezeFrame: true })
     expect(ok.clips[0]).toMatchObject({ fadeInCurve: 'easeOut', blendMode: 'screen', fontSize: 88, color: '#00c0cc', reversed: true, freezeFrame: true })
+  })
+
+  it('轨道类型校验在 JS 副本与 TS 版结果一致：音频轨只接受音频片段，视频轨接受视频/图片', () => {
+    for (const kind of ['video', 'image', 'audio', 'text'] as const) {
+      expect(js.trackKindForClipKind(kind), kind).toBe(Persist.trackKindForClipKind(kind))
+      for (const trackKind of ['video', 'audio', 'text'] as const) {
+        let tsMessage = ''
+        let jsMessage = ''
+        try { Persist.assertClipFitsTrack(kind, trackKind, '轨') } catch (error) { tsMessage = (error as Error).message }
+        try { js.assertClipFitsTrack(kind, trackKind, '轨') } catch (error) { jsMessage = (error as Error).message }
+        expect(jsMessage, `${kind}→${trackKind}`).toBe(tsMessage)
+      }
+    }
+    const doc = js.createDocument()
+    expect(() => js.addClip(doc, clip({ trackId: 'audio-1', kind: 'video' }))).toThrow('视频片段不能放到音频轨道「音频 1」上')
+    expect(() => js.addClip(doc, clip({ trackId: 'video-1', kind: 'audio', path: '/tmp/a.mp3' }))).toThrow('音频片段不能放到视频轨道「视频 1」上')
+    const videoDoc = js.addClip(doc, clip({ trackId: 'video-1' })).document
+    const videoId = videoDoc.clips[0].id
+    expect(() => js.updateClip(videoDoc, videoId, { trackId: 'audio-1' })).toThrow('视频片段不能放到音频轨道「音频 1」上')
+    expect(() => js.moveClip(videoDoc, videoId, 'audio-1', 0)).toThrow('视频片段不能放到音频轨道「音频 1」上')
+    expect(() => js.moveClip(videoDoc, videoId, 'text-1', 0)).toThrow('视频片段不能放到文字轨道「文字 1」上')
+    expect(js.moveClip(videoDoc, videoId, 'video-1', 500_000).clips[0].startUs).toBe(500_000)
   })
 })
 

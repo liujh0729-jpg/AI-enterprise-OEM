@@ -31,6 +31,8 @@ export const aipddCapabilitySchema = z.object({
 export const platformCapabilitiesSchema = z.object({
   aipdd: aipddCapabilitySchema,
   storage: z.object({ configured: z.boolean() }),
+  /** 平台管理员是否允许用户自行在「模型设置」里配置模型（关＝统一使用平台默认模型）。 */
+  allowUserModelConfig: z.boolean(),
 });
 
 export const pointDelegationSchema = z.object({

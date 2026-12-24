@@ -442,5 +442,48 @@ export function codeTools (service: CodeService): ToolDefinition[] {
         }
       },
     }),
+    defineTool({
+      name: 'daily_code_apitest',
+      description: 'API/UI testing framework (distilled from HttpRunner v5): write and run HTTP API test cases (JSON or YAML; steps may call host tools such as the managed Chromium browser, the model gateway, host shell, and built-in functions; assertions and variable extraction follow HttpRunner names). 中文：API/UI 测试框架（熔炼自 HttpRunner v5）：编写并运行 HTTP API 测试用例（JSON/YAML；步骤可调用宿主工具如受管 Chromium 浏览器、模型网关、宿主 shell 与内置函数；断言与变量提取沿用 HttpRunner 的名称）。action=list 列出工程下的用例文件；action=read 读取用例；action=save 保存用例（path + text）；action=run 运行用例（path 或 text，可带 variables）；action=runs 查看运行记录；action=run-detail 查看一次运行详情；action=clear-runs 清空运行记录；action=template 查看默认模板；action=remove 删除用例文件。',
+      parameters: {
+        action: { type: 'string' as const, enum: ['list', 'read', 'save', 'run', 'runs', 'run-detail', 'clear-runs', 'template', 'remove'], required: true, description: '要执行的动作。' },
+        projectId: { type: 'number' as const, required: true, description: '工程 id（daily_code_project 可查）。' },
+        path: { type: 'string' as const, description: '用例文件相对 .awbotdsh/apitest/ 的路径，例如 demo.json 或 nested/login.yaml。' },
+        text: { type: 'string' as const, description: 'save/run 时的用例文本（JSON 或 YAML）。' },
+        format: { type: 'string' as const, enum: ['json', 'yaml'], description: 'template 的格式；run 时可提示 text 的格式。' },
+        variables: { type: 'object' as const, additionalProperties: true, description: 'run 时覆盖 / 追加的变量。' },
+        runId: { type: 'number' as const, description: 'run-detail 时的运行记录 id。' },
+      },
+      output,
+      deferLoading: true,
+      execute: async (args: Record<string, unknown>) => {
+        const service_ = service.apiTest
+        const projectId = num(args.projectId)
+        if (projectId <= 0) throw new Error('请填写工程 id（projectId）')
+        if (args.action === 'list') return jsonValue(await service_.list(projectId))
+        if (args.action === 'read') return jsonValue(await service_.read(projectId, text(args.path)))
+        if (args.action === 'save') return jsonValue(await service_.save(projectId, text(args.path), String(args.text ?? '')))
+        if (args.action === 'remove') return jsonValue(await service_.remove(projectId, text(args.path)))
+        if (args.action === 'runs') return jsonValue(await service_.runs(projectId))
+        if (args.action === 'run-detail') return jsonValue(await service_.runDetail(num(args.runId)))
+        if (args.action === 'clear-runs') return jsonValue(await service_.clearRuns(projectId))
+        if (args.action === 'template') {
+          return jsonValue(service_.template(text(args.format) === 'yaml' ? 'yaml' : 'json'))
+        }
+        // 默认按 run 处理：path 优先于 text。
+        const path = text(args.path)
+        const textValue = typeof args.text === 'string' ? args.text : ''
+        if (path === '' && textValue.trim() === '') throw new Error('run 需要 path 或 text')
+        const variables = args.variables !== null && typeof args.variables === 'object' && !Array.isArray(args.variables)
+          ? args.variables as Record<string, unknown>
+          : {}
+        return jsonValue(await service_.run(projectId, {
+          ...(path !== '' ? { path } : {}),
+          ...(textValue.trim() !== '' ? { text: textValue } : {}),
+          ...(text(args.format) !== '' ? { format: text(args.format) } : {}),
+          ...(Object.keys(variables).length > 0 ? { variables } : {}),
+        }))
+      },
+    }),
   ]
 }

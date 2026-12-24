@@ -635,23 +635,17 @@ describe('marketing panel', () => {
     appearance!.dispatchEvent(new Event('change', { bubbles: true }))
     expect(document.documentElement.dataset.theme).toBe('dark')
 
-    // 技能已平铺到主页：长文创作与社媒多平台帖文已迁入 AI Word 编辑器；
-    // 内容资产 / 品牌上下文 / 广告投放文案 A/B 的业务价值已迁入本地知识库，定时任务使用本 DSH 自带能力：
-    // 这四张卡片不再出现在营销工具首页，渠道连接仍保留。
+    // 长文创作与社媒多平台帖文已迁入 AI Word 编辑器；内容资产 / 品牌上下文 / 广告投放文案 A/B / 竞品调研提纲
+    // 的业务价值已迁入本地知识库，定时任务使用本 DSH 自带能力，邮件营销序列融合进 AI 邮箱，
+    // 销售异议应对话术融合进销售技能，渠道连接融合进「新媒体矩阵运营 → 渠道连接」，SEO 优化融合进 GEO。
     await backToOverview()
     const overviewText = document.body.textContent ?? ''
     expect(overviewText).not.toContain('长文创作')
     expect(overviewText).not.toContain('社媒多平台帖文')
     const homeCards = Array.from(document.querySelectorAll('article.feature-card h3')).map(node => node.textContent)
-    expect(homeCards).not.toContain('内容资产')
-    expect(homeCards).not.toContain('品牌上下文')
-    expect(homeCards).not.toContain('定时任务')
-    expect(homeCards).not.toContain('广告投放文案 A/B')
-    expect(homeCards).not.toContain('竞品调研提纲')
-    expect(homeCards).not.toContain('SEO 落地页简报')
-    expect(homeCards).toContain('渠道连接')
-    await openTool('渠道连接')
-    expect(document.body.textContent).toContain('把营销渠道账号连接到本插件')
+    for (const hidden of ['内容资产', '品牌上下文', '定时任务', '广告投放文案 A/B', '竞品调研提纲', 'SEO 落地页简报', '邮件营销序列', '销售异议应对话术', '渠道连接', 'SEO 优化']) {
+      expect(homeCards).not.toContain(hidden)
+    }
 
     // 文章工作台已迁往创作工作台（Word 编辑器）：面板里只保留迁移提示。
     window.dispatchEvent(new MessageEvent('message', {
@@ -662,10 +656,6 @@ describe('marketing panel', () => {
     await flush()
     expect(document.body.textContent).toContain('已迁移到创作工作台')
     expect(document.body.textContent).toContain('打开创作工作台')
-
-    await openTool('SEO 优化')
-    expect(document.body.textContent).toContain('上手清单')
-    expect(document.body.textContent).toContain('example.com')
 
     await openTool('AI 获客')
     expect(document.body.textContent).toContain('线索雷达')

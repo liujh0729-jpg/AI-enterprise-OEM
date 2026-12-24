@@ -814,7 +814,7 @@
   }
 
   function openAutomation() {
-    DP.state.view = 'vectcut-ai'
+    DP.state.view = 'aipddcut-ai'
     render()
   }
 
@@ -1083,7 +1083,7 @@
         'node.seSource': '源素材',
         'node.seSourcePlaceholder': '从项目资产 / 结果选择素材',
         'node.seUpload': '上传素材',
-        'node.seUploadHint': '上传本机视频 / 音频 / 图片到当前项目（上限 100MB）',
+        'node.seUploadHint': '上传本机视频 / 音频 / 图片到当前项目（上限 1GB）',
         'node.seUploading': '上传中…',
         'node.seUploaded': '已上传：{name}',
         'node.seUploadFailed': '上传失败：{error}',
@@ -1142,7 +1142,7 @@
         'node.seSource': 'Source material',
         'node.seSourcePlaceholder': 'Pick a project asset or result',
         'node.seUpload': 'Upload',
-        'node.seUploadHint': 'Upload a local video / audio / image into this project (max 100MB)',
+        'node.seUploadHint': 'Upload a local video / audio / image into this project (max 1GB)',
         'node.seUploading': 'Uploading…',
         'node.seUploaded': 'Uploaded: {name}',
         'node.seUploadFailed': 'Upload failed: {error}',
@@ -1176,8 +1176,8 @@
         'node.seSwitchOff': 'Off',
         'node.seModelFollow': 'Follow settings default',
         'node.seUnsupportedSource': 'This skill does not accept the current material type',
-        'node.seOpenAutomation': 'Open AI VectCut',
-        'node.seAutomationHint': 'Jump to the AI VectCut page and draft an edit from the material',
+        'node.seOpenAutomation': 'Open AI AIPDDCut',
+        'node.seAutomationHint': 'Jump to the AI AIPDDCut page and draft an edit from the material',
         'node.seWriteBackNote': 'Outputs are independent files; writing back to episodes is not wired yet',
         'node.seSkillVideoClone': 'Video clone',
         'node.seSkillVideoMix': 'Video mix',

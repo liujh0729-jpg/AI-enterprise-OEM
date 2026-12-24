@@ -21,7 +21,11 @@ import {
 } from "antd";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { aipddDisabled, useCapabilities } from "@/lib/capabilities";
+import {
+  aipddDisabled,
+  modelConfigDisabled,
+  useCapabilities,
+} from "@/lib/capabilities";
 import {
   CONTENT_CHANNEL_PRESET_BASE_URLS,
   CONTENT_CHANNEL_PRESET_LABELS,
@@ -68,6 +72,7 @@ const MEDIAKIT_HINT = "提供生成式视频超分与字幕/文字擦除，只�
 export default function ModelSettingsPage() {
   const capabilities = useCapabilities();
   const aipddOff = aipddDisabled(capabilities);
+  const modelConfigOff = modelConfigDisabled(capabilities);
   const { message } = App.useApp();
   const { t } = useI18n();
   const [settings, setSettings] = useState<ContentSettings | null>(null);
@@ -429,10 +434,12 @@ export default function ModelSettingsPage() {
       <PageHero
         title="模型设置"
         desc={
-            aipddOff
+          modelConfigOff
+            ? "平台管理员已统一配置模型，当前不支持用户自行配置模型。"
+            : aipddOff
               ? "Agent 与内容创作共用的模型配置。当前平台未启用 AIPDD，可接入本地、自定义 OpenAI 兼容网关或火山 AI MediaKit。"
               : "Agent 与内容创作共用的模型配置。AIPDD 渠道仅在已绑定 Key 且平台允许时显示；也可以接入其他 OpenAI 兼容网关与火山 AI MediaKit。"
-          }
+        }
         extra={
           <Button
             icon={<ReloadOutlined aria-hidden />}
@@ -446,12 +453,21 @@ export default function ModelSettingsPage() {
         }
       />
 
-      {error ? (
+      {modelConfigOff ? (
+        <Notice variant="info">
+          平台管理员已关闭用户自行配置模型，当前统一使用平台默认模型。
+          使用功能时如积分不足，系统会提醒您
+          <Link href="/points">充值积分</Link>。
+        </Notice>
+      ) : null}
+      {!modelConfigOff && error ? (
         <Notice variant="error">{`${t("模型设置加载失败")}: ${error}`}</Notice>
       ) : null}
-      {loading ? <Skeleton active paragraph={{ rows: 8 }} /> : null}
+      {!modelConfigOff && loading ? (
+        <Skeleton active paragraph={{ rows: 8 }} />
+      ) : null}
 
-      {!loading && settings ? (
+      {!modelConfigOff && !loading && settings ? (
         <>
           {!aipddOff && !aipdd?.configured ? (
             <Notice variant="info">

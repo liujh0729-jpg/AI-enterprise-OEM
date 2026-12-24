@@ -45,6 +45,12 @@ describe('AIPDD 授权失败提示', () => {
       .rejects.toThrow('AIPDD /models 失败（HTTP 400）：bad request shape')
   })
 
+  it('网关超时（HTTP 524）说明上游可能已生成，提示先确认再重试', async () => {
+    stubStatus(524, {})
+    await expect(listModels(ctx, AbortSignal.timeout(5000)))
+      .rejects.toThrow(/网关超时（HTTP 524）[\s\S]*AIPDD 平台[\s\S]*以免重复计费/)
+  })
+
   it('自动选模型遇到授权失败时原样透传，不再建议显式传 model', async () => {
     stubStatus(401, unauthorized)
     const message = await chooseModel(ctx, 'image', '', AbortSignal.timeout(5000)).catch((error: unknown) => String(error))

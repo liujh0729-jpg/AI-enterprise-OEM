@@ -2,7 +2,7 @@
  * 「接单能力」表：全部数据来自随包 AIPDD CLI 的能力目录（`aipdd list --json`）。
  *
  * - 页签由 CLI 返回的能力归类动态生成，不写死任何能力/执行器；
- *   CLI 没有返回的（例如当前目录没有 VectCutAPI）就不会出现。
+ *   CLI 没有返回的（例如当前目录没有 AIPDDCutAPI）就不会出现。
  * - 每项显示：本机环境是否就绪、试单状态、该模型接单状态与操作。
  */
 import type { CSSProperties, ReactElement } from 'react'
@@ -76,13 +76,13 @@ const errorText: CSSProperties = {
 const codeStyle: CSSProperties = { fontFamily: 'ui-monospace,Consolas,monospace', fontSize: 12 }
 
 /**
- * 能力归类：优先使用 CLI 的 capability 前缀（如 funasr、comfyui、lightx2v、llm、vectcut），
+ * 能力归类：优先使用 CLI 的 capability 前缀（如 funasr、comfyui、lightx2v、llm、aipddcut），
  * 仅用于页签分组与显示名称，不决定能力是否存在。
  */
 export function capabilityGroupOf(item: Pick<AipddCliCapabilityRow, 'capability' | 'executor'>): string {
   const source = `${item.capability} ${item.executor}`.toLowerCase()
   if (source.includes('comfy')) return 'comfyui'
-  if (source.includes('vectcut')) return 'vectcut'
+  if (source.includes('aipddcut')) return 'aipddcut'
   if (source.includes('funasr')) return 'funasr'
   if (source.includes('lightx2v')) return 'lightx2v'
   if (source.includes('llm') || source.includes('ollama') || source.includes('chat')) return 'llm'

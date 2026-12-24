@@ -121,8 +121,8 @@ function boot(options?: { emptyLibrary?: boolean }): Booted {
   }
   const api = vi.fn(async (path: string, body?: unknown) => {
     const payload = body as Record<string, any> | undefined
-    if (path === '/vectcut/library') return library
-    if (path === '/vectcut/editor') {
+    if (path === '/aipddcut/library') return library
+    if (path === '/aipddcut/editor') {
       if (payload?.action === 'list') return { documents: [] }
       if (payload?.action === 'fromDraft') return { ok: true, document: initialDocument() }
       if (payload?.action === 'save') {
@@ -139,12 +139,12 @@ function boot(options?: { emptyLibrary?: boolean }): Booted {
       }
       return { ok: true }
     }
-    if (path === '/vectcut/drafts') return { ok: true, installed: { draftDir: '/tmp/draft' } }
+    if (path === '/aipddcut/drafts') return { ok: true, installed: { draftDir: '/tmp/draft' } }
     return {}
   })
   dp.api = api
-  dp.state.view = 'vectcut-ai'
-  dp.state.data = { settings: { workspaceDir: '/tmp/workspace', vectcutDir: '', aspectRatio: '9:16' }, projects: [], jobs: [] }
+  dp.state.view = 'aipddcut-ai'
+  dp.state.data = { settings: { workspaceDir: '/tmp/workspace', aipddcutDir: '', aspectRatio: '9:16' }, projects: [], jobs: [] }
   dp.state.automation = {
     tab: 'library', mode: '', templateType: 'voiceover', templateName: '', libraryFilter: 'all', libraryCategory: '',
     brief: '', media: '', aspect: '', style: 'voiceover', duration: '30', plan: null, automationId: '', record: null,
@@ -498,7 +498,7 @@ describe('剪映风格剪辑器整合功能', () => {
     await flush()
     const messages = ctx.parentMessages.filter(message => message.type === 'awbotdsh-ai-surface:open')
     expect(messages.length).toBeGreaterThanOrEqual(1)
-    expect(messages[messages.length - 1]).toMatchObject({ type: 'awbotdsh-ai-surface:open', kind: 'media-vectcut' })
+    expect(messages[messages.length - 1]).toMatchObject({ type: 'awbotdsh-ai-surface:open', kind: 'media-aipddcut' })
     expect(document.querySelector('.sc-app.jy-ed')).not.toBeNull()
   })
 
@@ -507,18 +507,18 @@ describe('剪映风格剪辑器整合功能', () => {
     await flush()
     expect(ctx.dp.state.automation.jy?.nav).toBe('settings')
     expect(document.querySelector('.jy-app[data-jy-nav="settings"]')).not.toBeNull()
-    expect(document.querySelector('#jy-set-vectcut-dir')).not.toBeNull()
+    expect(document.querySelector('#jy-set-aipddcut-dir')).not.toBeNull()
     expect(document.querySelector('#jy-set-aspect')).not.toBeNull()
     // 子页里「打开更多创作设置」进入统一设置页并记住来源视图
     click('[data-jy="open-creation-settings"]')
     await flush()
     expect(ctx.dp.state.view).toBe('settings')
-    expect(ctx.dp.state.settingsReturnView).toBe('vectcut-ai')
+    expect(ctx.dp.state.settingsReturnView).toBe('aipddcut-ai')
     const backButton = document.querySelector('[data-act="nav"][data-view="home"]') as HTMLElement | null
     expect(backButton).not.toBeNull()
     backButton!.dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
     await flush()
-    expect(ctx.dp.state.view).toBe('vectcut-ai')
+    expect(ctx.dp.state.view).toBe('aipddcut-ai')
   })
 
   it('播放按钮切换播放态并在重绘后保持（不会被 unmount 重置）', async () => {
@@ -625,6 +625,77 @@ describe('剪映风格剪辑器整合功能', () => {
     click('#dp-prompt-modal .actions .btn.primary')
     await flush(); await flush()
     expect(ratioOfMonitor().status).toBe('21:9')
+  })
+
+  it('「原始比例」跟随当前素材的真实宽高比（视频 videoWidth/videoHeight），而不是固定等于文档画幅 / 16:9', async () => {
+    const ratioOfMonitor = () => {
+      const el = document.querySelector('.jy-ed-monitor') as HTMLElement
+      return { style: el.getAttribute('style') || '', status: el.getAttribute('data-preview-ratio') }
+    }
+    // 元数据未就绪时回退文档画幅（1080×1920）
+    expect(ratioOfMonitor().status).toBe('original')
+    expect(ratioOfMonitor().style).toContain('aspect-ratio:1080 / 1920')
+    // 视频元数据就绪后（720×1280），原始比例跟随素材真实大小，而不是固定文档画幅
+    const video = document.querySelector('#sc-preview-video') as HTMLVideoElement
+    expect(video).not.toBeNull()
+    Object.defineProperty(video, 'videoWidth', { configurable: true, value: 720 })
+    Object.defineProperty(video, 'videoHeight', { configurable: true, value: 1280 })
+    video.dispatchEvent(new window.Event('loadedmetadata'))
+    expect(ratioOfMonitor().status).toBe('original')
+    expect(ratioOfMonitor().style).toMatch(/aspect-ratio:\s*720 \/ 1280/)
+    expect(ratioOfMonitor().style).toMatch(/--jy-preview-ratio:\s*0\.562500/)
+    // 切到 16:9 再切回原始比例，恢复素材原始比例
+    click('[data-act="editor:toggleRatio"]')
+    click('.jy-ed-ratio-pop button[data-ratio="16:9"]')
+    await flush()
+    expect(ratioOfMonitor().status).toBe('16:9')
+    expect(ratioOfMonitor().style).toContain('aspect-ratio:16 / 9')
+    click('[data-act="editor:toggleRatio"]')
+    click('.jy-ed-ratio-pop button[data-ratio="original"]')
+    await flush()
+    expect(ratioOfMonitor().status).toBe('original')
+    expect(ratioOfMonitor().style).toMatch(/aspect-ratio:\s*720 \/ 1280/)
+  })
+
+  it('图片素材的「原始比例」跟随图片 naturalWidth / naturalHeight', async () => {
+    const doc = initialDocument()
+    doc.clips = [{ id: 'clip-img', trackId: 'video-1', name: '封面.png', path: '/tmp/cover.png', kind: 'image', startUs: 0, durationUs: 3_000_000, trimStartUs: 0, speed: 1, volume: 1, text: '', scale: 100, uniformScale: true, positionX: 0, positionY: 0, rotation: 0, opacity: 1, stabilize: false }]
+    ctx.runtimeWindow.EditorBridge = { pending: { type: 'open', document: doc } }
+    ctx.dp.render()
+    await flush(); await flush()
+    const image = document.querySelector('#sc-preview-image') as HTMLImageElement
+    expect(image).not.toBeNull()
+    Object.defineProperty(image, 'naturalWidth', { configurable: true, value: 1080 })
+    Object.defineProperty(image, 'naturalHeight', { configurable: true, value: 1350 })
+    image.dispatchEvent(new window.Event('load'))
+    const monitor = document.querySelector('.jy-ed-monitor') as HTMLElement
+    expect(monitor.getAttribute('data-preview-ratio')).toBe('original')
+    expect(monitor.getAttribute('style') || '').toMatch(/aspect-ratio:\s*1080 \/ 1350/)
+    expect(monitor.getAttribute('style') || '').toMatch(/--jy-preview-ratio:\s*0\.800000/)
+  })
+
+  it('切换 / 打开新文档时预览比例重置回「原始比例」，不沿用上一个文档选过的比例', async () => {
+    const ratioOfMonitor = () => (document.querySelector('.jy-ed-monitor') as HTMLElement).getAttribute('data-preview-ratio')
+    click('[data-act="editor:toggleRatio"]')
+    click('.jy-ed-ratio-pop button[data-ratio="16:9"]')
+    await flush()
+    expect(ratioOfMonitor()).toBe('16:9')
+    // 打开另一份文档（1080×1920）
+    ctx.runtimeWindow.EditorBridge = { pending: { type: 'open', document: initialDocument() } }
+    ctx.dp.render()
+    await flush(); await flush()
+    expect(ratioOfMonitor()).toBe('original')
+    // 新建工程同样重置为原始比例
+    click('[data-act="editor:toggleRatio"]')
+    click('.jy-ed-ratio-pop button[data-ratio="4:3"]')
+    await flush()
+    expect(ratioOfMonitor()).toBe('4:3')
+    click('.jy-ed-menubtn')
+    click('.jy-ed-menu-pop button[data-act="editor:newProject"]')
+    await flush()
+    click('#dp-confirm-modal .actions .btn.danger')
+    await flush(); await flush()
+    expect(ratioOfMonitor()).toBe('original')
   })
 
   it('播放器全屏按钮把播放器铺满界面（is-fullscreen），再点或按 Esc 退出', async () => {
@@ -896,6 +967,38 @@ describe('剪映风格剪辑器整合功能', () => {
     expect(document.querySelectorAll('.sc-track[data-track-id="audio-1"] .sc-clip')).toHaveLength(1)
   })
 
+  it('时间线上音频 / 视频 / 图片片段分别显示波形、占位帧条与图片缩略图，class 与 data-kind 各自独立', async () => {
+    const doc = initialDocument()
+    doc.clips = [
+      { id: 'clip-v', trackId: 'video-1', name: '镜头.mp4', path: '/tmp/video.mp4', kind: 'video', startUs: 0, durationUs: 2_000_000, trimStartUs: 0, speed: 1, volume: 1, text: '', scale: 100, uniformScale: true, positionX: 0, positionY: 0, rotation: 0, opacity: 1, stabilize: false },
+      { id: 'clip-i', trackId: 'video-1', name: '封面.png', path: '/tmp/cover.png', kind: 'image', startUs: 2_000_000, durationUs: 2_000_000, trimStartUs: 0, speed: 1, volume: 1, text: '', scale: 100, uniformScale: true, positionX: 0, positionY: 0, rotation: 0, opacity: 1, stabilize: false },
+      { id: 'clip-a', trackId: 'audio-1', name: '配音.mp3', path: '/tmp/audio.mp3', kind: 'audio', startUs: 0, durationUs: 4_000_000, trimStartUs: 0, speed: 1, volume: 1, text: '', fadeInUs: 0, fadeOutUs: 0, loudnessNormalize: false, voiceBeautify: false, audioTranslate: false },
+    ] as ClipRecord[]
+    ctx.runtimeWindow.EditorBridge = { pending: { type: 'open', document: doc } }
+    ctx.dp.render()
+    await flush(); await flush()
+
+    const video = document.querySelector('.sc-clip[data-id="clip-v"]') as HTMLElement
+    const image = document.querySelector('.sc-clip[data-id="clip-i"]') as HTMLElement
+    const audio = document.querySelector('.sc-clip[data-id="clip-a"]') as HTMLElement
+    expect(video.classList.contains('is-video')).toBe(true)
+    expect(video.querySelector('.jy-ed-thumbs-video')).not.toBeNull()
+    expect(video.querySelector('img')).toBeNull()
+
+    expect(image.classList.contains('is-image')).toBe(true)
+    expect(image.classList.contains('is-video')).toBe(false)
+    expect(image.querySelector('.jy-ed-thumbs-image')).not.toBeNull()
+    expect(image.querySelector('img')?.getAttribute('src')).toBe('/api/drama/aipddcut/editor/media?path=' + encodeURIComponent('/tmp/cover.png'))
+
+    expect(audio.classList.contains('is-audio')).toBe(true)
+    const bars = audio.querySelectorAll('.jy-ed-wave i')
+    expect(bars.length).toBeGreaterThan(8)
+    expect(audio.querySelector('.jy-ed-thumbs')).toBeNull()
+    expect(video.getAttribute('data-kind')).toBe('video')
+    expect(image.getAttribute('data-kind')).toBe('image')
+    expect(audio.getAttribute('data-kind')).toBe('audio')
+  })
+
 })
 
 describe('左侧媒体面板空态', () => {
@@ -906,5 +1009,103 @@ describe('左侧媒体面板空态', () => {
     await flush(); await flush()
     const empty = [...document.querySelectorAll('.jy-ed-media-empty')].map(node => node.textContent)
     expect(empty).toEqual(['还没有导入的素材，点击导入添加'])
+  })
+})
+
+describe('音频轨道不显示/不容纳视频片段', () => {
+  let ctx: Booted
+
+  beforeEach(async () => {
+    ctx = boot()
+    ctx.runtimeWindow.EditorBridge = { pending: { type: 'open', document: initialDocument() } }
+    ctx.dp.render()
+    await flush()
+    await flush()
+  })
+
+  it('把视频片段从视频轨拖到音频轨：被拒绝、保持原轨、错误提示可见', async () => {
+    // 指针落在音频轨上（stub elementFromPoint 返回音频轨的元素，closest('.sc-track') 得到 audio-1）。
+    const audioTrack = document.querySelector('.sc-track[data-track-id="audio-1"]') as HTMLElement
+    expect(audioTrack).not.toBeNull()
+    const audioLane = audioTrack.querySelector('.sc-track-lane') as HTMLElement
+    vi.spyOn(audioTrack, 'closest').mockImplementation((selector: string) => (selector === '.sc-track' ? audioTrack : null))
+    document.elementFromPoint = (() => audioLane) as typeof document.elementFromPoint
+
+    const clipBefore = document.querySelector('.sc-clip[data-id="clip-1"]') as HTMLElement
+    expect(clipBefore.closest('.sc-track')?.getAttribute('data-track-id')).toBe('video-1')
+    clipBefore.dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true, cancelable: true, clientX: 100, clientY: 100 }))
+    pointerRoot('pointermove', 400, 100)
+
+    const tip = document.querySelector('.sc-drag-tip')
+    expect(tip).not.toBeNull()
+    expect(tip?.classList.contains('is-error')).toBe(true)
+    expect(tip?.textContent).toContain('不能放到音频轨道')
+    expect(tip?.textContent).toContain('视频片段')
+
+    pointerRoot('pointerup', 400, 100)
+    await flush(); await flush()
+    // 片段仍在视频轨；音频轨只有原来的音频片段，没有视频片段。
+    expect(document.querySelector('.sc-track[data-track-id="video-1"] .sc-clip[data-id="clip-1"]')).not.toBeNull()
+    expect(document.querySelectorAll('.sc-track[data-track-id="audio-1"] .sc-clip')).toHaveLength(1)
+    expect(document.querySelectorAll('.sc-track[data-track-id="audio-1"] .sc-clip.is-video')).toHaveLength(0)
+    expect(document.querySelectorAll('.sc-track[data-track-id="audio-1"] .jy-ed-thumbs')).toHaveLength(0)
+  })
+
+  it('把音频片段从音频轨拖到视频轨：同样被拒绝并保持原轨', async () => {
+    const videoTrack = document.querySelector('.sc-track[data-track-id="video-1"]') as HTMLElement
+    const videoLane = videoTrack.querySelector('.sc-track-lane') as HTMLElement
+    vi.spyOn(videoTrack, 'closest').mockImplementation((selector: string) => (selector === '.sc-track' ? videoTrack : null))
+    document.elementFromPoint = (() => videoLane) as typeof document.elementFromPoint
+
+    const audioClip = document.querySelector('.sc-clip[data-id="clip-2"]') as HTMLElement
+    audioClip.dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true, cancelable: true, clientX: 500, clientY: 100 }))
+    pointerRoot('pointermove', 800, 100)
+
+    const tip = document.querySelector('.sc-drag-tip')
+    expect(tip).not.toBeNull()
+    expect(tip?.classList.contains('is-error')).toBe(true)
+    expect(tip?.textContent).toContain('不能放到视频轨道')
+    expect(tip?.textContent).toContain('音频片段')
+
+    pointerRoot('pointerup', 800, 100)
+    await flush(); await flush()
+    expect(document.querySelector('.sc-track[data-track-id="audio-1"] .sc-clip[data-id="clip-2"]')).not.toBeNull()
+    expect(document.querySelectorAll('.sc-track[data-track-id="video-1"] .sc-clip')).toHaveLength(1)
+    expect(document.querySelectorAll('.sc-track[data-track-id="video-1"] .sc-clip.is-audio')).toHaveLength(0)
+  })
+
+  it('旧文档里音频轨已存有视频/图片片段：音频轨按音频样式显示，不出现视频样式、缩略图或图片', async () => {
+    const legacy = initialDocument()
+    legacy.clips = [
+      { id: 'clip-1', trackId: 'video-1', name: '镜头.mp4', path: '/tmp/video.mp4', kind: 'video', startUs: 0, durationUs: 6_000_000, trimStartUs: 0, speed: 1, volume: 1, text: '', scale: 100, uniformScale: true, positionX: 0, positionY: 0, rotation: 0, opacity: 1, stabilize: false },
+      // 历史错误数据：视频片段和图片片段落在音频轨
+      { id: 'clip-bad-video', trackId: 'audio-1', name: '误入视频.mp4', path: '/tmp/bad.mp4', kind: 'video', startUs: 0, durationUs: 2_000_000, trimStartUs: 0, speed: 1, volume: 1, text: '' },
+      { id: 'clip-bad-image', trackId: 'audio-1', name: '误入图片.png', path: '/tmp/bad.png', kind: 'image', startUs: 2_000_000, durationUs: 2_000_000, trimStartUs: 0, speed: 1, volume: 1, text: '' },
+    ] as ClipRecord[]
+    ctx.runtimeWindow.EditorBridge = { pending: { type: 'open', document: legacy } }
+    ctx.dp.render()
+    await flush(); await flush()
+
+    const audioLane = document.querySelector('.sc-track[data-track-id="audio-1"]')!
+    const badVideo = audioLane.querySelector('.sc-clip[data-id="clip-bad-video"]') as HTMLElement
+    const badImage = audioLane.querySelector('.sc-clip[data-id="clip-bad-image"]') as HTMLElement
+    expect(badVideo).not.toBeNull()
+    expect(badImage).not.toBeNull()
+    for (const node of [badVideo, badImage]) {
+      expect(node.classList.contains('is-audio')).toBe(true)
+      expect(node.classList.contains('is-video')).toBe(false)
+      expect(node.classList.contains('is-image')).toBe(false)
+      expect(node.getAttribute('data-kind')).toBe('audio')
+      expect(node.querySelector('.jy-ed-thumbs')).toBeNull()
+      expect(node.querySelector('.jy-ed-thumbs-video')).toBeNull()
+      expect(node.querySelector('img')).toBeNull()
+      expect(node.querySelector('.jy-ed-wave')).not.toBeNull()
+    }
+    expect(audioLane.querySelectorAll('.sc-clip.is-video')).toHaveLength(0)
+    expect(audioLane.querySelectorAll('.jy-ed-thumbs')).toHaveLength(0)
+    // 视频轨自己的视频片段仍按视频样式显示。
+    const goodVideo = document.querySelector('.sc-track[data-track-id="video-1"] .sc-clip[data-id="clip-1"]') as HTMLElement
+    expect(goodVideo.classList.contains('is-video')).toBe(true)
+    expect(goodVideo.querySelector('.jy-ed-thumbs-video')).not.toBeNull()
   })
 })

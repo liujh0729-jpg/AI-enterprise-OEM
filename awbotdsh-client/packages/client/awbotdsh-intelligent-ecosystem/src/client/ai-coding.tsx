@@ -6,7 +6,7 @@
  * - 中栏是生态「编程」面板 iframe（工程按钮、运行、内嵌实时预览）；
  * - 右栏是工作区 iframe。点文件时把 @文件引用 插进左栏输入框（联动）。
  */
-import { createElement, useCallback, useEffect, useRef } from 'react'
+import { createElement, useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 // Type-only imports load the SlotMap / standard-props augmentations this body composes against.
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
@@ -62,6 +62,54 @@ function ProjectFrame({ title }: { title: string }): ReactNode {
   return createElement('iframe', { src: `${DAILY_PANEL_URL}?view=project`, title, className: css.frame })
 }
 
+/** 编程原则接口的返回：ub-mode 工程原则与 UX/IxD 设计规范文本。 */
+interface PrinciplesPayload {
+  ubMode?: string
+  uxIxd?: string
+  ubModeSkill?: string
+  uxIxdSkill?: string
+}
+
+/**
+ * 「编程原则」折叠条：展示当前生效的 ub-mode 工程原则与 UX/IxD 设计规范摘要，
+ * 告诉用户（和 Agent）本工作台写代码时默认遵守这些原则，减少屎山代码、优化客户体验。
+ * 首次展开时才请求宿主，避免无谓请求。
+ * @param props - 本地化函数。
+ * @returns 可展开的原则条。
+ */
+function PrinciplesStrip({ t }: { t: (key: Parameters<PropsLocale<'awbotdsh-intelligent-work'>['t']>[0]) => string }): ReactNode {
+  const [open, setOpen] = useState(false)
+  const [state, setState] = useState<{ status: 'idle' | 'loading' | 'ready' | 'failed'; text: string }>({ status: 'idle', text: '' })
+  useEffect(() => {
+    if (!open || state.status !== 'idle') return
+    setState({ status: 'loading', text: '' })
+    const load = async (): Promise<void> => {
+      try {
+        const response = await fetch('/api/intelligent-work/daily/code/principles', { cache: 'no-store' })
+        if (!response.ok) throw new Error(`HTTP ${response.status}`)
+        const data = await response.json() as PrinciplesPayload
+        const parts = [data.ubMode, data.uxIxd].filter((item): item is string => typeof item === 'string' && item !== '')
+        setState({ status: 'ready', text: parts.join('\n\n') })
+      } catch {
+        setState({ status: 'failed', text: '' })
+      }
+    }
+    void load()
+  }, [open, state.status])
+  return createElement('details', {
+    className: css.principles,
+    open,
+    onToggle: (event: { currentTarget?: { open?: boolean } }) => { setOpen(event.currentTarget?.open === true) },
+  },
+  createElement('summary', { className: css.principlesSummary }, t('aiCoding.principles')),
+  createElement('div', { className: css.principlesHint }, t('aiCoding.principlesHint')),
+  state.status === 'loading'
+    ? createElement('div', { className: css.principlesText }, t('aiCoding.principlesLoading'))
+    : state.status === 'failed'
+      ? createElement('div', { className: css.principlesText }, t('aiCoding.principlesFailed'))
+      : createElement('pre', { className: css.principlesText }, state.text))
+}
+
 /**
  * 三栏工作台页签（sidebar.right.pane.tab 的 body）。
  * @param props - 页签运行 props、工厂渲染口、会话标准 props（含 inputActions）与本地化。
@@ -84,6 +132,7 @@ export function AiCodingWorkbench(
     createElement('section', { className: css.column, 'data-column': 'chat', 'aria-label': t('aiCoding.chat') },
       createElement('header', { className: css.head }, t('aiCoding.chat')),
       createElement('div', { className: css.chatHint }, t('aiCoding.chatHint')),
+      createElement(PrinciplesStrip, { t }),
       createElement('div', { className: css.chatBody },
         renderFactorySlot('conversation.content', {
           variant: 'embedded',

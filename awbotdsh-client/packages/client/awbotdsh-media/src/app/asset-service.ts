@@ -27,6 +27,9 @@ import {
 } from '../library/white-model.js'
 import { AppService, asText } from './deps.js'
 
+/** 资产库上传（`asset-upload`）的单文件上限：1GB，与平台数字资产上传上限一致。 */
+const ASSET_UPLOAD_MAX_BYTES = 1024 * 1024 * 1024
+
 /** 白模 DTO：记录里的本机来源路径只用于溯源，不返回给调用方。 */
 function whiteModelView(asset: WhiteModelAsset): WhiteModelAsset {
   const { sourcePath: _omitted, ...rest } = asset
@@ -179,7 +182,7 @@ export class AssetService extends AppService {
     const localReady = !platformReady && localAssetReachable(settings.assetPublicBaseUrl)
     if (!platformReady && !localReady) await requirePlatformAssets(this.ctx)
     const dir = join(projectDir(this.workspaceDir, id), 'assets', 'uploads')
-    const saved = await saveUploadStream(req, dir, 'assets/uploads', rawName, 200 * 1024 * 1024)
+    const saved = await saveUploadStream(req, dir, 'assets/uploads', rawName, ASSET_UPLOAD_MAX_BYTES)
     let entry: AssetEntry
     try {
       entry = await upsertEntry(this.workspaceDir, id, { name: saved.name, relative: saved.relative, kind: 'uploads', folderId: folderId || null })
@@ -216,13 +219,12 @@ export class AssetService extends AppService {
     if (!id) throw new Error('请先选择项目')
     await loadProject(this.workspaceDir, id)
     const settings = this.currentSettings()
-    // 数字资产就绪时参考图交给它；否则已配置的 IPv6 直连仍可用。
+    // 数字资产就绪时参考图交给它；否则本地通道保存文件即可：
+    // 图片模型直接读本机文件，需要公网地址的模型接口在生成时自动上传换取。
     const platform = await platformAssetsReady(this.ctx)
     const local = !platform
-    // 参考图要交给外部模型读取：本地通道没有公开地址时提前失败，不落半文件。
-    if (local && !localAssetReachable(settings.assetPublicBaseUrl)) throw new Error(LOCAL_PUBLIC_URL_REQUIRED)
     const dir = join(projectDir(this.workspaceDir, id), 'references')
-    const saved = await saveUploadStream(req, dir, 'references', rawName, 100 * 1024 * 1024)
+    const saved = await saveUploadStream(req, dir, 'references', rawName, ASSET_UPLOAD_MAX_BYTES)
     let entry: AssetEntry
     try {
       entry = await upsertEntry(this.workspaceDir, id, { name: saved.name, relative: saved.relative, kind: 'references' })
@@ -231,8 +233,13 @@ export class AssetService extends AppService {
       throw error
     }
     if (local) {
-      const link = await createAssetToken(id, saved.relative)
-      return { entry, bytes: saved.bytes, url: localAssetUrl(settings.assetPublicBaseUrl, link.token), channel: 'local' }
+      // 本地参考素材：有公开直连地址时给出公网令牌地址，否则给项目内媒体地址；
+      // 模型接口需要公网地址时由生成阶段自动上传换取。
+      if (localAssetReachable(settings.assetPublicBaseUrl)) {
+        const link = await createAssetToken(id, saved.relative)
+        return { entry, bytes: saved.bytes, url: localAssetUrl(settings.assetPublicBaseUrl, link.token), channel: 'local' }
+      }
+      return { entry, bytes: saved.bytes, url: `/drama-media/${encodeURIComponent(id)}/${saved.relative.split('/').map(encodeURIComponent).join('/')}`, channel: 'local' }
     }
     const attached = await attachExternalOrRollback({
       ctx: this.ctx,
@@ -319,9 +326,18 @@ export class AssetService extends AppService {
       })
       created = true
     }
-    // 数字资产就绪时走它；否则已配置的 IPv6 直连仍可用。
+    // 数字资产就绪时走它；否则有公开直连地址时给公网令牌地址。
+    // 没有任何公开地址时：引用用途（allowLocal）返回项目内媒体地址，
+    // 模型接口需要公网地址时在生成阶段自动上传换取；复制外链用途仍明确报错。
     if (!await platformAssetsReady(this.ctx)) {
       if (!localAssetReachable(settings.assetPublicBaseUrl)) {
+        if (input.allowLocal === true) {
+          return {
+            url: `/drama-media/${encodeURIComponent(projectId)}/${relative.split('/').map(encodeURIComponent).join('/')}`,
+            channel: 'local',
+            entry,
+          }
+        }
         if (created) await removeEntry(this.workspaceDir, projectId, entry.id).catch(() => undefined)
         throw new Error(LOCAL_PUBLIC_URL_REQUIRED)
       }

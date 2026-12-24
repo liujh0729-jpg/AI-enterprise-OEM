@@ -2,14 +2,14 @@
  * 视频剪辑工作区：参照剪映专业版 5.9.0 剪辑界面的布局与配色重绘。
  *
  * 只依赖 DP.registerView（由 core.js 提供）与原生接口：
- *   /api/drama/vectcut/library   草稿库（素材来源）
- *   /api/drama/vectcut/editor    读写剪辑文档（服务端保存，Agent 工具同源）
- *   /api/drama/vectcut/drafts    草稿动作（把剪辑结果保存为草稿）
+ *   /api/drama/aipddcut/library   草稿库（素材来源）
+ *   /api/drama/aipddcut/editor    读写剪辑文档（服务端保存，Agent 工具同源）
+ *   /api/drama/aipddcut/drafts    草稿动作（把剪辑结果保存为草稿）
  *
  * 时间线的增删改/吸附/撤销全部走 editor-core.ts 的纯函数；本文件只管 DOM 与播放。
  * 界面尺寸与色值按参考截图（1440×860）取样：
  *   顶栏 #070709；面板 #1b1b1c；标签条与时间线工具条 #29292d；左侧子导航 #252528；
- *   激活态青色 #00c0cc；音频片段 #0e3058（波形 #3aa8d8）；视频片段青绿 #1d5f6b；
+ *   激活态青色 #00c0cc；音频片段 #0e3058（波形 #3aa8d8）；视频片段青绿 #1d5f6b；图片片段紫 #3d2f5c；
  *   禁用/分隔 #2c2c2e；黄色提示气泡 #f2c921。
  */
 (function () {
@@ -39,10 +39,30 @@
     clip: '#1d5f6b',
     clipSelected: '#267786',
     textClip: '#6d5a2e',
+    textClipSelected: '#82703c',
     audioClip: '#0e3058',
+    audioClipSelected: '#123f70',
+    imageClip: '#3d2f5c',
+    imageClipSelected: '#54407d',
     trackHead: '#252528',
     trackLane: '#1b1b1c',
     trackLaneAlt: '#222223'
+  }
+
+  /** 片段类型 → 片段样式 class（视频 / 图片 / 文字 / 音频各自独立，未知类型按视频）。 */
+  function clipKindClass(kind) {
+    if (kind === 'audio') return ' is-audio'
+    if (kind === 'image') return ' is-image'
+    if (kind === 'text') return ' is-text'
+    return ' is-video'
+  }
+
+  /** 片段背景色：选中态与常态分开，音频 / 图片 / 文字 / 视频各用自己的配色。 */
+  function clipBackground(kind, selected) {
+    if (kind === 'audio') return selected ? THEME.audioClipSelected : THEME.audioClip
+    if (kind === 'text') return selected ? THEME.textClipSelected : THEME.textClip
+    if (kind === 'image') return selected ? THEME.imageClipSelected : THEME.imageClip
+    return selected ? THEME.clipSelected : THEME.clip
   }
 
   var state = {
@@ -80,10 +100,12 @@
     mediaView: 'grid',
     mediaSort: 'time',
     mediaFilter: 'all',
-    // 播放器「比例」下拉是否展开 / 当前预览比例（'original' 按文档画幅，'custom' 用 customRatio）。
+    // 播放器「比例」下拉是否展开 / 当前预览比例（'original' 按当前素材原始比例，'custom' 用 customRatio）。
     ratioOpen: false,
     ratio: 'original',
     customRatio: '16:9',
+    // 当前预览素材的真实宽高（从 <video>/<img> 元数据读到的自然尺寸）：{ clipId, width, height }。
+    mediaSize: null,
     // 播放器是否全屏放大（铺满剪辑界面，方便看片）。
     playerFullscreen: false,
     // 播放器「播放列表」弹层是否展开。
@@ -126,6 +148,7 @@
       state.selectedId = ''
       state.error = ''
       state.note = ''
+      resetPreviewRatio()
       return
     }
     if (pending.type === 'open' && pending.document) {
@@ -136,7 +159,15 @@
       state.selectedId = ''
       state.error = ''
       state.note = ''
+      resetPreviewRatio()
     }
+  }
+
+  /** 切换/新建文档时把预览比例与素材尺寸恢复默认，避免上一个文档的比例残留到下一个文档。 */
+  function resetPreviewRatio() {
+    state.ratio = 'original'
+    state.ratioOpen = false
+    state.mediaSize = null
   }
 
   /** 服务端文档记录 → 面板文档（保留工程名、标记与入出点，撤销/重做历史清空）。 */
@@ -163,7 +194,11 @@
     // 否则播过一次之后菜单/页签等整页状态会停止更新。
     if (state.renderScope === 'grid') {
       state.renderScope = 'full'
-      if (patchTimeline()) return
+      if (patchTimeline()) {
+        // 暂停状态下拖动播放头等只刷新时间线的重绘：同步预览 DOM（图层集合变化时替换监视器内容）。
+        if (!state.playing) syncPreviewDom()
+        return
+      }
     }
     // 整页重绘会替换时间线 DOM：保留横向滚动位置，避免拖动片段 / 标尺时视口跳回最左边。
     var wrap = document.querySelector('.sc-timeline-wrap')
@@ -175,6 +210,8 @@
       nextWrap.scrollLeft = scrollLeft
       nextWrap.scrollTop = scrollTop
     }
+    // 暂停状态下每次整页重绘后同步预览（图层集合不变时 syncPreviewDom 什么都不做）。
+    if (!state.playing) syncPreviewDom()
   }
 
   /**
@@ -258,7 +295,7 @@
     // 后端 save 需要 documentId 才能定位文档；没有工程时先不保存（由 ensureProject 负责创建）。
     if (!state.projectId) return Promise.resolve(null)
     state.saving = 'saving'
-    return DP.api('/vectcut/editor', {
+    return DP.api('/aipddcut/editor', {
       action: 'save',
       documentId: state.projectId,
       document: documentPayload(doc)
@@ -279,7 +316,7 @@
     if (state.projectId) return Promise.resolve(state.projectId)
     if (state.creatingProject) return state.creatingProject
     var doc = state.document
-    state.creatingProject = DP.api('/vectcut/editor', {
+    state.creatingProject = DP.api('/aipddcut/editor', {
       action: 'create',
       document: documentPayload(doc)
     }).then(function (data) {
@@ -525,13 +562,13 @@
     // 视图每次重绘都会重新 mount；素材库与工程列表只拉一次，否则 loadLibrary → render → mount 会形成死循环。
     if (state.libraryLoaded) return Promise.resolve()
     state.libraryLoaded = true
-    DP.api('/vectcut/library').then(function (data) {
+    DP.api('/aipddcut/library').then(function (data) {
       // 接口顶层就是 { templates, customTemplates, presets, drafts, trashed, errors }；兼容旧的 { library } 形状。
       if (data && Array.isArray(data.drafts)) state.library = data
       else if (data && data.library) state.library = data.library
       render()
     }).catch(function () { /* 素材库不可用时剪辑仍可进行 */ })
-    return DP.api('/vectcut/editor', { action: 'list' }).then(function (data) {
+    return DP.api('/aipddcut/editor', { action: 'list' }).then(function (data) {
       state.projects = data && data.documents ? data.documents : []
       render()
     }).catch(function () { /* 工程列表不可用时仍可新建并编辑 */ })
@@ -570,7 +607,7 @@
   }
 
   /**
-   * 预览地址：本机绝对路径（Windows 盘符或 POSIX 以 / 开头）走同源媒体接口 `vectcut/editor/media`，
+   * 预览地址：本机绝对路径（Windows 盘符或 POSIX 以 / 开头）走同源媒体接口 `aipddcut/editor/media`，
    * 其余（http/https、blob、data、mock:// 等）原样使用。
    */
   function previewSrc(path) {
@@ -578,54 +615,164 @@
     if (value === '') return ''
     if (/^(https?:|blob:|data:|mock:)/i.test(value)) return value
     if (/^[A-Za-z]:[\\/]/.test(value) || value.charAt(0) === '/') {
-      return '/api/drama/vectcut/editor/media?path=' + encodeURIComponent(value)
+      return '/api/drama/aipddcut/editor/media?path=' + encodeURIComponent(value)
     }
     return value
   }
 
-  /** 播放头所在的视频片段与它在片段内的相对时间。 */
-  function currentPreviewState() {
+  /** 当前预览素材的真实宽高（仅当属于播放头处的画面片段时有效）。 */
+  function currentMediaSize() {
     var clip = currentPreviewClip()
-    if (!clip || clip.kind === 'text' || clip.kind === 'image' || !clip.path) return null
-    return { clip: clip, offsetMs: (state.document.playheadUs - clip.startUs) / 1000 }
+    var size = state.mediaSize
+    if (!clip || !size || size.clipId !== clip.id) return null
+    if (!(size.width > 0 && size.height > 0)) return null
+    return size
   }
 
-  /** 播放时：让预览视频从当前片段内的偏移开始播放，跨片段时自动换源（视频 / 图片之间切换预览 DOM）。 */
-  function syncPreviewPlayback() {
-    syncPreviewDom()
-    var video = document.getElementById('sc-preview-video')
-    var current = currentPreviewState()
-    if (!video || !current) return
-    if (video.getAttribute('data-clip') !== current.clip.id) {
-      video.setAttribute('data-clip', current.clip.id)
-      video.src = previewSrc(current.clip.path)
-    }
-    try { video.currentTime = Math.max(0, current.offsetMs / 1000) } catch (error) { /* 元数据未就绪时忽略 */ }
-    var playing = video.play()
+  /** 从预览里的 <video>/<img> 读取素材自然尺寸，并刷新预览画幅（不重建元素，不打断播放）。 */
+  function captureMediaSize() {
+    var clip = currentPreviewClip()
+    if (!clip || !clip.path || (clip.kind !== 'video' && clip.kind !== 'image')) return
+    var element = clip.kind === 'video'
+      ? document.getElementById('sc-preview-video')
+      : document.getElementById('sc-preview-image')
+    if (!element) return
+    var width = Number(clip.kind === 'video' ? element.videoWidth : element.naturalWidth) || 0
+    var height = Number(clip.kind === 'video' ? element.videoHeight : element.naturalHeight) || 0
+    if (!(width > 0 && height > 0)) return
+    var previous = state.mediaSize
+    if (previous && previous.clipId === clip.id && previous.width === width && previous.height === height) return
+    state.mediaSize = { clipId: clip.id, width: width, height: height }
+    applyPreviewRatioStyle()
+  }
+
+  /** 把当前比例样式同步到已挂载的预览容器（不重建内部媒体元素）。 */
+  function applyPreviewRatioStyle() {
+    var monitor = document.querySelector('.jy-ed-monitor')
+    if (!monitor) return
+    var ratio = previewRatioValue()
+    monitor.setAttribute('data-preview-ratio', ratio.label)
+    monitor.style.aspectRatio = ratio.w + ' / ' + ratio.h
+    monitor.style.setProperty('--jy-preview-ratio', (ratio.w / ratio.h).toFixed(6))
+  }
+
+  /** 播放 / 暂停一个媒体元素：jsdom 等环境里 play() 返回 undefined，静默吞掉被浏览器拦截的拒绝。 */
+  function playMediaElement(element) {
+    var playing = element.play()
     if (playing && typeof playing.catch === 'function') playing.catch(function () { /* 自动播放被浏览器拦截时保持静音预览 */ })
   }
 
+  /** 预览里全部 <video>（多层叠加时会有多个，顶层带 id）。 */
+  function previewVideos() {
+    var nodes = document.querySelectorAll('.jy-ed-monitor video')
+    return Array.prototype.slice.call(nodes)
+  }
+
+  /** 音频预览元素表（按片段 id）：不挂进 DOM，避免 syncPreviewDom 替换监视器 HTML 时中断播放。 */
+  var previewAudios = {}
+
+  /** 停止并移除不再发声的音频元素，同时清理对应的预览容器。 */
+  function stopPreviewAudio(clipId, element) {
+    if (element && typeof element.pause === 'function') element.pause()
+    if (element) element.removeAttribute('src')
+    delete previewAudios[clipId]
+  }
+
+  /** 暂停并清空所有预览音频元素（暂停 / 定位 / 停止播放 / 离开剪辑界面时调用，避免残留声音）。 */
+  function pausePreviewAudios() {
+    Object.keys(previewAudios).forEach(function (clipId) {
+      stopPreviewAudio(clipId, previewAudios[clipId])
+    })
+  }
+
+  /** 预览里全部媒体（视频 + 音频）都暂停。 */
+  function pauseAllPreviewMedia() {
+    previewVideos().forEach(function (video) {
+      if (typeof video.pause === 'function') video.pause()
+    })
+    pausePreviewAudios()
+  }
+
+  /** 按播放头同步单个预览视频元素：同一片段内校正时间，换片段时换源（视频永远静音，与导出忽略视频轨声音一致）。 */
+  function syncPreviewVideo(video, clip) {
+    if (!video || !clip || !clip.path) return
+    if (video.getAttribute('data-clip') !== clip.id) {
+      video.setAttribute('data-clip', clip.id)
+      video.src = previewSrc(clip.path)
+    }
+    video.muted = true
+    try { video.currentTime = Math.max(0, (state.document.playheadUs - clip.startUs) / 1_000_000) } catch (error) { /* 元数据未就绪时忽略 */ }
+    playMediaElement(video)
+  }
+
+  /** 当前画面的视频图层（底 → 顶），与预览 DOM 里 <video> 的先后顺序一一对应。 */
+  function previewVideoLayers() {
+    return previewVisualLayers().filter(function (entry) { return entry.clip.kind === 'video' })
+  }
+
+  /** 播放时：按播放头同步所有画面图层（多层视频叠加）与全部发声的音频图层（多轨混音）。 */
+  function syncPreviewPlayback() {
+    syncPreviewDom()
+    var videoLayers = previewVideoLayers()
+    var videos = previewVideos()
+    for (var i = 0; i < videos.length; i += 1) {
+      var entry = videoLayers[i]
+      if (entry) syncPreviewVideo(videos[i], entry.clip)
+      else if (typeof videos[i].pause === 'function') videos[i].pause()
+    }
+    var active = {}
+    Core.previewAudioLayers(state.document).forEach(function (entry) {
+      var clip = entry.clip
+      if (!(entry.volume > 0)) return
+      active[clip.id] = true
+      var audio = previewAudios[clip.id]
+      if (!audio) {
+        audio = document.createElement('audio')
+        audio.setAttribute('data-clip-id', clip.id)
+        previewAudios[clip.id] = audio
+      }
+      audio.setAttribute('data-clip', clip.id)
+      var src = previewSrc(clip.path)
+      var sourceChanged = audio.getAttribute('src') !== src
+      if (sourceChanged) audio.src = src
+      audio.volume = Math.min(1, Math.max(0, entry.volume))
+      var offsetSec = Math.max(0, (state.document.playheadUs - clip.startUs) / 1_000_000)
+      // 新元素 / 换源时定位到播放头；播放中只在明显漂移时校正，避免每 100ms 重置 currentTime 造成卡顿。
+      var drift = Math.abs((Number(audio.currentTime) || 0) - offsetSec)
+      if (sourceChanged || drift > 0.3) {
+        try { audio.currentTime = offsetSec } catch (error) { /* 元数据未就绪时忽略 */ }
+      }
+      playMediaElement(audio)
+    })
+    Object.keys(previewAudios).forEach(function (clipId) {
+      if (!active[clipId]) stopPreviewAudio(clipId, previewAudios[clipId])
+    })
+  }
+
   function pausePreview() {
-    var video = document.getElementById('sc-preview-video')
-    if (video && typeof video.pause === 'function') video.pause()
+    pauseAllPreviewMedia()
   }
 
   /**
    * 暂停状态下移动到某帧：预览视频停在对应时间，避免它一边播一边错过位置。
-   * 非播放状态下的定位（点击标尺/轨道/快捷键）都调用它。
+   * 非播放状态下的定位（点击标尺/轨道/快捷键 / 拖动播放头）都调用它；同时停掉所有音频，避免拖播放头时有残留声音。
    */
   function seekPreviewToPlayhead() {
     syncPreviewDom()
-    var video = document.getElementById('sc-preview-video')
-    var current = currentPreviewState()
-    if (video && current) {
-      if (video.getAttribute('data-clip') !== current.clip.id) {
-        video.setAttribute('data-clip', current.clip.id)
-        video.src = previewSrc(current.clip.path)
+    var videoLayers = previewVideoLayers()
+    var videos = previewVideos()
+    for (var i = 0; i < videos.length; i += 1) {
+      var entry = videoLayers[i]
+      var video = videos[i]
+      if (entry && entry.clip.path) {
+        if (video.getAttribute('data-clip') !== entry.clip.id) {
+          video.setAttribute('data-clip', entry.clip.id)
+          video.src = previewSrc(entry.clip.path)
+        }
+        try { video.currentTime = Math.max(0, (state.document.playheadUs - entry.clip.startUs) / 1_000_000) } catch (error) { /* 元数据未就绪时忽略 */ }
       }
-      try { video.currentTime = Math.max(0, current.offsetMs / 1000) } catch (error) { /* 元数据未就绪时忽略 */ }
     }
-    pausePreview()
+    pauseAllPreviewMedia()
   }
 
   var timer = null
@@ -668,19 +815,27 @@
     scheduleTick()
   }
 
-  function currentPreviewClip() {
-    var videoTrack = state.document.tracks.find(function (item) { return item.kind === 'video' })
-    return videoTrack ? Core.clipAtPlayhead(state.document, videoTrack.id) : undefined
+  /** 当前画面图层（底 → 顶）：所有未隐藏轨道上覆盖播放头的图片/视频片段，顺序与导出叠加顺序一致。 */
+  function previewVisualLayers() {
+    return Core.previewVisualLayers(state.document)
   }
 
-  /** 播放头处的文字片段：叠加在画面预览上。 */
+  /** 当前文字图层（底 → 顶）：所有未隐藏轨道上覆盖播放头的文字片段。 */
+  function previewTextLayers() {
+    return Core.previewTextLayers(state.document)
+  }
+
+  /** 顶层画面片段（最后叠加的那层）：用于尺寸读取、定格、切割等。没有可显示的画面时返回 undefined。 */
+  function currentPreviewClip() {
+    var layers = previewVisualLayers()
+    if (layers.length === 0) return undefined
+    return layers[layers.length - 1].clip
+  }
+
+  /** 播放头处的文字片段（最底层的第一条）：叠加在画面预览上。 */
   function currentPreviewTextClip() {
-    var textTracks = state.document.tracks.filter(function (item) { return item.kind === 'text' })
-    for (var i = 0; i < textTracks.length; i += 1) {
-      var clip = Core.clipAtPlayhead(state.document, textTracks[i].id)
-      if (clip && clip.kind === 'text' && clip.text) return clip
-    }
-    return undefined
+    var layers = previewTextLayers()
+    return layers.length > 0 ? layers[0].clip : undefined
   }
 
   /* ── AI Agent：用自然语言指挥剪辑 ─────────────────────────────────── */
@@ -741,7 +896,7 @@
     render()
     var payload = { documentId: state.projectId, instruction: instruction }
     if (agent.withContext) payload.context = agentContext()
-    DP.api('/vectcut/editor/agent', payload).then(function (data) {
+    DP.api('/aipddcut/editor/agent', payload).then(function (data) {
       agent.busy = false
       var ops = (data && data.ops) || []
       var done = applyAgentOps(ops)
@@ -800,7 +955,7 @@
       if (!state.projectId) { state.error = t('saveFirst'); render(); return }
       state.busy = true
       render()
-      DP.api('/vectcut/editor/polish', { documentId: state.projectId }).then(function (data) {
+      DP.api('/aipddcut/editor/polish', { documentId: state.projectId }).then(function (data) {
         state.busy = false
         if (data && data.document) state.document = Object.assign({}, state.document, {
           tracks: data.document.tracks, clips: data.document.clips
@@ -813,7 +968,7 @@
       if (!state.projectId) { state.error = t('saveFirst'); render(); return }
       state.busy = true
       render()
-      DP.api('/vectcut/editor', { action: 'export', documentId: state.projectId, install: true }).then(function (data) {
+      DP.api('/aipddcut/editor', { action: 'export', documentId: state.projectId, install: true }).then(function (data) {
         state.busy = false
         state.note = data && data.installed ? t('exportedInstalled', { dir: data.installed.draftDir }) : t('exported', { dir: (data && data.draftDir) || '' })
         render()
@@ -849,7 +1004,7 @@
       state.busy = true
       render()
       persist().then(function () {
-        return DP.api('/vectcut/editor', {
+        return DP.api('/aipddcut/editor', {
           action: 'export',
           documentId: state.projectId,
           install: true,
@@ -872,7 +1027,7 @@
         // 有真实渲染成品时自动触发浏览器下载（MP4 / WAV / FCPXML）。
         if (data && data.rendered && data.rendered.file && data.rendered.format) {
           var fileName = String(data.rendered.file).split(/[\\/]/).pop() || ('export.' + data.rendered.format)
-          var url = '/api/drama/vectcut/editor/export?documentId=' + encodeURIComponent(state.projectId) +
+          var url = '/api/drama/aipddcut/editor/export?documentId=' + encodeURIComponent(state.projectId) +
             '&file=' + encodeURIComponent(fileName)
           var link = document.createElement('a')
           link.href = url
@@ -890,7 +1045,7 @@
       })
     },
     openJianying: function () {
-      DP.api('/vectcut/automation/open-editor', { editor: 'auto' }).then(function () {
+      DP.api('/aipddcut/automation/open-editor', { editor: 'auto' }).then(function () {
         state.note = t('jianyingOpened')
         render()
       }).catch(fail)
@@ -902,6 +1057,7 @@
         state.selected = []
         state.selectedId = ''
         state.note = t('newProjectDone')
+        resetPreviewRatio()
         render()
       }
       if (state.document.clips.length === 0) { start(); return }
@@ -912,13 +1068,14 @@
     loadProject: function (button) {
       var id = button.getAttribute('data-id') || ''
       if (id === '') return
-      DP.api('/vectcut/editor', { action: 'get', documentId: id }).then(function (data) {
+      DP.api('/aipddcut/editor', { action: 'get', documentId: id }).then(function (data) {
         var record = data && data.document
         if (!record) return
         state.document = documentFromRecord(record)
         state.projectId = record.id
         state.selected = []
         state.selectedId = ''
+        resetPreviewRatio()
         render()
       }).catch(fail)
     },
@@ -927,7 +1084,7 @@
       if (!state.projectId) { state.error = t('saveFirst'); render(); return }
       state.busy = true
       render()
-      DP.api('/vectcut/nle-export', { projectId: state.projectId, format: format }).then(function (data) {
+      DP.api('/aipddcut/nle-export', { projectId: state.projectId, format: format }).then(function (data) {
         state.busy = false
         if (!data || typeof data.content !== 'string') { state.error = t('exportNleFailed'); render(); return }
         var blob = new Blob([data.content], { type: 'text/plain;charset=utf-8' })
@@ -964,6 +1121,52 @@
 
   function selectedClip() {
     return state.document.clips.find(function (item) { return item.id === state.selectedId })
+  }
+
+  /**
+   * 分离选中视频片段的音频（mode='audio' 分离音频，mode='vocal' 人声分离）。
+   * 流程：先保存当前工程（未建工程时自动创建）→ 请求服务端用 ffmpeg 生成新音频文件 →
+   * 本地用 Core.planSeparatedClips 规划新片段/轨道（保留撤销历史）→ apply 提交并保存。
+   * 进行中 state.busy=true、按钮禁用并显示提示；失败走 fail(error) 显示中文错误。
+   */
+  function separateSelectedAudio(mode) {
+    var clip = selectedClip()
+    if (!clip) { DP.setMessage('info', t('needSelectClip')); return }
+    if (!Core.canSeparateAudio(clip)) { DP.setMessage('info', t('separateNeedVideo')); return }
+    if (state.busy) { DP.setMessage('info', t('separateBusy')); return }
+    state.busy = true
+    state.error = ''
+    state.note = mode === 'vocal' ? t('vocalSeparating') : t('separating')
+    render()
+    var clipId = clip.id
+    ensureProject()
+      .then(function (id) { if (id) return persist(); return null })
+      .then(function () {
+        if (!state.projectId) throw new Error(t('separateNeedProject'))
+        return DP.api('/aipddcut/editor', {
+          action: 'separateAudio',
+          documentId: state.projectId,
+          clipId: clipId,
+          mode: mode
+        })
+      })
+      .then(function (data) {
+        state.busy = false
+        var files = data && Array.isArray(data.files) ? data.files : []
+        if (files.length === 0) throw new Error(t('separateEmpty'))
+        var planned = Core.planSeparatedClips(state.document, clipId, files)
+        var names = planned.clips.map(function (item) { return item.name }).join('、')
+        state.selected = planned.clips.map(function (item) { return item.id })
+        state.selectedId = planned.clips.length > 0 ? planned.clips[0].id : ''
+        state.note = mode === 'vocal' ? t('vocalSeparateDone', { names: names }) : t('separateAudioDone', { names: names })
+        apply(planned.document)
+        if (data && data.engine === 'ffmpeg-center-side') DP.setMessage('info', t('vocalApproxNote'))
+      })
+      .catch(function (error) {
+        state.busy = false
+        state.note = ''
+        fail(error)
+      })
   }
 
   function field(clip, key, fallback) {
@@ -1103,50 +1306,87 @@
     return Boolean(clip && state.selected && state.selected.indexOf(clip.id) >= 0)
   }
 
-  function previewHtml() {
-    var clip = currentPreviewClip()
-    var body = ''
-    if (clip && clip.path && (clip.kind === 'video' || clip.kind === 'image')) {
-      var selected = isPreviewSelected(clip)
-      var content = clip.kind === 'image'
-        ? '<img id="sc-preview-image" class="sc-preview-image" src="' + esc(previewSrc(clip.path)) + '" alt="" />'
-        : '<video id="sc-preview-video" src="' + esc(previewSrc(clip.path)) + '" muted></video>'
-      body = '<div class="jy-ed-preview-layer is-media is-' + esc(clip.kind) + (selected ? ' is-selected' : '') +
-        '" data-preview-clip="' + esc(clip.id) + '" data-preview-kind="' + esc(clip.kind) + '" style="' + esc(previewTransform(clip)) + '">' +
-        content + (selected ? previewHandlesHtml() : '') + '</div>'
-    }
-    // 文字轨在播放头处的片段叠加到画面预览上（视频/图片之上），而不是只在没有视频时显示。
-    var textClip = currentPreviewTextClip()
-    var textHtml = ''
-    if (textClip) {
-      var tSelected = isPreviewSelected(textClip)
-      // 字号 / 描边是文档画布像素（如 1080 宽画布上的 60px），预览里按预览宽度等比换算成 cqw。
-      var docWidth = Math.max(1, Number(state.document.width) || 1080)
-      var fontSize = Math.max(10, Number(field(textClip, 'fontSize', 60)) || 60)
-      var outlineWidth = Math.max(0, Number(field(textClip, 'outlineWidth', 6)) || 0)
-      var textStyle =
-        'color:' + esc(field(textClip, 'color', '#ffffff')) + ';' +
-        'font-size:' + esc((fontSize / docWidth * 100).toFixed(3)) + 'cqw;' +
-        'font-weight:' + (field(textClip, 'bold', false) ? '700' : '400') + ';' +
-        'text-shadow:0 0 ' + esc((outlineWidth / docWidth * 100).toFixed(3)) + 'cqw ' + esc(field(textClip, 'outlineColor', '#000000')) + ';'
-      textHtml = '<div class="jy-ed-preview-layer is-text' + (tSelected ? ' is-selected' : '') +
-        '" data-preview-clip="' + esc(textClip.id) + '" data-preview-kind="text" style="' + esc(previewTransform(textClip)) + '">' +
-        '<div class="sc-preview-text" style="' + esc(textStyle) + '">' + esc(textClip.text) + '</div>' +
-        (tSelected ? previewHandlesHtml() : '') + '</div>'
-    }
-    var ratio = previewRatioValue()
-    var aspect = ratio.w + ' / ' + ratio.h
-    var mediaClip = clip && clip.path && (clip.kind === 'video' || clip.kind === 'image') ? clip : null
-    return '<div class="sc-monitor jy-ed-monitor" data-preview-ratio="' + esc(ratio.label) +
-      '" data-preview-clip="' + esc(mediaClip ? mediaClip.id : '') +
-      '" data-preview-kind="' + esc(mediaClip ? mediaClip.kind : '') +
-      '" data-preview-text="' + esc(textClip ? textClip.id : '') +
-      '" style="aspect-ratio:' + aspect + ';--jy-preview-ratio:' + (ratio.w / ratio.h).toFixed(6) + '">' +
-      (body || (textHtml ? '' : '<div class="sc-preview-empty" aria-hidden="true"></div>')) + textHtml + '</div>'
+  /** 预览里每个画面图层的 HTML：底层不带 id，只有同类里最顶层的元素带 #sc-preview-image / #sc-preview-video。 */
+  function previewVisualLayerHtml(entry, hasTopImage, hasTopVideo) {
+    var clip = entry.clip
+    var selected = isPreviewSelected(clip)
+    var content = clip.kind === 'image'
+      ? '<img' + (hasTopImage ? ' id="sc-preview-image"' : '') + ' class="sc-preview-image" src="' + esc(previewSrc(clip.path)) + '" alt="" />'
+      : '<video' + (hasTopVideo ? ' id="sc-preview-video"' : '') + ' src="' + esc(previewSrc(clip.path)) + '" muted></video>'
+    return '<div class="jy-ed-preview-layer is-media is-' + esc(clip.kind) + (selected ? ' is-selected' : '') +
+      '" data-preview-clip="' + esc(clip.id) + '" data-preview-kind="' + esc(clip.kind) + '" style="' + esc(previewTransform(clip)) + '">' +
+      content + (selected ? previewHandlesHtml() : '') + '</div>'
+  }
+
+  /** 预览里每个文字图层的 HTML（叠加在画面之上，按文档顺序）。 */
+  function previewTextLayerHtml(clip) {
+    var selected = isPreviewSelected(clip)
+    // 字号 / 描边是文档画布像素（如 1080 宽画布上的 60px），预览里按预览宽度等比换算成 cqw。
+    var docWidth = Math.max(1, Number(state.document.width) || 1080)
+    var fontSize = Math.max(10, Number(field(clip, 'fontSize', 60)) || 60)
+    var outlineWidth = Math.max(0, Number(field(clip, 'outlineWidth', 6)) || 0)
+    var textStyle =
+      'color:' + esc(field(clip, 'color', '#ffffff')) + ';' +
+      'font-size:' + esc((fontSize / docWidth * 100).toFixed(3)) + 'cqw;' +
+      'font-weight:' + (field(clip, 'bold', false) ? '700' : '400') + ';' +
+      'text-shadow:0 0 ' + esc((outlineWidth / docWidth * 100).toFixed(3)) + 'cqw ' + esc(field(clip, 'outlineColor', '#000000')) + ';'
+    return '<div class="jy-ed-preview-layer is-text' + (selected ? ' is-selected' : '') +
+      '" data-preview-clip="' + esc(clip.id) + '" data-preview-kind="text" style="' + esc(previewTransform(clip)) + '">' +
+      '<div class="sc-preview-text" style="' + esc(textStyle) + '">' + esc(clip.text) + '</div>' +
+      (selected ? previewHandlesHtml() : '') + '</div>'
   }
 
   /**
-   * 播放 / 定位跨到另一个片段时局部替换预览区（例如视频切到图片，或文字轨变化），
+   * 预览区 DOM：严格按轨道设置渲染——
+   * 画面层取 Core.previewVisualLayers（未隐藏轨道的所有图片/视频片段，底 → 顶叠加，与导出顺序一致）；
+   * 文字层取 Core.previewTextLayers（未隐藏轨道的文字片段）；
+   * 视频元素永远 muted（导出只混音频轨，忽略视频轨的声音）；音频由播放函数里的 <audio> 元素负责。
+   */
+  function previewHtml() {
+    var visualLayers = previewVisualLayers()
+    var textLayers = previewTextLayers()
+    var lastImageIndex = -1
+    var lastVideoIndex = -1
+    visualLayers.forEach(function (entry, index) {
+      if (entry.clip.kind === 'image') lastImageIndex = index
+      else if (entry.clip.kind === 'video') lastVideoIndex = index
+    })
+    var body = visualLayers.map(function (entry, index) {
+      return previewVisualLayerHtml(entry, index === lastImageIndex, index === lastVideoIndex)
+    }).join('')
+    var textHtml = textLayers.map(function (entry) { return previewTextLayerHtml(entry.clip) }).join('')
+    var topClip = currentPreviewClip()
+    var mediaClip = topClip && topClip.path && (topClip.kind === 'video' || topClip.kind === 'image') ? topClip : null
+    var firstTextClip = textLayers.length > 0 ? textLayers[0].clip : null
+    var ratio = previewRatioValue()
+    var aspect = ratio.w + ' / ' + ratio.h
+    return '<div class="sc-monitor jy-ed-monitor" data-preview-ratio="' + esc(ratio.label) +
+      '" data-preview-clip="' + esc(mediaClip ? mediaClip.id : '') +
+      '" data-preview-kind="' + esc(mediaClip ? mediaClip.kind : '') +
+      '" data-preview-text="' + esc(firstTextClip ? firstTextClip.id : '') +
+      '" data-preview-layers="' + esc(previewLayersSignature()) +
+      '" style="aspect-ratio:' + aspect + ';--jy-preview-ratio:' + (ratio.w / ratio.h).toFixed(6) + '">' +
+      (body || textHtml ? '' : '<div class="sc-preview-empty" aria-hidden="true"></div>') + body + textHtml + '</div>'
+  }
+
+  /**
+   * 当前预览图层集合的签名：所有画面层与文字层的 id（按叠加顺序）+ 选中态。
+   * 任一图层进出、换序或选中态变化都会改变签名，供 syncPreviewDom 判断是否需要重建预览 DOM。
+   */
+  function previewLayersSignature() {
+    var parts = ['v']
+    previewVisualLayers().forEach(function (entry) {
+      parts.push(entry.clip.id + (isPreviewSelected(entry.clip) ? '*' : ''))
+    })
+    parts.push('t')
+    previewTextLayers().forEach(function (entry) {
+      parts.push(entry.clip.id + (isPreviewSelected(entry.clip) ? '*' : ''))
+    })
+    return parts.join(',')
+  }
+
+  /**
+   * 播放 / 定位跨到另一个片段时局部替换预览区（例如视频切到图片、多层叠加变化或文字轨变化），
    * 只更新 `.jy-ed-monitor`，不整页重绘，也不打断正在播放的 `<video>`。
    */
   function syncPreviewDom() {
@@ -1158,14 +1398,20 @@
     var clipId = mediaClip ? mediaClip.id : ''
     var kind = mediaClip ? mediaClip.kind : ''
     var textId = textClip ? textClip.id : ''
+    var signature = previewLayersSignature()
     if (monitor.getAttribute('data-preview-clip') === clipId &&
         monitor.getAttribute('data-preview-kind') === kind &&
-        monitor.getAttribute('data-preview-text') === textId) return false
+        monitor.getAttribute('data-preview-text') === textId &&
+        monitor.getAttribute('data-preview-layers') === signature) return false
+    // 替换监视器前先暂停旧 <video>：被移出 DOM 的元素若仍在播放会变成幽灵声音。
+    previewVideos().forEach(function (video) {
+      if (typeof video.pause === 'function') video.pause()
+    })
     monitor.outerHTML = previewHtml()
     return true
   }
 
-  /** 预览比例：'original' 用文档画幅，否则是 16:9 / 9:16 / 1:1 / 4:3 / 3:4 / custom 之一。 */
+  /** 预览比例：'original' 用当前素材原始比例，否则是 16:9 / 9:16 / 1:1 / 4:3 / 3:4 / custom 之一。 */
   function previewRatio() {
     if (state.ratio && state.ratio !== 'original') return state.ratio
     return 'original'
@@ -1181,10 +1427,15 @@
     return { w: w, h: h }
   }
 
-  /** 当前预览比例的数值与标签：original（文档画幅）/ 预设比例 / custom（自定义比例）。 */
+  /**
+   * 当前预览比例的数值与标签：original（当前素材原始比例；元数据未就绪时回退文档画幅）/
+   * 预设比例 / custom（自定义比例）。
+   */
   function previewRatioValue() {
     var ratio = previewRatio()
     if (ratio === 'original') {
+      var media = currentMediaSize()
+      if (media) return { w: media.width, h: media.height, label: 'original' }
       var dw = Math.max(1, Number(state.document.width) || 1080)
       var dh = Math.max(1, Number(state.document.height) || 1920)
       return { w: dw, h: dh, label: 'original' }
@@ -1254,7 +1505,10 @@
     return html
   }
 
-  /** 时间线上的波形装饰（由片段 id 派生的确定性伪随机，仅作视觉提示，不参与逻辑）。 */
+  /**
+   * 时间线上的音频波形柱状图：由片段 id 派生的确定性伪随机，高度代表音量起伏、底边对齐，
+   * 柱数与时长成正比并铺满片段宽度（仅作视觉提示，不参与逻辑，不随每次渲染抖动）。
+   */
   function waveformHtml(clip) {
     var seed = 0
     var text = String(clip.id || clip.name || '')
@@ -1269,24 +1523,55 @@
     return '<span class="jy-ed-wave" aria-hidden="true">' + bars.join('') + '</span>'
   }
 
-  function clipHtml(clip) {
+  /** 视频片段的缩略帧条：占位帧格，与图片片段的真实缩略图平铺区分。 */
+  function videoThumbsHtml() {
+    return '<span class="jy-ed-thumbs jy-ed-thumbs-video" aria-hidden="true">' + new Array(14).join('<i></i>') + '</span>'
+  }
+
+  /** 图片片段的缩略图平铺：同一个图片素材（previewSrc）重复排列，宽度不足时只保留能放下的张数。 */
+  function imageThumbsHtml(clip, width) {
+    var src = previewSrc(clip.path)
+    if (!src) return ''
+    var cellW = 48
+    var count = Math.max(1, Math.min(40, Math.ceil(width / cellW)))
+    var cells = []
+    for (var i = 0; i < count; i += 1) {
+      cells.push('<span class="jy-ed-img-frame"><img src="' + esc(src) + '" alt="" loading="lazy" /></span>')
+    }
+    return '<span class="jy-ed-thumbs jy-ed-thumbs-image" aria-hidden="true">' + cells.join('') + '</span>'
+  }
+
+  /**
+   * 片段的显示类型：轨道类型与片段类型不匹配（历史文档里的错误数据）时，音频轨只按音频样式显示、
+   * 文字轨只按文字样式显示；音频轨永远不渲染视频画面/缩略图。视频轨保留片段自身类型。
+   */
+  function displayKindOf(clip, trackKind) {
+    if (trackKind === 'audio') return 'audio'
+    if (trackKind === 'text') return 'text'
+    if (clip.kind === 'audio' || clip.kind === 'text') return clip.kind
+    return clip.kind === 'image' ? 'image' : 'video'
+  }
+
+  function clipHtml(clip, trackKind) {
     var left = Core.usToPx(state.view, clip.startUs)
     var width = Math.max(6, (clip.durationUs / 1_000_000) * state.view.pixelsPerSecond)
     var selected = state.selected.indexOf(clip.id) >= 0
-    var kindClass = clip.kind === 'audio' ? ' is-audio' : clip.kind === 'text' ? ' is-text' : ' is-video'
-    var background = selected
-      ? (clip.kind === 'audio' ? THEME.audioClip : clip.kind === 'text' ? THEME.textClip : THEME.clipSelected)
-      : (clip.kind === 'audio' ? THEME.audioClip : clip.kind === 'text' ? THEME.textClip : THEME.clip)
+    var kind = displayKindOf(clip, trackKind)
+    var kindClass = clipKindClass(kind)
+    var background = clipBackground(kind, selected)
     var durationLabel = UI.frameTimecode ? UI.frameTimecode(clip.durationUs, state.document.fps) : Core.timecode(clip.durationUs, true)
-    var inner = clip.kind === 'audio'
+    var inner = kind === 'audio'
       ? waveformHtml(clip)
-      : clip.kind === 'video' || clip.kind === 'image'
-        ? '<span class="jy-ed-thumbs" aria-hidden="true">' + new Array(14).join('<i></i>') + '</span>'
-        : ''
+      : kind === 'image'
+        ? imageThumbsHtml(clip, width)
+        : kind === 'video'
+          ? videoThumbsHtml()
+          : ''
     var tags = (clip.reversed ? ' ⇄' : '') + (clip.freezeFrame ? ' ❄' : '')
     return '<div class="sc-clip jy-ed-clip' + kindClass + (selected ? ' selected' : '') +
       (clip.reversed ? ' is-reversed' : '') + (clip.freezeFrame ? ' is-frozen' : '') +
       '" data-act="editor:selectClip" data-id="' + esc(clip.id) +
+      '" data-kind="' + esc(kind) +
       '" title="' + esc(clipTitle(clip)) +
       '" style="left:' + left + 'px;width:' + width +
       'px;background:' + background + '"><span class="sc-clip-handle left" data-handle="trim-start" data-id="' + esc(clip.id) + '"></span>' +
@@ -1296,10 +1581,14 @@
       '<span class="sc-clip-handle right" data-handle="trim-end" data-id="' + esc(clip.id) + '"></span></div>'
   }
 
-  /** 片段右键菜单：常用操作一键可达。 */
+  /** 片段右键菜单：常用操作一键可达。视频片段额外提供「分离音频」「人声分离」。 */
   function menuHtml() {
     var menu = state.menu
     if (!menu) return ''
+    var menuClip = menu.id
+      ? state.document.clips.find(function (item) { return item.id === menu.id })
+      : null
+    var separable = Core.canSeparateAudio(menuClip)
     var entries = menu.blank
       ? [
         ['closeGapHere', t('menuCloseGap')],
@@ -1316,15 +1605,25 @@
         ['pasteHere', t('menuPaste')],
         ['rippleSel', t('menuRipple')],
         ['reverseClip', t('menuReverse')],
-        ['freeze', t('menuFreeze')],
+        ['freeze', t('menuFreeze')]
+      ].concat(separable
+        ? [
+          ['separateAudio', t('menuSeparateAudio')],
+          ['separateVocal', t('menuVocalSeparate')]
+        ]
+        : []).concat([
         ['closeGapHere', t('menuCloseGap')],
         ['closeAllGaps', t('menuCloseAllGaps')],
         ['evenOutLevels', t('menuEvenLevels')],
         ['addMarker', t('menuAddMarker')],
         ['removeSel', t('menuRemove')]
-      ]
+      ])
+    var separateActions = { separateAudio: true, separateVocal: true }
     return '<div class="sc-menu-pop jy-ed-context" style="left:' + menu.x + 'px;top:' + menu.y + 'px">' + entries.map(function (entry) {
-      return '<button type="button" data-act="editor:' + entry[0] + '">' + esc(entry[1]) + '</button>'
+      var disabled = state.busy === true && separateActions[entry[0]] === true
+      return '<button type="button" data-act="editor:' + entry[0] + '"' +
+        (disabled ? ' disabled title="' + esc(t('separateBusy')) + '"' : '') +
+        '>' + esc(entry[1]) + '</button>'
     }).join('') + '</div>'
   }
 
@@ -1351,7 +1650,7 @@
       var clips = Core.clipsOfTrack(state.document, track.id)
       return '<div class="sc-track jy-ed-track' + (index % 2 === 1 ? ' is-alt' : '') + '" data-track-id="' + esc(track.id) + '">' +
         trackHeadHtml(track, clips) +
-        '<div class="sc-track-lane" style="height:' + CLIP_H + 'px;width:' + width + 'px">' + clips.map(clipHtml).join('') +
+        '<div class="sc-track-lane" style="height:' + CLIP_H + 'px;width:' + width + 'px">' + clips.map(function (clip) { return clipHtml(clip, track.kind) }).join('') +
         (clips.length === 0
           ? '<button type="button" class="sc-lane-add jy-ed-lane-add" data-act="editor:' + (track.kind === 'text' ? 'addText' : 'addFromLibrary') + '" data-track="' + esc(track.id) + '">＋ ' + esc(t('laneAdd')) + '</button>'
           : '') + '</div></div>'
@@ -1769,7 +2068,7 @@
       return '<img src="' + esc(previewSrc(item.path)) + '" alt="" loading="lazy" />'
     }
     if (item.source === 'draft' && item.cover) {
-      return '<img src="/api/drama/vectcut/draft/cover?id=' + encodeURIComponent(item.id) + '&t=' + encodeURIComponent(item.updatedAt || '') + '" alt="" loading="lazy" />'
+      return '<img src="/api/drama/aipddcut/draft/cover?id=' + encodeURIComponent(item.id) + '&t=' + encodeURIComponent(item.updatedAt || '') + '" alt="" loading="lazy" />'
     }
     return '<span class="jy-ed-media-wave" aria-hidden="true"></span>'
   }
@@ -2036,10 +2335,10 @@
       if (typeof DP.openSettings === 'function') DP.openSettings('production')
       else { DP.state.view = 'settings'; DP.render() }
     },
-    /** 让宿主打开右侧 AI Agent 三栏（ai-surface 协议，kind 为 media-vectcut）。 */
+    /** 让宿主打开右侧 AI Agent 三栏（ai-surface 协议，kind 为 media-aipddcut）。 */
     openAiAgent: function () {
       state.menuOpen = false
-      if (typeof DP.openAiSide === 'function' && DP.openAiSide('media-vectcut', t('agentButton'))) {
+      if (typeof DP.openAiSide === 'function' && DP.openAiSide('media-aipddcut', t('agentButton'))) {
         state.note = t('aiAgentOpening')
         render()
         return
@@ -2062,7 +2361,7 @@
           DP.JianyingUI.state().nav = 'templates'
           if (DP.state && DP.state.automation) DP.state.automation.tab = 'library'
           DP.render()
-          if (typeof DP.loadVectcutLibrary === 'function') DP.loadVectcutLibrary()
+          if (typeof DP.loadAipddCutLibrary === 'function') DP.loadAipddCutLibrary()
         }
         return
       }
@@ -2287,6 +2586,10 @@
       if (!ops || typeof ops.toggleReverse !== 'function' || !clip) { DP.setMessage('info', t('needSelectClip')); return }
       try { apply(ops.toggleReverse(state.document, clip.id)) } catch (error) { fail(error) }
     },
+    /** 分离音频：提取视频音轨成新的音频片段，原视频片段保留。 */
+    separateAudio: function () { separateSelectedAudio('audio') },
+    /** 人声分离：把视频音轨拆成人声与伴奏两个音频片段（本机无专用引擎时为 ffmpeg 近似方案）。 */
+    separateVocal: function () { separateSelectedAudio('vocal') },
     muteTrack: function (button) { toggleTrackField(button, 'muted') },
     hideTrack: function (button) { toggleTrackField(button, 'hidden') },
     lockTrack: function (button) { toggleTrackField(button, 'locked') },
@@ -2314,18 +2617,21 @@
       var source = state.clipboard
       closeMenu()
       if (!source) return
-      // 按片段类型落到对应轨道（文字→文字轨，音频→音频轨，其余→视频轨），找不到再回原轨。
-      var wanted = source.kind === 'text' ? 'text' : source.kind === 'audio' ? 'audio' : 'video'
-      var track = state.document.tracks.find(function (item) { return item.kind === wanted })
-        || state.document.tracks.find(function (item) { return item.id === source.trackId })
-      if (!track) return
+      // 按片段类型落到对应轨道（文字→文字轨，音频→音频轨，其余→视频轨）；没有同类轨道时新建一条，绝不回退到类型不匹配的轨道。
+      var wanted = Core.trackKindForClipKind(source.kind)
       try {
-        var start = state.document.playheadUs
+        var doc = state.document
+        var track = doc.tracks.find(function (item) { return item.kind === wanted })
+        if (!track) {
+          doc = Core.addTrack(doc, wanted)
+          track = doc.tracks[doc.tracks.length - 1]
+        }
+        var start = doc.playheadUs
         // 从播放头开始找第一个不重叠的位置。
-        for (var attempt = 0; attempt < 50 && Core.overlapping(state.document, track.id, start, source.durationUs).length > 0; attempt += 1) {
+        for (var attempt = 0; attempt < 50 && Core.overlapping(doc, track.id, start, source.durationUs).length > 0; attempt += 1) {
           start += source.durationUs
         }
-        apply(Core.addClip(state.document, {
+        apply(Core.addClip(doc, {
           trackId: track.id, name: source.name + ' 副本', path: source.path, kind: source.kind,
           startUs: start, durationUs: source.durationUs, trimStartUs: source.trimStartUs,
           speed: source.speed, volume: source.volume, text: source.text
@@ -2346,6 +2652,10 @@
     })
     state.document = Object.assign({}, state.document, { tracks: tracks })
     render()
+    // 隐藏 / 静音切换后立即同步预览：播放中下一帧按新轨道设置重同步（停掉被静音/隐藏的音频），
+    // 暂停时刷新预览 DOM 并停掉残留媒体。
+    if (state.playing) syncPreviewPlayback()
+    else seekPreviewToPlayhead()
   }
 
   function onClick(event) {
@@ -2748,6 +3058,12 @@
       // 只刷新时间线与时间码，不重建整页（拖动更顺滑、不打断预览和滚动位置）。
       state.renderScope = 'grid'
       render()
+      // 暂停时拖动播放头：同步预览画面并停掉所有媒体（拖动过程中不能有残留声音）。
+      if (!state.playing) {
+        seekPreviewToPlayhead()
+      } else {
+        syncPreviewPlayback()
+      }
       return
     }
     if (drag.mode === 'preview-move' || drag.mode === 'preview-scale') {
@@ -2798,6 +3114,11 @@
           drag.appliedDelta = start - drag.origin.startUs
         } else {
           var targetTrack = trackIdAt(event) || drag.originTrack
+          var targetTrackInfo = state.document.tracks.find(function (item) { return item.id === targetTrack })
+          // 指针停在类型不匹配的轨道上（如把视频片段拖到音频轨）：拒绝本次移动并提示，不把视频塞进音频轨。
+          if (targetTrackInfo && !clipKindFitsTrack(drag.origin.kind, targetTrackInfo.kind)) {
+            Core.assertClipFitsTrack(drag.origin.kind, targetTrackInfo.kind, targetTrackInfo.name)
+          }
           state.document = Core.moveClip(state.document, drag.id, targetTrack, start)
         }
         var moved = state.document.clips.find(function (item) { return item.id === drag.id })
@@ -2850,6 +3171,11 @@
         .catch(function (error) { state.error = error.message; render() })
     }
     render()
+    // 播放头拖动松手：按当前播放头同步预览（暂停时同时停掉所有媒体，避免残留声音）。
+    if (!wasDrag) {
+      if (state.playing) syncPreviewPlayback()
+      else seekPreviewToPlayhead()
+    }
   }
 
   /** 点击其它位置时收起右键菜单。 */
@@ -2911,11 +3237,10 @@
     }
   }
 
-  /** 片段类型 vs 轨道类型：audio 素材只进音频轨，video / image 素材只进视频轨，text 只进文字轨。 */
+  /** 片段类型 vs 轨道类型：音频片段只进音频轨，视频 / 图片片段只进视频轨，文字片段只进文字轨。 */
   function clipKindFitsTrack(kind, trackKind) {
-    if (!trackKind || trackKind === 'text') return false
-    if (kind === 'audio') return trackKind === 'audio'
-    return trackKind === 'video'
+    if (!trackKind) return false
+    return Core.trackKindForClipKind(kind) === trackKind
   }
 
   function onDragOver(event) {
@@ -3241,6 +3566,9 @@
       })
     })
     render()
+    // 与轨道头静音按钮一致：立即把静音结果同步到预览播放。
+    if (state.playing) syncPreviewPlayback()
+    else seekPreviewToPlayhead()
   }
 
   DP.registerView({
@@ -3267,6 +3595,9 @@
       root.addEventListener('dblclick', onDoubleClick)
       root.addEventListener('dblclick', onTimelineDoubleClick)
       root.addEventListener('pointerdown', onCloseMenu)
+      // 媒体元数据事件不冒泡，用捕获阶段在视图根节点统一监听，拿到素材真实宽高。
+      root.addEventListener('loadedmetadata', captureMediaSize, true)
+      root.addEventListener('load', captureMediaSize, true)
       window.addEventListener('keydown', onKeyDown)
       loadLibrary()
     },
@@ -3292,11 +3623,13 @@
       root.removeEventListener('dblclick', onDoubleClick)
       root.removeEventListener('dblclick', onTimelineDoubleClick)
       root.removeEventListener('pointerdown', onCloseMenu)
+      root.removeEventListener('loadedmetadata', captureMediaSize, true)
+      root.removeEventListener('load', captureMediaSize, true)
       window.removeEventListener('keydown', onKeyDown)
       // 整页重绘也会先 unmount 再 mount：只有真正离开剪辑界面（切到首页/模板/设置等）才停止播放，
       // 否则 DP.setMessage / DP.refresh / 素材库加载等直接调用 DP.render() 的整页重绘会打断播放。
       var jyNav = DP.state && DP.state.automation ? DP.state.automation.jy : null
-      var stillInEditor = Boolean(DP.state) && DP.state.view === 'vectcut-ai' && (!jyNav || jyNav.nav === 'editor')
+      var stillInEditor = Boolean(DP.state) && DP.state.view === 'aipddcut-ai' && (!jyNav || jyNav.nav === 'editor')
       if (!stillInEditor) stopPlayback()
     },
     render: renderEditor,
@@ -3612,6 +3945,8 @@
         'editor.clearInOut': '清除入出点',
         'editor.menuReverse': '倒放',
         'editor.menuFreeze': '定格帧',
+        'editor.menuSeparateAudio': '分离音频',
+        'editor.menuVocalSeparate': '人声分离',
         'editor.menuCloseGap': '关闭此处空隙',
         'editor.menuCloseAllGaps': '关闭全部空隙',
         'editor.menuEvenLevels': '均衡音频电平',
@@ -3620,6 +3955,15 @@
         'editor.gapNone': '此处没有可关闭的空隙',
         'editor.levelsEven': '各片段音量已经一致',
         'editor.needSelectClip': '先在时间线上选中一个片段',
+        'editor.separateNeedVideo': '请先在时间线上选中一个带素材路径的视频片段',
+        'editor.separating': '正在分离音频，请稍候…',
+        'editor.vocalSeparating': '正在进行人声分离，请稍候…',
+        'editor.separateBusy': '正在处理，请等待当前分离完成',
+        'editor.separateNeedProject': '当前工程尚未保存，无法分离音频',
+        'editor.separateEmpty': '没有生成任何音频文件，请检查视频是否带声音',
+        'editor.separateAudioDone': '已分离音频：{names}',
+        'editor.vocalSeparateDone': '已完成人声分离：{names}',
+        'editor.vocalApproxNote': '人声分离采用中置声道提取近似（人声居中、伴奏偏两侧的立体声素材效果更好）',
       },
       en: {
         'editor.menuTitle': 'Video editor',
@@ -3930,6 +4274,8 @@
         'editor.clearInOut': 'Clear in/out',
         'editor.menuReverse': 'Reverse',
         'editor.menuFreeze': 'Freeze frame',
+        'editor.menuSeparateAudio': 'Detach audio',
+        'editor.menuVocalSeparate': 'Separate vocals',
         'editor.menuCloseGap': 'Close gap here',
         'editor.menuCloseAllGaps': 'Close all gaps',
         'editor.menuEvenLevels': 'Even out audio levels',
@@ -3938,6 +4284,15 @@
         'editor.gapNone': 'No gap to close here',
         'editor.levelsEven': 'All clip volumes are already equal',
         'editor.needSelectClip': 'Select a clip on the timeline first',
+        'editor.separateNeedVideo': 'Select a video clip with a media path on the timeline first',
+        'editor.separating': 'Separating audio, please wait…',
+        'editor.vocalSeparating': 'Separating vocals, please wait…',
+        'editor.separateBusy': 'Please wait for the current separation to finish',
+        'editor.separateNeedProject': 'The project is not saved yet; cannot separate audio',
+        'editor.separateEmpty': 'No audio file was generated; check that the video has sound',
+        'editor.separateAudioDone': 'Audio separated: {names}',
+        'editor.vocalSeparateDone': 'Vocals separated: {names}',
+        'editor.vocalApproxNote': 'Vocal separation uses a center-channel extraction approximation (best on stereo audio with centered vocals)',
       },
     },
   })

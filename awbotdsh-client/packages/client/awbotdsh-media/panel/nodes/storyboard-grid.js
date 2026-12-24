@@ -834,7 +834,8 @@
       projectId: project.id,
       relative: file.relative,
       name: file.name,
-      kind: 'uploads'
+      kind: 'uploads',
+      allowLocal: true
     }).then(function (data) {
       append(data && data.url ? data.url : preview)
     }).catch(function () {

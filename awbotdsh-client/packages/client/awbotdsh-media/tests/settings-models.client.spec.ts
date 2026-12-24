@@ -183,7 +183,7 @@ describe('设置 → 分区与模型分类', () => {
     expect(root.querySelectorAll('.settings-body > .panel').length).toBe(1)
     expect(root.querySelector('#set-appearance')).not.toBeNull()
     // AI 剪映自动化、目录与同步都并入创作页。
-    expect(root.querySelector('#set-vectcut-dir')).not.toBeNull()
+    expect(root.querySelector('#set-aipddcut-dir')).not.toBeNull()
     expect(root.querySelector('#set-workspace')).not.toBeNull()
     expect(root.querySelector('#set-sync-project')).not.toBeNull()
     // 独立网关 / MediaKit / TOS 分区与入口都不再存在。
@@ -196,7 +196,7 @@ describe('设置 → 分区与模型分类', () => {
     const { dp } = boot({ mediaModels: CATALOG })
     const production = sectionOf(dp, 'production')
     expect(production.querySelector('h2')?.textContent).toBe('影视生产设置')
-    expect(production.querySelector('#set-vectcut-dir')).not.toBeNull()
+    expect(production.querySelector('#set-aipddcut-dir')).not.toBeNull()
     expect(production.querySelector('#set-workspace')).not.toBeNull()
     for (const id of ['set-sync-project', 'set-sync-local', 'set-sync-cloud']) {
       expect(production.querySelector(`#${id}`), id).not.toBeNull()
@@ -319,7 +319,7 @@ describe('设置 → 分区与模型分类', () => {
     // directory 归到创作页，剪辑草稿目录与工作区字段一起出现。
     const directory = sectionOf(dp, 'directory')
     expect(directory.querySelector('#set-workspace')).not.toBeNull()
-    expect(directory.querySelector('#set-vectcut-dir')).not.toBeNull()
+    expect(directory.querySelector('#set-aipddcut-dir')).not.toBeNull()
     expect(directory.querySelector('#set-appearance')).not.toBeNull()
   })
 

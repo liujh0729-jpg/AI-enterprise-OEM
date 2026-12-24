@@ -174,7 +174,7 @@ function connectFrame(
       return
     }
     // 面板请求把一段提示词交给 AI Agent（例如点击模板的「使用」）：
-    // 在左侧对话的新会话里预填提示词；模型会按提示词调用 aipdd_vectcut / drama_* 等 MCP 工具。
+    // 在左侧对话的新会话里预填提示词；模型会按提示词调用 aipddcut / drama_* 等 MCP 工具。
     if ((event.data as { type?: unknown } | null)?.type === 'awbotdsh-media:ai-prompt') {
       const prompt = (event.data as { prompt?: unknown }).prompt
       if (typeof prompt === 'string' && prompt.trim() !== '') {
@@ -452,7 +452,7 @@ export function apply(ctx: Context): void {
     })
     const pageList = [
       connectedFramePage('media-canvas', '/drama?view=projects&aiSurface=side', 'page.canvas'),
-      connectedFramePage('media-vectcut', '/drama?view=vectcut-ai&aiSurface=side', 'page.auto'),
+      connectedFramePage('media-aipddcut', '/drama?view=aipddcut-ai&aiSurface=side', 'page.auto'),
       connectedFramePage('media-pro3d', '/drama?view=pro3d&aiSurface=side', 'page.pro3d'),
       connectedFramePage('media-settings', '/drama?view=settings&aiSurface=side', 'settings.title'),
       // 宿主原生模式（React 组件）：直接登记为右栏页面。

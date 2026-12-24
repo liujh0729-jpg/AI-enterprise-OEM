@@ -75,9 +75,9 @@ export async function verifyAssetToken(token: string): Promise<AssetLinkToken> {
   return { projectId, relative, expiresAt }
 }
 
-/** 本地直连需要本机对外公开的基址；相对地址只在本浏览器内可读，外部模型无法访问。 */
+/** 本地直连缺少可用公开地址时的统一可操作提示：配置 OSS 或启动云端数字资产管理。 */
 export const LOCAL_PUBLIC_URL_REQUIRED =
-  '本地直连缺少可用的公开地址：外部模型无法访问相对地址。请在「设置 → 创作 → 数字资产」填写本机可被外部访问的 IPv6/域名（如 http://[240e::1]:3080），或启用 AWBotDSH 数字资产管理'
+  '本地直连缺少可用的公开地址：请在「设置 → 创作 → 数字资产」配置 OSS 或启动云端数字资产管理'
 
 /** 公开地址格式错误：只接受 http/https、带主机、无查询/片段/凭据的地址。 */
 export const ASSET_PUBLIC_URL_INVALID =

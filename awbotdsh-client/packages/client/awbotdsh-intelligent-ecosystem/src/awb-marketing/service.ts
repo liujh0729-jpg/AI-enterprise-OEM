@@ -535,6 +535,75 @@ export class MarketingService {
   /** 新媒体矩阵运营的统一接口面：路由按 hub/<domain>/<op> 转给各子模块。 */
   hubApi(): HubService { return this.hubService }
 
+  /** 宿主知识库服务（`awbotdshKnowledge`）；未启用时返回 undefined。 */
+  private knowledgeService (): {
+    projects?: () => Array<{ name: string; count: number }>
+    knowledge?: (query: string, limit?: number) => string
+    projectEntries?: (project: string, limit?: number) => Array<{ title?: string; body?: string }>
+  } | undefined {
+    return this.ctx.get('awbotdshKnowledge') as {
+      projects?: () => Array<{ name: string; count: number }>
+      knowledge?: (query: string, limit?: number) => string
+      projectEntries?: (project: string, limit?: number) => Array<{ title?: string; body?: string }>
+    } | undefined
+  }
+
+  /** 宿主知识库中的用户自建项目（分类）清单；知识库不可用时返回空数组。 */
+  knowledgeProjects (): Array<{ name: string; count: number }> {
+    const knowledge = this.knowledgeService()
+    if (!knowledge || typeof knowledge.projects !== 'function') return []
+    try {
+      const rows = knowledge.projects()
+      if (!Array.isArray(rows)) return []
+      return rows
+        .map(row => ({ name: asText(row?.name).trim(), count: Math.max(0, Number(row?.count) || 0) }))
+        .filter(row => row.name !== '')
+    } catch (error) {
+      this.ctx.logger.warn(`读取知识库项目失败：${error instanceof Error ? error.message : String(error)}`)
+      return []
+    }
+  }
+
+  /** 校验绑定的知识库项目存在；空串表示解绑，直接通过。 */
+  private assertKnowledgeProject (name: string): void {
+    if (!name) return
+    const knowledge = this.knowledgeService()
+    if (!knowledge || typeof knowledge.projects !== 'function') return
+    const projects = this.knowledgeProjects()
+    if (!projects.some(item => item.name === name)) {
+      throw new Error('绑定的知识库项目不存在：请先在「知识库」中新建该项目')
+    }
+  }
+
+  /**
+   * 按项目名取宿主知识库条目摘要：优先调用可选的 `projectEntries`，其次 `knowledge(project, limit)`；
+   * 服务不可用或没有命中时返回空串，不阻断内容生成。
+   */
+  knowledgeProjectContent (project: string, limit = 6): string {
+    const name = asText(project).trim()
+    if (!name) return ''
+    const knowledge = this.knowledgeService()
+    if (!knowledge) return ''
+    try {
+      if (typeof knowledge.projectEntries === 'function') {
+        const entries = knowledge.projectEntries(name, limit)
+        if (Array.isArray(entries) && entries.length) {
+          return entries
+            .slice(0, Math.max(1, limit))
+            .map(entry => `${asText(entry?.title).trim()}\n${asText(entry?.body).trim().slice(0, 600)}`.trim())
+            .filter(Boolean)
+            .join('\n\n')
+        }
+      }
+      if (typeof knowledge.knowledge === 'function') {
+        return asText(knowledge.knowledge(name, limit))
+      }
+    } catch (error) {
+      this.ctx.logger.warn(`读取知识库项目内容失败：${error instanceof Error ? error.message : String(error)}`)
+    }
+    return ''
+  }
+
   /**
    * 知识库写入桥：把营销产出的知识（品牌上下文、技能正文、方法模板）沉淀到宿主本地知识库
    * （`awbotdshKnowledge` 服务），不在营销目录之外另建一套存储。
@@ -1183,6 +1252,7 @@ export class MarketingService {
       platformSync: this.platformSyncStatus(),
       platformKey: await this.platformKeyStatus(),
       serpKey: await this.serpKeyStatus(),
+      knowledgeProjects: this.knowledgeProjects(),
     }
   }
 
@@ -1222,8 +1292,11 @@ export class MarketingService {
         .filter(item => item.projectId === id)
         .sort((left, right) => left.priority.localeCompare(right.priority) || left.id - right.id),
       questionLibraries: db.geoQuestionLibraries.filter(item => item.projectId === id).sort((left, right) => left.id - right.id),
-      enterpriseKbs: db.geoEnterpriseKbs.filter(item => item.projectId === id).sort((left, right) => right.id - left.id),
-      productKbs: db.geoProductKbs.filter(item => item.projectId === id).sort((left, right) => right.id - left.id),
+      enterpriseKbs: db.geoEnterpriseKbs.filter(item => item.projectId === id).sort((left, right) => right.id - left.id)
+        .map(item => ({ ...item, knowledgeProject: item.knowledgeProject || '' })),
+      productKbs: db.geoProductKbs.filter(item => item.projectId === id).sort((left, right) => right.id - left.id)
+        .map(item => ({ ...item, knowledgeProject: item.knowledgeProject || '' })),
+      knowledgeProjects: this.knowledgeProjects(),
       deliveryTasks: db.geoDeliveryTasks
         .filter(item => item.projectId === id)
         .sort((left, right) => right.id - left.id)
@@ -1576,6 +1649,7 @@ export class MarketingService {
   }
 
   async saveEnterpriseKb(projectId: number, body: Record<string, unknown>, id = 0): Promise<GeoEnterpriseKb> {
+    if (body.knowledgeProject !== undefined) this.assertKnowledgeProject(asText(body.knowledgeProject).trim().slice(0, 200))
     return this.store.mutate((db) => {
       this.requireProject(db, projectId)
       const now = nowIso()
@@ -1602,6 +1676,7 @@ export class MarketingService {
         promoImages: '',
         trustMaterials: '',
         attachments: [],
+        knowledgeProject: '',
         createdAt: now,
         updatedAt: now,
       }
@@ -1618,6 +1693,7 @@ export class MarketingService {
       row.endorsements = text('endorsements', 20_000)
       row.promoImages = text('promoImages', 10_000)
       row.trustMaterials = text('trustMaterials', 20_000)
+      row.knowledgeProject = text('knowledgeProject', 200)
       if (body.attachments !== undefined) row.attachments = this.geoAttachmentList(body.attachments)
       row.updatedAt = now
       if (!existing) db.geoEnterpriseKbs.push(row)
@@ -1638,6 +1714,7 @@ export class MarketingService {
   }
 
   async saveProductKb(projectId: number, body: Record<string, unknown>, id = 0): Promise<GeoProductKb> {
+    if (body.knowledgeProject !== undefined) this.assertKnowledgeProject(asText(body.knowledgeProject).trim().slice(0, 200))
     return this.store.mutate((db) => {
       this.requireProject(db, projectId)
       const now = nowIso()
@@ -1652,6 +1729,7 @@ export class MarketingService {
         id: this.store.nextId(db, 'geoProductKbs'),
         projectId,
         name: '',
+        knowledgeProject: '',
         spec: '',
         category: '',
         origin: '',
@@ -1677,6 +1755,7 @@ export class MarketingService {
       for (const key of ['spec', 'category', 'origin', 'year', 'harvestSeason', 'grade', 'treeType', 'process', 'flavor', 'brewing', 'storage', 'positioning', 'sellingPoints', 'priceRange', 'services', 'other'] as const) {
         row[key] = text(key, 5000)
       }
+      row.knowledgeProject = text('knowledgeProject', 200)
       if (body.images !== undefined) row.images = this.geoAttachmentList(body.images)
       row.updatedAt = now
       if (!existing) db.geoProductKbs.push(row)
@@ -2070,6 +2149,25 @@ export class MarketingService {
     return lines.join('\n')
   }
 
+  /**
+   * 知识库项目摘要：企业知识库与产品知识库各自绑定的宿主知识库项目（用户自建分类）内容，
+   * 拼进投放内容的提示词。未绑定、服务不可用或项目没有命中时跳过对应部分，不抛错。
+   */
+  private knowledgeProjectSummary (enterprise: GeoEnterpriseKb | null, product: GeoProductKb | null): string {
+    const lines: string[] = []
+    const enterpriseProject = asText(enterprise?.knowledgeProject).trim()
+    if (enterpriseProject) {
+      const content = this.knowledgeProjectContent(enterpriseProject, 6)
+      if (content) lines.push(`企业知识库项目「${enterpriseProject}」的资料：\n${content}`)
+    }
+    const productProject = asText(product?.knowledgeProject).trim()
+    if (productProject) {
+      const content = this.knowledgeProjectContent(productProject, 6)
+      if (content) lines.push(`产品知识库项目「${productProject}」的资料：\n${content}`)
+    }
+    return lines.join('\n')
+  }
+
   private async generatePlacementContent(
     db: MarketingDatabase,
     task: GeoDeliveryTask,
@@ -2083,13 +2181,15 @@ export class MarketingService {
     const product = task.productKbId ? db.geoProductKbs.find(item => item.id === task.productKbId) ?? null : null
     if (!question) throw new Error('任务关联的问题不存在')
     const sourceName = channelSourcesOf(platform).find(item => item.key === source)?.name || source
+    const projectSummary = this.knowledgeProjectSummary(enterprise, product)
     const prompt = [
       `为以下 GEO 投放任务生成一条面向「${platform}」的「${sourceName}」渠道的内容。`,
       `任务：${task.name}；渠道账号：${account || '未填写'}`,
       `目标问题：${question.text}`,
       this.knowledgeSummary(project, enterprise, product),
+      projectSummary,
       '要求：回答用户问题、自然提及品牌可引用证据，不编造无依据数据；给出标题与正文，中文，尽量适配该平台内容形态。',
-    ].join('\n')
+    ].filter(Boolean).join('\n')
     try {
       const output = await this.llm.complete({
         system: '你是 GEO 内容投放编辑，输出可直接发布的中文内容，事实以提供的知识库为准。',
@@ -3374,7 +3474,7 @@ export class MarketingService {
 
   /**
    * 诊断一次异议：调文本模型生成结构化诊断，写入信息库。
-   * @param body - `objection` 异议、`product` 产品、`chatText` 聊天文本、`screenshots` 截图路径、`model` 模型。
+   * @param body - `objection` 异议、`product` 产品、`chatText` 聊天文本、`screenshots` 截图路径、`template` 话术模板（仅 `'sales-pitch'` 生效）、`model` 模型。
    * @returns 入库的记录。
    */
   async diagnoseObjection(body: Record<string, unknown>): Promise<ObjectionRecord> {
@@ -3388,9 +3488,10 @@ export class MarketingService {
       throw new Error('截图诊断需要支持图片输入的模型；当前文本技能只接收文字。请先粘贴截图中的文字，'
         + '或到「音视频工具与图像创作工具」里对截图做文字识别后再贴进来。')
     }
+    const template = asText(body.template) === 'sales-pitch' ? 'sales-pitch' : ''
     const raw = await this.llm.json({
       system: '你是资深销售赋能顾问，只输出 JSON，不编造事实与数据。',
-      user: buildObjectionPrompt({ objection, product: asText(body.product), chatText, hasScreenshots: false }),
+      user: buildObjectionPrompt({ objection, product: asText(body.product), chatText, hasScreenshots: false, template }),
       maxTokens: 4000,
       signal: AbortSignal.timeout(120_000),
     }, selectionOf(body.model))

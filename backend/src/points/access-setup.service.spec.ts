@@ -11,9 +11,16 @@ function harness(
   rechargeCount: number,
   modelConfigured: boolean,
   enabled = true,
+  channelPolicy?: string,
 ) {
   const prisma = stub<PrismaService>({
     rechargeOrder: { count: async () => rechargeCount },
+    systemSetting: {
+      findUnique: async () =>
+        channelPolicy === undefined
+          ? null
+          : { key: 'content_channel_policy', value: channelPolicy },
+    },
   });
   const settings = stub<ContentModelSettingService>({
     settings: async () => ({
@@ -55,7 +62,7 @@ function harness(
 const user = new CurrentUser('1', 'demo', 'user');
 
 describe('AccessSetupService', () => {
-  it('普通用户完成真实充值后放行', async () => {
+  it('普通用户完成真实充值后状态记录为已充值', async () => {
     const status = await harness(1, false).status(user, '', 'USER');
     expect(status).toMatchObject({
       rechargeCompleted: true,
@@ -65,17 +72,26 @@ describe('AccessSetupService', () => {
     });
   });
 
-  it('平台管理员不能仅靠充值完成初始化', async () => {
-    const status = await harness(1, false).status(user, '', 'ADMIN');
+  it('不再把积分或模型配置作为强校验：未充值的平台管理员也直接放行', async () => {
+    const status = await harness(0, false).status(user, '', 'ADMIN');
     expect(status).toMatchObject({
-      rechargeCompleted: true,
+      rechargeCompleted: false,
       modelConfigured: false,
-      completed: false,
+      completed: true,
       requiredMode: 'MODEL_ONLY',
     });
   });
 
-  it('可用文本模型配置可以完成平台管理员初始化', async () => {
+  it('未充值的普通用户也直接放行，状态仍如实返回未准备', async () => {
+    const status = await harness(0, false).status(user, '', 'USER');
+    expect(status).toMatchObject({
+      rechargeCompleted: false,
+      modelConfigured: false,
+      completed: true,
+    });
+  });
+
+  it('可用文本模型配置仍如实标记 modelConfigured', async () => {
     const status = await harness(0, true).status(user, '', 'ADMIN');
     expect(status).toMatchObject({
       rechargeCompleted: false,
@@ -84,12 +100,33 @@ describe('AccessSetupService', () => {
     });
   });
 
-  it('AIPDD 关闭时首次使用门控不阻断本地工作台', async () => {
+  it('AIPDD 关闭时状态仍保持可进入', async () => {
     const status = await harness(0, false, false).status(user, '', 'USER');
     expect(status).toMatchObject({
       rechargeCompleted: false,
       modelConfigured: false,
       completed: true,
     });
+  });
+
+  it('能力接口透出 allowUserModelConfig，默认为 true，关闭时为 false', async () => {
+    const service = harness(0, false, true);
+    const open = await service.capabilities(user);
+    expect(open.allowUserModelConfig).toBe(true);
+
+    const closed = harness(
+      0,
+      false,
+      true,
+      JSON.stringify({
+        allowCustom: true,
+        presetTypes: {},
+        disabledProviders: [],
+        platformComputeOnly: false,
+        allowUserModelConfig: false,
+      }),
+    );
+    const off = await closed.capabilities(user);
+    expect(off.allowUserModelConfig).toBe(false);
   });
 });

@@ -135,13 +135,15 @@ export const CONTENT_PRESET_DEFAULT_MEDIA_TYPES: Record<
  * presetTypes 是预设 → 模型类型的兜底映射，只影响上游没有声明类型的模型；
  * disabledProviders 是平台管理员关闭的算力渠道（默认空＝全部支持）：被关闭的渠道
  * 用户不能新增、也选不到；AIPDD 被关闭只影响算力，不影响业务服务的 API Key 链路；
- * platformComputeOnly 开启后，绑定本平台的 AWBotDSH 客户端只能使用本平台模型广场的算力。
+ * platformComputeOnly 开启后，绑定本平台的 AWBotDSH 客户端只能使用本平台模型广场的算力；
+ * allowUserModelConfig 关闭后，用户不能在「模型设置」里自行配置模型渠道/默认模型（使用平台默认模型）。
  */
 export const contentChannelPolicySchema = z.object({
   allowCustom: z.boolean(),
   presetTypes: z.record(z.string(), z.enum(CONTENT_MEDIA_TYPES)),
   disabledProviders: z.array(z.enum(CONTENT_CHANNEL_PROVIDERS)),
   platformComputeOnly: z.boolean(),
+  allowUserModelConfig: z.boolean().default(true),
 });
 export type ContentChannelPolicy = z.infer<typeof contentChannelPolicySchema>;
 

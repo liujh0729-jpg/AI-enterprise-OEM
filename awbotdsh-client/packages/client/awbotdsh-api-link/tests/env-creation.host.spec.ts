@@ -43,8 +43,8 @@ describe('environment monitor creation extensions', () => {
       ipv6: async () => null as never,
     })
     const byId = new Map(report.items.map(item => [item.id, item]))
-    expect(byId.get('vectcut-editor-app')).toMatchObject({ group: 'vectcut', status: 'unsupported', required: false })
-    expect(byId.get('vectcut-editor-app')?.hint?.zh).toContain('Linux')
+    expect(byId.get('aipddcut-editor-app')).toMatchObject({ group: 'aipddcut', status: 'unsupported', required: false })
+    expect(byId.get('aipddcut-editor-app')?.hint?.zh).toContain('Linux')
     expect(byId.get('blender')).toMatchObject({ group: 'render', status: 'missing', required: false })
     expect(byId.get('blender')?.downloadUrl).toBe('https://www.blender.org/download/')
     expect(byId.get('comfyui')).toMatchObject({ group: 'render', status: 'missing' })
@@ -76,8 +76,8 @@ describe('environment monitor creation extensions', () => {
       ipv6: async () => null as never,
     })
     const byId = new Map(report.items.map(item => [item.id, item]))
-    expect(byId.get('vectcut-editor-app')).toMatchObject({ status: 'ok' })
-    expect(byId.get('vectcut-editor-app')?.path).toBe(jianying)
+    expect(byId.get('aipddcut-editor-app')).toMatchObject({ status: 'ok' })
+    expect(byId.get('aipddcut-editor-app')?.path).toBe(jianying)
     expect(byId.get('blender')).toMatchObject({ status: 'ok', version: '4.2.1' })
     expect(byId.get('blender')?.path).toBe(blender)
   })
@@ -99,7 +99,7 @@ describe('environment monitor creation extensions', () => {
       ipv6: async () => null as never,
     })
     const byId = new Map(report.items.map(item => [item.id, item]))
-    expect(byId.get('vectcut-editor-app')).toMatchObject({ status: 'ok', path: custom })
+    expect(byId.get('aipddcut-editor-app')).toMatchObject({ status: 'ok', path: custom })
     // 可执行文件在，但读不到版本：给出 warn 而不是假装正常或报缺失。
     expect(byId.get('blender')).toMatchObject({ status: 'warn', path: customBlender })
   })

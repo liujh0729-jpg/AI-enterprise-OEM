@@ -25,7 +25,7 @@ describe('账号策略', () => {
   it('赛道剧本齐全，出片方式只用自己的底层', () => {
     expect(Object.keys(TRACK_PLAYBOOKS)).toEqual(['sales', 'knowledge', 'drama', 'opinion'])
     for (const playbook of Object.values(TRACK_PLAYBOOKS)) {
-      expect(['render', 'ffmpeg', 'vectcut', 'aipdd-video']).toContain(playbook.channel)
+      expect(['render', 'ffmpeg', 'aipddcut', 'aipdd-video']).toContain(playbook.channel)
     }
   })
 
@@ -33,7 +33,7 @@ describe('账号策略', () => {
     expect(recommendChannel({ talkingHead: true, motionGraphics: true, staticWithVoice: false, batch: false }).channel).toBe('aipdd-video')
     expect(recommendChannel({ talkingHead: false, motionGraphics: true, staticWithVoice: false, batch: false }).channel).toBe('render')
     expect(recommendChannel({ talkingHead: false, motionGraphics: false, staticWithVoice: true, batch: false }).channel).toBe('ffmpeg')
-    expect(recommendChannel({ talkingHead: false, motionGraphics: false, staticWithVoice: false, batch: true }).channel).toBe('vectcut')
+    expect(recommendChannel({ talkingHead: false, motionGraphics: false, staticWithVoice: false, batch: true }).channel).toBe('aipddcut')
   })
 
   it('最小化定位用安全默认值', () => {

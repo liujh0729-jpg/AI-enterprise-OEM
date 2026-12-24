@@ -36,7 +36,7 @@ type JobRow = {
 
 jest.mock('./media-download', () => ({
   downloadMediaBytes: jest.fn(),
-  MEDIA_DOWNLOAD_MAX_BYTES: 100 * 1024 * 1024,
+  MEDIA_DOWNLOAD_MAX_BYTES: 1024 * 1024 * 1024,
 }));
 
 const download = jest.mocked(downloadMediaBytes);
@@ -475,7 +475,7 @@ describe('ContentJobService 产物下载', () => {
     });
     expect(context.mocks.download).toHaveBeenCalledWith(
       upstreamUrl,
-      100 * 1024 * 1024,
+      1024 * 1024 * 1024,
     );
   });
 

@@ -13,7 +13,7 @@ import { suggestAutoLevels, suggestAutoWhiteBalance } from './auto-tone.js'
 import { largestContour, magicWandMask, traceMaskContours } from './magic-wand.js'
 import { simplifyPath } from './selection-path.js'
 import {
-  describeAiModel, fetchHostModelCatalog, fetchImageModelDefaults, fetchImageModels, mediaUrlOf,
+  aiModelValueProblem, describeAiModel, fetchHostModelCatalog, fetchImageModelDefaults, fetchImageModels, mediaUrlOf,
   NO_MODEL_DEFAULTS, resolveImageModel, resultImages, submitAiTask, uploadCanvas, waitAiTask,
   type HostModelCatalog, type ImageModelCatalog, type ImageModelDefaults, type UploadedFile,
 } from './ai.js'
@@ -32,7 +32,7 @@ import { cloudAssetAvailability, publishAiResult, type CloudAssetAvailability } 
 import { assistToolPrompt } from '../api/tools.js'
 import {
   aiOperationReadiness, aiRegionBox, aiRegionRect, aiRequestSize, aiSelectionMask, aiToolRule,
-  draftAiOperation, fitInto, planAiApply, replaceLayer, selectionRect,
+  draftAiOperation, fitInto, planAiApply, preferredAiChoice, replaceLayer, selectionRect,
   type AiBlockerCode, type AiCandidate, type AiCandidateChoice, type AiOperationDraft,
   type AiTargetPlacement, type AiTargetRegion, type AiTargetSource,
 } from './ai-operation.js'
@@ -99,6 +99,19 @@ interface Props {
   onBack: () => void
   /** 「AI Agent」按钮注入：放在页头动作组之后。 */
   aiAgent?: AiAgentToggleInjected
+}
+
+/** Where the AI call failed, so the error card can name the failing step. */
+type AiErrorStage = 'compose' | 'upload' | 'model' | 'submit' | 'wait' | 'load' | 'unknown'
+
+/** Everything the panel shows about one failed AI run. */
+interface AiErrorInfo {
+  readonly stage: AiErrorStage
+  readonly tool: AiImageToolId
+  readonly label: string
+  readonly model: string
+  readonly taskId: string
+  readonly message: string
 }
 
 /** One queued or last-run AI image tool action. */
@@ -272,7 +285,8 @@ function loadAiPrefs(): { settings: AiToolSettings; model: string; open: boolean
     }
     return {
       settings,
-      model: typeof prefs.model === 'string' ? prefs.model : '',
+      // 旧值若像 API Key 就直接丢弃：它不是合法模型 id，留着只会让每次调用卡到超时。
+      model: typeof prefs.model === 'string' && aiModelValueProblem(prefs.model) === null ? prefs.model : '',
       open: typeof prefs.open === 'boolean' ? prefs.open : true,
       // 只认目录里仍存在的工具：旧版本保存的 id 可能已被移除。
       tool: AI_IMAGE_TOOLS.some(item => item.id === prefs.tool) ? prefs.tool as AiImageToolId : 'image-edit',
@@ -913,7 +927,17 @@ export function ImageEditor({ locale, onBack, aiAgent }: Props) {
   useEffect(() => { saveAiPrefs(aiSettings, aiModel, aiToolsOpen, aiTool) }, [aiSettings, aiModel, aiToolsOpen, aiTool])
   const [aiBusy, setAiBusy] = useState(false)
   const [aiStatus, setAiStatus] = useState('')
+  // 本次运行已提交的任务 id 与开始时间：忙碌提示里显示「等了多久、哪个任务」。
+  const [aiActiveTaskId, setAiActiveTaskId] = useState('')
+  const [aiStartedAt, setAiStartedAt] = useState<number | null>(null)
+  const [aiNow, setAiNow] = useState(() => Date.now())
   const [aiCancelled, setAiCancelled] = useState(false)
+  // 运行期间每秒刷新一次已等待时长；不在忙碌时不起定时器。
+  useEffect(() => {
+    if (!aiBusy) return
+    const timer = setInterval(() => { setAiNow(Date.now()) }, 1000)
+    return () => { clearInterval(timer) }
+  }, [aiBusy])
   const [projectOptions, setProjectOptions] = useState<ProjectOption[]>([])
   const [projectListError, setProjectListError] = useState('')
   const [assetProjectId, setAssetProjectId] = useState('')
@@ -1014,6 +1038,8 @@ export function ImageEditor({ locale, onBack, aiAgent }: Props) {
   const [assetImagesError, setAssetImagesError] = useState('')
   const [hostCatalog, setHostCatalog] = useState<HostModelCatalog | null>(null)
   const [aiError, setAiError] = useState('')
+  // 错误现场：出错阶段、工具、模型、任务 id 与原始错误文本，用于卡片里定位「哪里出错」。
+  const [aiErrorInfo, setAiErrorInfo] = useState<AiErrorInfo | null>(null)
   const [aiLast, setAiLast] = useState<AiRequest | null>(null)
 
   const stageRef = useRef<HTMLDivElement>(null)
@@ -4238,6 +4264,16 @@ export function ImageEditor({ locale, onBack, aiAgent }: Props) {
     if (code === 'no-prompt') return L('请填写 AI 提示词', 'Enter an AI prompt')
     return L('请先在 设置 → 模型 选择默认图像模型', 'Choose a default image model in Settings → Models first')
   }
+  /** Human label for the step where the AI call failed. */
+  const aiErrorStageLabel = (stage: AiErrorStage | undefined): string => {
+    if (stage === 'compose') return L('合成画布', 'compose canvas')
+    if (stage === 'upload') return L('上传素材', 'upload input')
+    if (stage === 'model') return L('解析模型', 'resolve model')
+    if (stage === 'submit') return L('提交任务', 'submit task')
+    if (stage === 'wait') return L('生成中（等待模型返回）', 'generating (waiting for the model)')
+    if (stage === 'load') return L('载入结果', 'load result')
+    return L('未知', 'Unknown')
+  }
   /** Region line: which region the draft resolves to and its pixel size. */
   const aiScopeLabel = (() => {
     if (!aiRule.needsSource && !doc) return L('文生图：不需要画布', 'Text to image: no canvas needed')
@@ -4253,8 +4289,20 @@ export function ImageEditor({ locale, onBack, aiAgent }: Props) {
     return `${L('区域：整图', 'Region: whole image')} · ${size}`
   })()
   const aiModelReady = aiModelInfo.model !== ''
-  // 提交按钮：忙碌，或草稿仍有缺项（缺区域/缺提示词/缺模型/缺画布）时不可用。
-  const aiRunDisabled = aiBusy || !aiReadiness.ready
+  // 模型值校验：看起来像 API Key 或不在目录里时，面板直接拦截并说明，
+  // 不把它送进网关（否则会一直卡在生成中直到超时）。
+  const aiModelProblem = aiModelValueProblem(aiModelInfo.model, aiModels?.image ?? null)
+  const aiModelProblemText = aiModelProblem === 'looks-like-api-key'
+    ? L(
+      '当前模型看起来像 API Key（sk-…），不是模型 id。API Key 在「基础设置 → API 聚合设置」里配置；这里只需选择图像模型（如 host|seedream-4.0）。',
+      'The model looks like an API key (sk-…), not a model id. Configure the API key under Basic settings → API aggregation; here pick an image model such as host|seedream-4.0.',
+    )
+    : aiModelProblem === 'not-in-catalog'
+      ? L('当前模型不在可用图像模型目录中：请重新选择模型，或前往 设置 → 模型 配置。',
+        'The model is not in the available image model catalog. Pick a model here or configure it under Settings → Models.')
+      : ''
+  // 提交按钮：忙碌，或草稿仍有缺项（缺区域/缺提示词/缺模型/缺画布/模型值无效）时不可用。
+  const aiRunDisabled = aiBusy || !aiReadiness.ready || aiModelProblem !== null
   // 工具需要区域而当前没有时，明确提示；有选区时草稿会自动带入。
   const aiRegionHint = aiRule.needsSource && doc && !selection && !aiRegion
     ? aiBlockerText('no-region')
@@ -4332,6 +4380,10 @@ export function ImageEditor({ locale, onBack, aiAgent }: Props) {
       showToast(reason)
       return
     }
+    if (aiModelProblem !== null) {
+      showToast(aiModelProblemText)
+      return
+    }
     setAiError('')
     const request: AiRequest = { tool, prompt: draft.prompt.trim(), label: T(def.titleKey), draft }
     setAiLast(request)
@@ -4351,9 +4403,17 @@ export function ImageEditor({ locale, onBack, aiAgent }: Props) {
     setAiBusy(true)
     setAiCancelled(false)
     setAiError('')
+    setAiErrorInfo(null)
+    setAiActiveTaskId('')
+    setAiStartedAt(Date.now())
+    setAiNow(Date.now())
     setAiLast(request)
     const controller = new AbortController()
     aiAbortRef.current = controller
+    // 记录出错时所在的步骤与可定位的标识：哪个工具、哪个模型、哪个任务。
+    let stage: AiErrorStage = 'compose'
+    let taskId = ''
+    let resolvedModel = ''
     try {
       let uploaded: UploadedFile | null = null
       let maskUpload: UploadedFile | null = null
@@ -4376,6 +4436,7 @@ export function ImageEditor({ locale, onBack, aiAgent }: Props) {
             : compositeDoc(current)
           const blob = await new Promise<Blob | null>((resolve) =>{  sourceCanvas.toBlob(resolve, 'image/png') })
           if (!blob) throw new Error(L('画布合成失败', 'Canvas export failed'))
+          stage = 'upload'
           setAiStatus(L('正在上传画布…', 'Uploading canvas…'))
           uploaded = await uploadCanvas(blob, `${current.name || 'canvas'}-${Date.now()}.png`)
           // 蒙版只由当前选区生成：用户不需要再上传同一张图。
@@ -4405,8 +4466,11 @@ export function ImageEditor({ locale, onBack, aiAgent }: Props) {
         }
       }
       // 显式模型：无解析结果则停止，不静默取目录首项。
+      stage = 'model'
       const model = resolveImageModel(aiModel, aiModels, aiModelDefaults)
+      resolvedModel = model
       if (!model) throw new Error(L('请先在 设置 → 模型 选择默认图像模型', 'Choose a default image model in Settings → Models first'))
+      if (aiModelValueProblem(model, aiModels?.image ?? null) !== null) throw new Error(aiModelProblemText)
       // 参考图层：与源图一样上传成项目文件，按用户选择顺序排在源图之后（最多 3 张）。
       const references: Array<{ relative: string; url: string; name: string; bytes: number }> = []
       for (const layerId of draft.referenceLayerIds) {
@@ -4431,13 +4495,18 @@ export function ImageEditor({ locale, onBack, aiAgent }: Props) {
       setAiStatus(L('正在生成…', 'Generating…'))
       // 上传期间已取消：不再向宿主提交新任务。
       if (controller.signal.aborted) throw new Error(L('已取消', 'Cancelled'))
+      stage = 'submit'
       const task = await submitAiTask(request.tool, input)
+      taskId = task.id
+      setAiActiveTaskId(task.id)
+      stage = 'wait'
       const done = await waitAiTask(task.id, {
         signal: controller.signal,
         onProgress: (progress) => {
           if (progress.progress?.label) setAiStatus(progress.progress.label)
         },
       })
+      stage = 'load'
       const files = resultImages(done)
       if (files.length === 0) throw new Error(L('AI 没有返回可用图片', 'AI returned no image'))
       setAiStatus(L('正在载入结果…', 'Loading result…'))
@@ -4489,12 +4558,22 @@ export function ImageEditor({ locale, onBack, aiAgent }: Props) {
       } else {
         const reason = error instanceof Error ? error.message : String(error)
         setAiError(reason)
+        setAiErrorInfo({
+          stage,
+          tool: request.tool,
+          label: request.label,
+          model: resolvedModel,
+          taskId,
+          message: reason,
+        })
         showToast(reason)
       }
     } finally {
       if (aiAbortRef.current === controller) aiAbortRef.current = null
       setAiBusy(false)
       setAiStatus('')
+      setAiActiveTaskId('')
+      setAiStartedAt(null)
     }
   }, [L, aiBusy, aiDraft, aiModel, aiModels, aiModelDefaults, aiSettings, maskFeather, showToast])
 
@@ -4546,6 +4625,9 @@ export function ImageEditor({ locale, onBack, aiAgent }: Props) {
     ctx.globalCompositeOperation = 'source-over'
     return canvas
   }, [])
+
+  /** Primary accept action of the candidate card, following the panel's 「输出」 pick. */
+  const preferredChoice = preferredAiChoice(aiPlacement, activeLayer !== null)
 
   /** Preview canvas for the candidate card: result, compared against the mask. */
   const aiCandidatePreview = useMemo(() => {
@@ -6701,6 +6783,11 @@ export function ImageEditor({ locale, onBack, aiAgent }: Props) {
                     {L('未选择图像模型：请前往 设置 → 模型 选择默认图像模型。', 'No image model selected. Open Settings → Models and pick a default image model.')}
                   </div>
                 )}
+                {aiModelProblem !== null && (
+                  <div className={styles.aiNotice} role="alert" data-ai-model-problem={aiModelProblem}>
+                    {aiModelProblemText}
+                  </div>
+                )}
                 <input
                   className={styles.aiSearch}
                   type="search"
@@ -7288,30 +7375,57 @@ export function ImageEditor({ locale, onBack, aiAgent }: Props) {
                       <p className={styles.aiMeta}>{L(`另有 ${aiExtraCandidates.length} 层待应用`, `${aiExtraCandidates.length} more layers pending`)}</p>
                     )}
                     <div className={styles.panelActions}>
-                      <button type="button" className={styles.primaryButton} onClick={() =>{  applyAiCandidate('new-layer') }}>{L('应用为新图层', 'Apply as new layer')}</button>
+                      {/* 主按钮跟随面板「输出」选择：新图层 / 替换当前 / 新文档。 */}
+                      <button
+                        type="button"
+                        className={styles.primaryButton}
+                        data-ai-primary={preferredChoice}
+                        onClick={() =>{  applyAiCandidate(preferredChoice) }}
+                      >
+                        {preferredChoice === 'replace-active'
+                          ? L('替换当前图层', 'Replace current layer')
+                          : preferredChoice === 'new-document'
+                            ? L('新建文档', 'New document')
+                            : L('应用为新图层', 'Apply as new layer')}
+                      </button>
                       {aiExtraCandidates.length > 0 && (
                         <button type="button" className={styles.primaryButton} onClick={applyAllAiCandidates}>{L(`应用全部 ${aiExtraCandidates.length + 1} 层`, `Apply all ${aiExtraCandidates.length + 1} layers`)}</button>
                       )}
                       {tabs.length > 1 && (
                         <button type="button" className={styles.ghostButton} onClick={applyAiCandidateToAllTabs}>{L(`应用到全部 ${tabs.length} 个文档`, `Apply to all ${tabs.length} documents`)}</button>
                       )}
-                      <button
-                        type="button"
-                        className={styles.ghostButton}
-                        disabled={!activeLayer}
-                        onClick={() =>{  applyAiCandidate('replace-active') }}
-                      >
-                        {L('替换当前图层', 'Replace current layer')}
-                      </button>
-                      <button type="button" className={styles.ghostButton} onClick={() =>{  applyAiCandidate('new-document') }}>{L('新建文档', 'New document')}</button>
+                      {preferredChoice !== 'new-layer' && (
+                        <button type="button" className={styles.ghostButton} onClick={() =>{  applyAiCandidate('new-layer') }}>
+                          {L('应用为新图层', 'Apply as new layer')}
+                        </button>
+                      )}
+                      {preferredChoice !== 'replace-active' && (
+                        <button
+                          type="button"
+                          className={styles.ghostButton}
+                          disabled={!activeLayer}
+                          onClick={() =>{  applyAiCandidate('replace-active') }}
+                        >
+                          {L('替换当前图层', 'Replace current layer')}
+                        </button>
+                      )}
+                      {preferredChoice !== 'new-document' && (
+                        <button type="button" className={styles.ghostButton} onClick={() =>{  applyAiCandidate('new-document') }}>
+                          {L('新建文档', 'New document')}
+                        </button>
+                      )}
                       <button type="button" className={styles.ghostButton} onClick={() =>{  applyAiCandidate('discard') }}>{L('丢弃', 'Discard')}</button>
                       <button type="button" className={styles.ghostButton} onClick={continueWithAiCandidate}>{L('继续处理此结果', 'Continue with this result')}</button>
                     </div>
                   </div>
                 )}
                 {aiBusy && (
-                  <div className={styles.aiStatus}>
-                    <span>{aiStatus || L('处理中…', 'Working…')}</span>
+                  <div className={styles.aiStatus} role="status" aria-live="polite">
+                    <span>
+                      {aiStatus || L('处理中…', 'Working…')}
+                      {aiStartedAt !== null && ` · ${Math.max(0, Math.floor((aiNow - aiStartedAt) / 1000))}s`}
+                      {aiActiveTaskId ? ` · ${L('任务', 'Task')} ${aiActiveTaskId}` : ''}
+                    </span>
                     <button type="button" className={styles.ghostButton} onClick={cancelAi}>{L('取消', 'Cancel')}</button>
                   </div>
                 )}
@@ -7326,8 +7440,18 @@ export function ImageEditor({ locale, onBack, aiAgent }: Props) {
                   </div>
                 )}
                 {!aiBusy && !aiCancelled && aiError && (
-                  <div className={styles.aiError}>
-                    <span>{`${L('AI 调用失败', 'AI call failed')}：${aiError}`}</span>
+                  <div className={styles.aiError} role="alert">
+                    <span>
+                      {`${L('AI 调用失败', 'AI call failed')} · ${L('出错环节', 'Step')}：${aiErrorStageLabel(aiErrorInfo?.stage)}`}
+                    </span>
+                    {aiErrorInfo && (
+                      <p className={styles.aiErrorMeta}>
+                        {`${L('工具', 'Tool')}：${aiErrorInfo.label}`}
+                        {aiErrorInfo.model ? ` · ${L('模型', 'Model')}：${aiErrorInfo.model}` : ''}
+                        {aiErrorInfo.taskId ? ` · ${L('任务', 'Task')}：${aiErrorInfo.taskId}` : ''}
+                      </p>
+                    )}
+                    <span>{aiError}</span>
                     <div className={styles.aiErrorActions}>
                       <button
                         type="button"
@@ -7338,7 +7462,17 @@ export function ImageEditor({ locale, onBack, aiAgent }: Props) {
                             showToast(L('复制失败，请手动选择文本', 'Copy failed; select the text manually'))
                             return
                           }
-                          void clipboard.writeText(aiError).then(
+                          // 复制的文本带上环节与标识，便于直接贴给支持人员定位。
+                          const payload = aiErrorInfo
+                            ? [
+                              `Step: ${aiErrorInfo.stage}`,
+                              `Tool: ${aiErrorInfo.tool} (${aiErrorInfo.label})`,
+                              `Model: ${aiErrorInfo.model || '-'}`,
+                              `Task: ${aiErrorInfo.taskId || '-'}`,
+                              `Error: ${aiErrorInfo.message}`,
+                            ].join('\n')
+                            : aiError
+                          void clipboard.writeText(payload).then(
                             () =>{  showToast(L('错误已复制', 'Error copied')) },
                             () =>{  showToast(L('复制失败，请手动选择文本', 'Copy failed; select the text manually')) },
                           )

@@ -11,7 +11,7 @@ import { type CSSProperties, type ReactElement, type ReactNode } from 'react'
 
 const zhText = {
   tabComfyui: 'ComfyUI',
-  tabVectcut: 'VectCutAPI',
+  tabAipddCut: 'AIPDDCutAPI',
   tabFunasr: 'FunASR',
   tabLightx2v: 'LightX2V',
   tabLlm: 'LLM 推理',
@@ -46,7 +46,7 @@ type CapabilityTableKey = keyof typeof zhText
 
 const enText: Record<CapabilityTableKey, string> = {
   tabComfyui: 'ComfyUI',
-  tabVectcut: 'VectCutAPI',
+  tabAipddCut: 'AIPDDCutAPI',
   tabFunasr: 'FunASR',
   tabLightx2v: 'LightX2V',
   tabLlm: 'LLM inference',

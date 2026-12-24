@@ -15,6 +15,12 @@ export interface SavedUpload {
   bytes: number
 }
 
+/** 上传上限的展示文本：≥1GB 用 GB，其余用 MB（1024MB 显示为 1GB）。 */
+export function formatUploadLimit(maxBytes: number): string {
+  if (maxBytes >= 1024 * 1024 * 1024) return `${Number((maxBytes / 1024 / 1024 / 1024).toFixed(2))}GB`
+  return `${Math.round(maxBytes / 1024 / 1024)}MB`
+}
+
 export function safeUploadName(raw: string): { name: string; ext: string } {
   const base = (raw || 'upload').replace(/[\\/]+/g, '-').replace(/[<>:"|?*\u0000-\u001f]/g, '-').trim().slice(0, 120) || 'upload'
   const ext = extname(base).toLowerCase()
@@ -42,7 +48,7 @@ export async function saveUploadStream(
     transform(chunk: Buffer, _encoding, done) {
       bytes += chunk.byteLength
       if (bytes > maxBytes) {
-        done(new Error(`上传文件超过 ${Math.round(maxBytes / 1024 / 1024)}MB`))
+        done(new Error(`上传文件超过 ${formatUploadLimit(maxBytes)}`))
         return
       }
       done(null, chunk)

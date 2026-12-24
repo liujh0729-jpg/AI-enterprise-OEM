@@ -74,7 +74,7 @@ interface Booted {
   dp: PanelRuntime
   runtimeWindow: PanelWindow & Record<string, unknown>
   api: ReturnType<typeof vi.fn>
-  /** 按顺序记录的全部 /vectcut/editor 请求参数（不含 path）。 */
+  /** 按顺序记录的全部 /aipddcut/editor 请求参数（不含 path）。 */
   calls: EditorCall[]
   saved: SavedDoc[]
   exports: EditorCall[]
@@ -138,8 +138,8 @@ function boot(): Booted {
     trashed: [], presets: [], templates: [], customTemplates: [], errors: {},
   }
   const api = vi.fn(async (path: string, body?: unknown) => {
-    if (path === '/vectcut/library') return library
-    if (path === '/vectcut/editor') {
+    if (path === '/aipddcut/library') return library
+    if (path === '/aipddcut/editor') {
       const call = body as EditorCall
       calls.push(call)
       if (call.action === 'list') return { documents: [] }
@@ -158,12 +158,12 @@ function boot(): Booted {
       }
       return { ok: true }
     }
-    if (path === '/vectcut/drafts') return { ok: true, installed: { draftDir: '/tmp/draft' } }
+    if (path === '/aipddcut/drafts') return { ok: true, installed: { draftDir: '/tmp/draft' } }
     return {}
   })
   dp.api = api
-  dp.state.view = 'vectcut-ai'
-  dp.state.data = { settings: { workspaceDir: '/tmp/workspace', vectcutDir: '', aspectRatio: '9:16' }, projects: [], jobs: [] }
+  dp.state.view = 'aipddcut-ai'
+  dp.state.data = { settings: { workspaceDir: '/tmp/workspace', aipddcutDir: '', aspectRatio: '9:16' }, projects: [], jobs: [] }
   dp.state.automation = {
     tab: 'library', mode: '', templateType: 'voiceover', templateName: '', libraryFilter: 'all', libraryCategory: '',
     brief: '', media: '', aspect: '', style: 'voiceover', duration: '30', plan: null, automationId: '', record: null,
@@ -234,7 +234,7 @@ describe('剪映风格剪辑器回归用例', () => {
     expect(scaleInput!.value).toBe('100')
     setInputValue('input[data-field="scale"].jy-ed-num', '150')
     await settle()
-    expect(ctx.dp.api).toHaveBeenCalledWith('/vectcut/editor', {
+    expect(ctx.dp.api).toHaveBeenCalledWith('/aipddcut/editor', {
       action: 'save',
       documentId: 'vcedit-1',
       document: expect.any(Object),
@@ -247,8 +247,8 @@ describe('剪映风格剪辑器回归用例', () => {
   it('新建工程流程：{type:"new"} 打开空白文档，添加文字后先 create 再 save 且 save 带新 documentId', async () => {
     const fresh = boot()
     fresh.api.mockImplementation(async (path: string, body?: unknown) => {
-      if (path === '/vectcut/library') return { drafts: [], trashed: [], presets: [], templates: [], customTemplates: [], errors: {} }
-      if (path === '/vectcut/editor') {
+      if (path === '/aipddcut/library') return { drafts: [], trashed: [], presets: [], templates: [], customTemplates: [], errors: {} }
+      if (path === '/aipddcut/editor') {
         const call = body as EditorCall
         fresh.calls.push(call)
         if (call.action === 'list') return { documents: [] }
@@ -397,8 +397,8 @@ describe('剪映风格剪辑器回归用例', () => {
     // 视图已挂载时 loadLibrary 不会重新拉列表；新建一个会话，在首次 mount 前配置好 list 返回。
     const fresh = boot()
     fresh.api.mockImplementation(async (path: string, body?: unknown) => {
-      if (path === '/vectcut/library') return { drafts: [], trashed: [], presets: [], templates: [], customTemplates: [], errors: {} }
-      if (path === '/vectcut/editor') {
+      if (path === '/aipddcut/library') return { drafts: [], trashed: [], presets: [], templates: [], customTemplates: [], errors: {} }
+      if (path === '/aipddcut/editor') {
         const call = body as EditorCall
         fresh.calls.push(call)
         if (call.action === 'list') return { documents: [{ id: 'proj-2', clips: 2, durationUs: 2_000_000 }] }
@@ -420,7 +420,7 @@ describe('剪映风格剪辑器回归用例', () => {
     expect(item!.textContent).toContain('proj-2')
     click('.jy-ed-menu-pop button[data-act="editor:loadProject"]')
     await settle()
-    expect(fresh.dp.api).toHaveBeenCalledWith('/vectcut/editor', { action: 'get', documentId: 'proj-2' })
+    expect(fresh.dp.api).toHaveBeenCalledWith('/aipddcut/editor', { action: 'get', documentId: 'proj-2' })
     expect(document.querySelector('.jy-ed-topbar-center')?.textContent).toContain('保存的项目')
     expect(document.querySelectorAll('.jy-ed-marker')).toHaveLength(1)
     expect(document.querySelector('.jy-ed-marker')?.getAttribute('title')).toBe('标记B')

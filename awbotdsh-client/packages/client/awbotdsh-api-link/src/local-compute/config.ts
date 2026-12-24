@@ -21,8 +21,8 @@ export interface LocalComputeConfig {
   funasrUrl: Volatile<string>
   /** LightX2V 视频生成服务地址（回环）。 */
   lightx2vUrl: Volatile<string>
-  /** VectCutAPI 剪辑服务地址（回环）。 */
-  vectcutUrl: Volatile<string>
+  /** AIPDDCutAPI 剪辑服务地址（回环）。 */
+  aipddcutUrl: Volatile<string>
   /** ComfyUI 安装目录：external 模式下使用用户已有目录；空串表示自动探测。 */
   comfyuiDir: Volatile<string>
 }
@@ -35,6 +35,6 @@ export const localComputeConfigFields = {
   defaultModel: z.string().default('qwen2.5:0.5b').volatile(),
   funasrUrl: z.string().default('http://127.0.0.1:8741').volatile(),
   lightx2vUrl: z.string().default('http://127.0.0.1:8100').volatile(),
-  vectcutUrl: z.string().default('http://127.0.0.1:9000').volatile(),
+  aipddcutUrl: z.string().default('http://127.0.0.1:9000').volatile(),
   comfyuiDir: z.string().default('').volatile(),
 }

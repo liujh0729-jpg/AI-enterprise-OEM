@@ -48,7 +48,7 @@ interface Booted {
   dp: PanelRuntime
   runtimeWindow: PanelWindow
   api: ReturnType<typeof vi.fn>
-  /** 最近一次 /vectcut/editor save 提交的文档。 */
+  /** 最近一次 /aipddcut/editor save 提交的文档。 */
   lastSaved: () => { clips: Array<Record<string, unknown>>; tracks: Array<Record<string, unknown>> }
 }
 
@@ -99,20 +99,20 @@ function boot(): Booted {
   }
   const api = vi.fn(async (path: string, body?: unknown) => {
     const payload = body as Record<string, any> | undefined
-    if (path === '/vectcut/library') return library
-    if (path === '/vectcut/editor') {
+    if (path === '/aipddcut/library') return library
+    if (path === '/aipddcut/editor') {
       if (payload && payload.action === 'list') return { documents: [] }
       if (payload && payload.action === 'fromDraft') return { ok: true, document: mockDocument }
       if (payload && payload.action === 'save') return { ok: true, document: { ...(payload.document as object), id: 'vcedit-1' } }
       if (payload && payload.action === 'create') return { ok: true, document: { id: 'vcedit-1' } }
       return { ok: true }
     }
-    if (path === '/vectcut/drafts') return { ok: true, installed: { draftDir: '/tmp/draft' } }
+    if (path === '/aipddcut/drafts') return { ok: true, installed: { draftDir: '/tmp/draft' } }
     return {}
   })
   dp.api = api
-  dp.state.view = 'vectcut-ai'
-  dp.state.data = { settings: { workspaceDir: '/tmp/workspace', vectcutDir: '', aspectRatio: '9:16' }, projects: [], jobs: [] }
+  dp.state.view = 'aipddcut-ai'
+  dp.state.data = { settings: { workspaceDir: '/tmp/workspace', aipddcutDir: '', aspectRatio: '9:16' }, projects: [], jobs: [] }
   dp.state.automation = {
     tab: 'library', mode: '', templateType: 'voiceover', templateName: '', libraryFilter: 'all', libraryCategory: '',
     brief: '', media: '', aspect: '', style: 'voiceover', duration: '30', plan: null, automationId: '', record: null,
@@ -121,7 +121,7 @@ function boot(): Booted {
     jy: { nav: 'editor', query: '', showDeleted: false, showSearch: false, loaded: true, loading: false },
   }
   const lastSaved = () => {
-    const calls = api.mock.calls.filter(call => call[0] === '/vectcut/editor' && (call[1] as { action?: string } | undefined)?.action === 'save')
+    const calls = api.mock.calls.filter(call => call[0] === '/aipddcut/editor' && (call[1] as { action?: string } | undefined)?.action === 'save')
     const last = calls[calls.length - 1]
     if (!last) throw new Error('no save call yet')
     return (last[1] as { document: { clips: Array<Record<string, unknown>>; tracks: Array<Record<string, unknown>> } }).document
@@ -275,18 +275,18 @@ describe('剪映风格剪辑界面面板', () => {
     await vi.waitFor(() => expect(document.querySelectorAll('.jy-draft-card')).toHaveLength(2))
     const auto = ctx.dp.state.automation as { library: { drafts: unknown[]; trashed: unknown[] } }
     ctx.api.mockImplementation(async (path: string, body?: unknown) => {
-      if (path === '/vectcut/drafts' && (body as { action?: string } | undefined)?.action === 'trash') {
+      if (path === '/aipddcut/drafts' && (body as { action?: string } | undefined)?.action === 'trash') {
         auto.library.drafts = []
         auto.library.trashed = [{ id: '7月28日', name: '7月28日', deletedAt: '2026-07-29T00:00:00.000Z' }]
         return { ok: true }
       }
-      if (path === '/vectcut/library') return { drafts: auto.library.drafts, trashed: auto.library.trashed, presets: [], templates: [], customTemplates: [], errors: {} }
+      if (path === '/aipddcut/library') return { drafts: auto.library.drafts, trashed: auto.library.trashed, presets: [], templates: [], customTemplates: [], errors: {} }
       return {}
     })
     click('.jy-draft-card [data-jy="draft-delete"]')
     expect(document.querySelector('#dp-confirm-modal')).not.toBeNull()
     ;(document.querySelector('#dp-confirm-modal .btn.danger') as HTMLElement).click()
-    await vi.waitFor(() => expect(ctx.api).toHaveBeenCalledWith('/vectcut/drafts', { action: 'trash', id: '7月28日' }))
+    await vi.waitFor(() => expect(ctx.api).toHaveBeenCalledWith('/aipddcut/drafts', { action: 'trash', id: '7月28日' }))
     await vi.waitFor(() => expect(document.querySelectorAll('.jy-draft-card')).toHaveLength(0))
     click('[data-jy="deleted-toggle"]')
     expect(document.querySelector('.jy-deleted-item')?.textContent).toContain('7月28日')

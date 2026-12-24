@@ -186,10 +186,10 @@ describe('drama media route', () => {
       },
     } as never)
     const saveStyleOf = vi.fn(async () => ({ project: {}, style: {} }))
-    const cancelVectcutAutomation = vi.fn(async () => ({ automation: {}, cancel: 'requested' }))
+    const cancelAipddCutAutomation = vi.fn(async () => ({ automation: {}, cancel: 'requested' }))
     const service = Object.create(CreationService.prototype) as CreationService
     service.saveStyleOf = saveStyleOf
-    service.cancelVectcutAutomation = cancelVectcutAutomation
+    service.cancelAipddCutAutomation = cancelAipddCutAutomation
     registerRoutes(ctx, service)
     const api = routes.find(route => route.path === '/api/drama')
     if (api === undefined) throw new Error('API route is missing')
@@ -207,9 +207,9 @@ describe('drama media route', () => {
     expect(saveStyleOf).toHaveBeenCalledWith('project', styleBody)
 
     const cancelReply = reply()
-    await api.handler(request('POST', '/api/drama/vectcut/automation/cancel', { id: 'vcauto-abc123' }), cancelReply.res, peer())
+    await api.handler(request('POST', '/api/drama/aipddcut/automation/cancel', { id: 'vcauto-abc123' }), cancelReply.res, peer())
     expect(cancelReply.status()).toBe(200)
-    expect(cancelVectcutAutomation).toHaveBeenCalledWith('vcauto-abc123')
+    expect(cancelAipddCutAutomation).toHaveBeenCalledWith('vcauto-abc123')
   })
 
   it('forwards NLE export requests to the service', async () => {
@@ -221,18 +221,18 @@ describe('drama media route', () => {
         return () => {}
       },
     } as never)
-    const vectcutNleExport = vi.fn(async () => ({ ok: true, format: 'edl', content: 'TITLE: x', extension: '.edl' }))
+    const aipddcutNleExport = vi.fn(async () => ({ ok: true, format: 'edl', content: 'TITLE: x', extension: '.edl' }))
     const service = Object.create(CreationService.prototype) as CreationService
-    service.vectcutNleExport = vectcutNleExport
+    service.aipddcutNleExport = aipddcutNleExport
     registerRoutes(ctx, service)
     const api = routes.find(route => route.path === '/api/drama')
     if (api === undefined) throw new Error('API route is missing')
 
     const body = { projectId: 'project-1', format: 'edl' }
     const exported = reply()
-    await api.handler(request('POST', '/api/drama/vectcut/nle-export', body), exported.res, peer())
+    await api.handler(request('POST', '/api/drama/aipddcut/nle-export', body), exported.res, peer())
     expect(exported.status()).toBe(200)
-    expect(vectcutNleExport).toHaveBeenCalledWith(body)
+    expect(aipddcutNleExport).toHaveBeenCalledWith(body)
     expect(JSON.parse(exported.text())).toMatchObject({ ok: true, format: 'edl' })
   })
 

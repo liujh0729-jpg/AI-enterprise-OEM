@@ -28,7 +28,7 @@ const API_LINK_DIR = fileURLToPath(new URL('../../../packages/client/awbotdsh-ap
 const DIST_INDEX = fileURLToPath(new URL('../dist/index.html', import.meta.url))
 
 const NODE_IDS = ['upload', 'style', 'screenplay', 'script', 'storyboard', 'image', 'video', 'audio', 'compose'] as const
-const NODE_TITLES = ['小说/素材', '风格', '剧本', '分镜', '分镜板', '图片', '视频', '配音', '合成']
+const NODE_TITLES = ['小说/素材', '风格', '分集故事', '分镜脚本', '分镜板', '图片', '视频', '配音', '合成']
 const MODEL_TABS = ['图片', '视频', '音频', '音乐', '文本', '视觉理解', '分镜修复', '向量（Embedding）', '超清', '其它']
 
 const HOME_CARDS = ['AI图像创作', '音视频工具', '影视画布', 'AI 剪映自动化', '3D', 'ComfyUI', '3D 服装设计']
@@ -52,9 +52,9 @@ const ENV_REPORT = {
   items: [
     { id: 'ffmpeg', group: 'runtime', status: 'ok', required: true, version: '7.1', path: 'ffmpeg', detail: { zh: 'FFmpeg 7.1', en: 'FFmpeg 7.1' }, upgradeable: 'ffmpeg' },
     { id: 'ffprobe', group: 'runtime', status: 'missing', required: true, detail: { zh: '未找到 FFprobe', en: 'FFprobe was not found' }, hint: { zh: 'FFprobe 与 FFmpeg 同包提供', en: 'FFprobe ships with FFmpeg' }, installable: 'ffmpeg' },
-    { id: 'vectcut', group: 'vectcut', status: 'ok', required: true, detail: { zh: 'VectCut 本地草稿引擎已内置', en: 'The VectCut local draft engine is bundled' } },
-    { id: 'vectcut-editor', group: 'vectcut', status: 'info', required: false, detail: { zh: '未检测到剪映 / CapCut 草稿目录', en: 'No Jianying / CapCut draft directory was detected' } },
-    { id: 'vectcut-editor-app', group: 'vectcut', status: 'missing', required: false, detail: { zh: '未检测到剪映专业版 / CapCut 客户端', en: 'The Jianying / CapCut app was not found' }, downloadUrl: 'https://www.capcut.cn/' },
+    { id: 'aipddcut', group: 'aipddcut', status: 'ok', required: true, detail: { zh: 'AIPDDCut 本地草稿引擎已内置', en: 'The AIPDDCut local draft engine is bundled' } },
+    { id: 'aipddcut-editor', group: 'aipddcut', status: 'info', required: false, detail: { zh: '未检测到剪映 / CapCut 草稿目录', en: 'No Jianying / CapCut draft directory was detected' } },
+    { id: 'aipddcut-editor-app', group: 'aipddcut', status: 'missing', required: false, detail: { zh: '未检测到剪映专业版 / CapCut 客户端', en: 'The Jianying / CapCut app was not found' }, downloadUrl: 'https://www.capcut.cn/' },
     { id: 'comfyui', group: 'render', status: 'missing', required: false, detail: { zh: 'ComfyUI 服务未运行', en: 'The ComfyUI service is not running' }, downloadUrl: 'https://github.com/Comfy-Org/ComfyUI/releases' },
     { id: 'blender', group: 'render', status: 'missing', required: false, detail: { zh: '未检测到 Blender（白模 / 3D 预演需要）', en: 'Blender was not found (blockout / 3D preview needs it)' }, downloadUrl: 'https://www.blender.org/download/' },
   ],
@@ -201,7 +201,7 @@ describe.skipIf(!available)('web e2e: 创作插件逐组件验收', () => {
       expect(titles).toEqual(HOME_CARDS)
       // 图像创作工具卡片已并入编辑器的「AI图像工具」，首页只保留 5 个图像相关之外/合并后的入口。
       expect(await page.locator('#app [data-act="open-image-tools"]').count()).toBe(0)
-      for (const action of ['open-tools', 'open-canvas', 'open-vectcut-ai', 'open-image-editor', 'open-pro3d', 'open-comfyui']) {
+      for (const action of ['open-tools', 'open-canvas', 'open-aipddcut-ai', 'open-image-editor', 'open-pro3d', 'open-comfyui']) {
         expect(await page.locator(`#app [data-act="${action}"]`).count()).toBe(1)
       }
       expect(tripwire.pageErrors).toEqual([])
@@ -496,7 +496,7 @@ describe.skipIf(!available)('web e2e: 创作插件逐组件验收', () => {
     const tripwire = watchConsole(page)
     try {
       await openPanel(page, '/drama')
-      await page.locator('#app [data-act="open-vectcut-ai"]').click()
+      await page.locator('#app [data-act="open-aipddcut-ai"]').click()
       await page.getByRole('heading', { name: 'AI 剪映自动化', exact: true }).waitFor({ timeout: 10_000 })
       // 默认落在模板库：创建模板主按钮与 全部 / 精选 / 我的 筛选可见。
       const createTemplate = page.locator('#app [data-act="vc-template-create"]')
@@ -515,13 +515,13 @@ describe.skipIf(!available)('web e2e: 创作插件逐组件验收', () => {
       expect(await page.locator('#vcai-aspect option').count()).toBe(7)
       expect(await page.locator('#vcai-style option').count()).toBe(3)
       expect(await page.locator('#vcai-duration').inputValue()).toBe('30')
-      expect(await page.locator('#app [data-act="vectcut-plan"]').count()).toBe(1)
+      expect(await page.locator('#app [data-act="aipddcut-plan"]').count()).toBe(1)
       // 方案未生成前不出现「生成草稿」。
-      expect(await page.locator('#app [data-act="vectcut-run"]').count()).toBe(0)
+      expect(await page.locator('#app [data-act="aipddcut-run"]').count()).toBe(0)
       expect((await page.locator('.episode-wrap').first().innerText()).length).toBeGreaterThan(0)
       // 先填主题（面板会先校验必填），再验证无文本模型时的失败提示可见。
       await page.locator('#vcai-brief').fill('用 30 秒介绍这款保温杯的三大卖点')
-      await page.locator('#app [data-act="vectcut-plan"]').click()
+      await page.locator('#app [data-act="aipddcut-plan"]').click()
       const failure = page.locator('.episode-wrap .message.error')
       await failure.waitFor({ timeout: 45_000 })
       expect(await failure.innerText()).toMatch(/文本模型|模型/)
@@ -658,13 +658,13 @@ describe.skipIf(!available)('web e2e: 创作插件逐组件验收', () => {
       }
       // 报告默认按功能聚合；固定样例没有功能矩阵，切到「全部检测项」查看逐项检测结果。
       await root.getByRole('tab', { name: '全部检测项', exact: true }).click()
-      for (const id of ['ffmpeg', 'ffprobe', 'vectcut-editor', 'vectcut-editor-app', 'comfyui', 'blender']) {
+      for (const id of ['ffmpeg', 'ffprobe', 'aipddcut-editor', 'aipddcut-editor-app', 'comfyui', 'blender']) {
         expect(await root.locator(`[data-env-item="${id}"]`).count(), id).toBe(1)
       }
       expect(await root.locator('[data-env-item="ffmpeg"]').getAttribute('data-env-status')).toBe('ok')
       expect(await root.locator('[data-env-item="ffprobe"]').getAttribute('data-env-status')).toBe('missing')
       // 缺失的第三方软件只给官方下载，不代替安装。
-      for (const id of ['vectcut-editor-app', 'comfyui', 'blender']) {
+      for (const id of ['aipddcut-editor-app', 'comfyui', 'blender']) {
         expect(await root.locator(`[data-env-item="${id}"]`).getByRole('button', { name: '官方下载', exact: true }).count(), id).toBe(1)
       }
       expect(await root.locator('[data-env-item="ffprobe"]').getByRole('button', { name: '一键安装', exact: true }).count()).toBe(1)

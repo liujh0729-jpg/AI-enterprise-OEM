@@ -65,6 +65,8 @@
     // 主页技能卡的首个加载请求在途标记。
     skillsPending: false,
     geoView: 'dashboard',
+    // GEO 工作区内的二级模式：geo（AI 引擎优化页签）或 seo（原「SEO 优化」工作区）。
+    geoMode: 'geo',
     dashboard: null,
     // GEO → 落地页简报（融合原「SEO 落地页简报」技能）：关键词 + 页面类型 → 生成简报。
     geoBrief: { keyword: '', pageType: '落地页', busy: false, result: null, error: '' },
@@ -94,7 +96,7 @@
     navData: null,
     navQuery: '',
     navManage: false,
-    objection: { data: null, view: 'diagnose', busy: false, query: '', objection: '', product: '', chatText: '' },
+    objection: { data: null, view: 'diagnose', busy: false, query: '', objection: '', product: '', template: '', chatText: '' },
     growth: { KOL: null, GOOGLE: null },
     // 渲染路径专用的在途请求：同一类型同时只发一次，入口与壳层共用。
     growthPending: { KOL: null, GOOGLE: null },
@@ -486,6 +488,11 @@
   }
 
   async function openFeature (id) {
+    // SEO 优化不再是独立功能页：业务价值已融合进 GEO 工作区，深链 / 旧入口统一进入 GEO 的 SEO 模式。
+    if (id === 'seo') {
+      id = 'geo'
+      S.geoMode = 'seo'
+    }
     S.view = 'feature'
     S.feature = id
     S.detail = null
@@ -494,6 +501,7 @@
       if (window.__AWBHUB__) hubState()
     } else if (id === 'geo') {
       if (S.projectId) await loadProject()
+      if (S.geoMode === 'seo' && !S.seoData) await loadSeo()
     } else if (id === 'scrm') {
       S.scrmView = 'contacts'
       await loadScrm()
@@ -501,9 +509,6 @@
       S.acqView = 'leads'
       await loadAcq()
       void loadAcqTasks()
-    } else if (id === 'seo') {
-      S.seoView = 'overview'
-      await loadSeo()
     } else if (id === 'nav') {
       await loadNav()
     } else if (id === 'kol') {
@@ -536,7 +541,8 @@
     if (S.feature === 'creator-hub') return creatorHubShell()
     if (S.feature === 'scrm') return scrmShell()
     if (S.feature === 'acq') return acqShell()
-    if (S.feature === 'seo') return seoShell()
+    // SEO 优化的业务价值已融合进 GEO 工作区：seo 深链进入 GEO 的 SEO 模式，不再渲染独立页面。
+    if (S.feature === 'seo') { S.geoMode = 'seo'; return geoShell() }
     if (S.feature === 'nav') return navShell()
     if (S.feature === 'kol') return growthShell('KOL')
     if (S.feature === 'google-leads') return growthShell('GOOGLE')
@@ -592,6 +598,14 @@
           h('input', { type: 'text', value: S.objection.product, onchange: function (event) { S.objection.product = event.target.value } })
         ),
         h('div', { class: 'field full' },
+          h('label', null, t('obj.template')),
+          singleSelect([
+            { value: '', label: t('obj.templateStandard') },
+            { value: 'sales-pitch', label: t('obj.templateSalesPitch') }
+          ], S.objection.template, function (value) { S.objection.template = value }),
+          h('div', { class: 'hint' }, t('obj.templateHint'))
+        ),
+        h('div', { class: 'field full' },
           h('label', null, t('obj.chatText')),
           h('textarea', { placeholder: t('obj.chatHint'), rows: 8, onchange: function (event) { S.objection.chatText = event.target.value } }, S.objection.chatText)
         ),
@@ -617,6 +631,7 @@
         objection: S.objection.objection,
         product: S.objection.product,
         chatText: S.objection.chatText,
+        template: S.objection.template || '',
         model: S.aiModel
       })
       await loadObjection()
@@ -998,26 +1013,16 @@
   var HIDDEN_FEATURE_IDS = [SKILLS_FEATURE_ID, 'distribution', 'wechat-mp', 'kol']
   // 长文创作与社媒多平台帖文已并入智慧生态 AI Word/Markdown/HTML/社媒编辑器，不再作为技能卡展示。
   // 广告投放文案 A/B、竞品调研提纲：业务价值已迁入本地知识库（方法模板条目），不再作为首页技能卡展示；
+  // 邮件营销序列：已融合进「日常工作 → AI 邮箱 → 营销邮件序列」，不再作为首页技能卡展示；
+  // 销售异议应对话术：已融合进「销售技能（异议诊断）→ 话术模板」，不再作为首页技能卡展示；
   // SEO 落地页简报：业务价值已融合进「GEO-AI引擎优化 → 落地页简报」页签，不再作为首页技能卡展示。
   // 这些技能本身仍在 BUILTIN_SKILLS 里，可经工具 / MCP 运行。
-  var HIDDEN_SKILL_KEYS = ['content-blog', 'social-post', 'ads-copy', 'market-research', 'seo-brief']
+  var HIDDEN_SKILL_KEYS = ['content-blog', 'social-post', 'ads-copy', 'market-research', 'seo-brief', 'email-campaign', 'sales-pitch']
 
-  // 技能库周边的平铺入口：只剩渠道连接（归触达与客户运营）。
-  // 内容资产、品牌上下文与定时任务已从营销首页移除：
-  // - 内容资产 / 品牌上下文 / 广告投放文案 A/B 的业务价值迁入宿主本地知识库（知识库 → 知识库）；
-  // - 定时任务使用本 DSH 自带的定时任务，不再重复实现。
-  var SKILL_TOOL_ENTRIES = [
-    { kind: 'capabilities', nameKey: 'skills.capabilities', descKey: 'skills.capabilitiesHint', tagKey: 'skills.capabilities', group: 'touch' }
-  ]
-
-  /** 打开平铺入口：技能 / 工具卡都进入一层详情页（S.detail），不再有第二层页签。 */
-  function openSkillTool (kind) {
-    // 技能类入口的数据来自技能库。
-    var needsSkills = ['capabilities'].indexOf(kind) >= 0
-    var pending = !S.skillsData && needsSkills ? loadSkills() : Promise.resolve()
-    pushDetail({ kind: kind })
-    void pending.then(function () { if (S.detail && S.detail.kind === kind) render() })
-  }
+  // 技能库周边的平铺入口已全部迁走：渠道连接已迁入「新媒体矩阵运营 → 安全与系统 → 渠道连接」
+  // （panel/hub-views-accounts.js），营销首页不再渲染工具卡。
+  // 内容资产 / 品牌上下文 / 广告投放文案 A/B 的业务价值迁入宿主本地知识库（知识库 → 知识库）；
+  // 定时任务使用本 DSH 自带的定时任务，不再重复实现。
 
   function overview () {
     // 技能卡直接平铺在主页：首次进入时按需拉取技能库，在途期间不重复请求。
@@ -1025,8 +1030,10 @@
       S.skillsPending = true
       void loadSkills().then(function () { S.skillsPending = false; render() })
     }
+    // 业务价值已融合进其它工作区的功能卡不再单独出现（SEO 优化 → GEO-AI引擎优化工作区的 SEO 模式）。
+    var MERGED_FEATURE_IDS = ['seo']
     var features = ((S.state && S.state.features) || []).filter(function (feature) {
-      return HIDDEN_FEATURE_IDS.indexOf(feature.id) < 0 && !feature.hidden
+      return HIDDEN_FEATURE_IDS.indexOf(feature.id) < 0 && MERGED_FEATURE_IDS.indexOf(feature.id) < 0 && !feature.hidden
     })
     var groups = [
       { key: 'newmedia', label: t('group.newmedia'), desc: t('group.newmediaDesc') },
@@ -1058,17 +1065,6 @@
           tagline: skill.builtin ? t('skills.builtin') : t('skills.custom'),
           actionLabel: t('skills.run'),
           open: function () { openSkillRun(skill) }
-        })
-      })
-      SKILL_TOOL_ENTRIES.filter(function (entry) { return entry.group === groupKey }).forEach(function (entry) {
-        cards.push({
-          id: entry.kind,
-          name: t(entry.nameKey),
-          description: t(entry.descKey),
-          tags: [t(entry.tagKey)],
-          tagline: t('skills.toolTag'),
-          actionLabel: t('overview.open'),
-          open: function () { openSkillTool(entry.kind) }
         })
       })
       return cards
@@ -1154,17 +1150,62 @@
     )
   }
 
+  /**
+   * GEO 工作区顶部的二级模式切换：GEO 优化（生成式 AI 可见度）与 SEO 优化（传统搜索引擎工作台）。
+   * 原「SEO 优化」功能卡片已融合到这里，不再有独立的平行页面。
+   */
+  function geoModeTabs () {
+    var modes = [['geo', t('geo.modeGeo')], ['seo', t('geo.modeSeo')]]
+    return h('div', { class: 'tabs', 'data-geo-modes': 'true' }, modes.map(function (item) {
+      return h('button', {
+        class: 'tab' + ((S.geoMode || 'geo') === item[0] ? ' active' : ''),
+        'data-geo-mode': item[0],
+        onclick: function () {
+          if ((S.geoMode || 'geo') === item[0]) return
+          S.geoMode = item[0]
+          if (item[0] === 'seo') {
+            if (!S.seoData) { render(); void loadSeo().then(render) } else render()
+            return
+          }
+          render()
+        }
+      }, item[1])
+    }))
+  }
+
+  function seoModeWorkspace () {
+    if (!S.seoData) {
+      if (!S.busy) {
+        S.busy = true
+        void loadSeo().then(function () { S.busy = false; render() })
+      }
+      return h('div', { class: 'notice' }, t('common.loading'))
+    }
+    return h('div', { 'data-geo-seo-workspace': 'true' },
+      h('p', { class: 'muted' }, t('geo.seoModeHint')),
+      seoWorkspace(S.seoData)
+    )
+  }
+
   function geoShell () {
     if (!S.state) return h('main', { class: 'page' }, h('div', { class: 'notice' }, t('common.loading')))
+    if (S.geoMode === 'seo') {
+      return h('main', { class: 'page' },
+        geoModeTabs(),
+        seoModeWorkspace()
+      )
+    }
     if (!(S.state.projects || []).length) {
       return h('main', { class: 'page' },
         projectToolbar(),
+        geoModeTabs(),
         h('div', { class: 'panel' }, h('p', { class: 'muted' }, t('geo.noProject')))
       )
     }
     return h('main', { class: 'page' },
       projectToolbar(),
       geoSummary(),
+      geoModeTabs(),
       h('div', { class: 'tabs' }, [
         ['dashboard', t('geo.dashboard')], ['report', t('geo.report')], ['questions', t('geo.questions')],
         ['knowledge', t('geo.knowledge')], ['brief', t('geo.landingBrief')], ['tasks', t('geo.tasks')], ['monitor', t('geo.monitor')],
@@ -1582,6 +1623,7 @@
         { title: t('geo.kbLegalName'), key: 'legalName' },
         { title: t('geo.kbPhones'), key: 'phones' },
         { title: t('geo.kbWebsite'), key: 'website' },
+        { title: t('geo.kbProject'), render: function (row) { return row.knowledgeProject ? badge(row.knowledgeProject, 'sky') : h('span', { class: 'muted' }, t('geo.kbProjectUnbound')) } },
         { title: t('geo.attachments'), render: function (row) { return String((row.attachments || []).length) } },
         {
           title: t('common.actions'),
@@ -1606,6 +1648,7 @@
         { title: t('geo.productCategory'), key: 'category' },
         { title: t('geo.productOrigin'), key: 'origin' },
         { title: t('geo.productPositioning'), key: 'positioning' },
+        { title: t('geo.kbProject'), render: function (row) { return row.knowledgeProject ? badge(row.knowledgeProject, 'sky') : h('span', { class: 'muted' }, t('geo.kbProjectUnbound')) } },
         { title: t('geo.images'), render: function (row) { return String((row.images || []).length) } },
         {
           title: t('common.actions'),
@@ -1622,13 +1665,47 @@
     )
   }
 
+  // 宿主「知识库」里用户自建的项目（分类）选项：不绑定 + 各项目（含条目数）。
+  function kbProjectOptions (current) {
+    var projects = (S.projectData && S.projectData.knowledgeProjects) || []
+    var options = [{ value: '', label: t('geo.kbProjectNone') }].concat(projects.map(function (item) {
+      return { value: item.name, label: item.name + '（' + item.count + '）' }
+    }))
+    if (current && !projects.some(function (item) { return item.name === current })) {
+      options.push({ value: current, label: current })
+    }
+    return options
+  }
+
+  function kbProjectField (value) {
+    return {
+      name: 'knowledgeProject',
+      label: t('geo.kbProject'),
+      type: 'select',
+      value: value.knowledgeProject || '',
+      options: kbProjectOptions(value.knowledgeProject || ''),
+      hint: t('geo.kbProjectHint')
+    }
+  }
+
   function openEnterpriseKbForm (row) {
     var value = row || {}
+    var hasProjects = ((S.projectData && S.projectData.knowledgeProjects) || []).length > 0
     openForm({
       title: row ? t('common.edit') + ' · ' + row.name : t('geo.addEnterpriseKb'),
       submitText: t('common.save'),
+      notice: hasProjects ? t('geo.kbProjectHint') : t('geo.kbProjectMissing'),
       fields: [
         { name: 'name', label: t('geo.kbName') + ' *', value: value.name || '', required: true },
+        kbProjectField(value),
+        !hasProjects
+          ? { name: 'kbProjectGo', label: '', type: 'custom', full: true,
+            render: function () {
+              return h('div', { class: 'toolbar', style: 'margin:0' },
+                h('button', { class: 'btn small', type: 'button', onclick: function () { window.open('/kb', '_blank') } }, t('geo.kbProjectGo')))
+            },
+            getter: function () { return null } }
+          : null,
         { name: 'legalName', label: t('geo.kbLegalName'), value: value.legalName || '' },
         { name: 'brandName', label: t('geo.kbBrandName'), value: value.brandName || '' },
         { name: 'brandShortName', label: t('geo.kbBrandShortName'), value: value.brandShortName || '' },
@@ -1653,11 +1730,22 @@
 
   function openProductKbForm (row) {
     var value = row || {}
+    var hasProjects = ((S.projectData && S.projectData.knowledgeProjects) || []).length > 0
     openForm({
       title: row ? t('common.edit') + ' · ' + row.name : t('geo.addProductKb'),
       submitText: t('common.save'),
+      notice: hasProjects ? t('geo.kbProjectHint') : t('geo.kbProjectMissing'),
       fields: [
         { name: 'name', label: t('geo.productName') + ' *', value: value.name || '', required: true },
+        kbProjectField(value),
+        !hasProjects
+          ? { name: 'kbProjectGo', label: '', type: 'custom', full: true,
+            render: function () {
+              return h('div', { class: 'toolbar', style: 'margin:0' },
+                h('button', { class: 'btn small', type: 'button', onclick: function () { window.open('/kb', '_blank') } }, t('geo.kbProjectGo')))
+            },
+            getter: function () { return null } }
+          : null,
         { name: 'spec', label: t('geo.productSpec'), value: value.spec || '' },
         { name: 'category', label: t('geo.productCategory'), value: value.category || '' },
         { name: 'origin', label: t('geo.productOrigin'), value: value.origin || '' },
@@ -1811,12 +1899,46 @@
     var questions = (data.questions || []).filter(function (item) { return item.status === 'ACTIVE' || (row && item.id === row.questionId) })
     var enterprise = data.enterpriseKbs || []
     var products = data.productKbs || []
+    var knowledgeProjects = data.knowledgeProjects || []
+    var kbOptions = function (list) {
+      return list.map(function (item) {
+        var suffix = item.knowledgeProject ? ' · ' + t('geo.kbProjectBoundTag', { name: item.knowledgeProject }) : ''
+        return { value: item.id, label: item.name + suffix }
+      })
+    }
     var value = row || {}
+    var kbHints = knowledgeProjects.length ? [t('geo.kbProjectSummaryHint')] : []
+    var noticeNode = function () {
+      return {
+        name: 'kbProjectNotice',
+        label: '',
+        type: 'custom',
+        full: true,
+        render: function () {
+          return h('div', { class: 'notice' },
+            h('div', null, t('geo.kbProjectMissingTask')),
+            h('div', { class: 'toolbar', style: 'margin:8px 0 0' },
+              h('button', { class: 'btn small primary', type: 'button', onclick: function () { window.open('/kb', '_blank') } }, t('geo.kbProjectGo'))))
+        },
+        getter: function () { return null }
+      }
+    }
     openForm({
       title: row ? t('common.edit') + ' · ' + row.name : t('geo.newTask'),
       submitText: t('common.save'),
       notice: t('geo.taskFormHint'),
       fields: [
+        knowledgeProjects.length === 0 ? noticeNode() : null,
+        enterprise.length === 0
+          ? { name: 'enterpriseKbNotice', label: t('geo.enterpriseKb'), type: 'custom', full: true,
+            render: function () {
+              return h('div', { class: 'notice' },
+                h('div', { class: 'toolbar', style: 'margin:0' },
+                  h('span', null, t('geo.noEnterpriseKbForTask')),
+                  h('button', { class: 'btn small', type: 'button', onclick: function () { S.geoView = 'knowledge'; popDetail() } }, t('geo.goKbTab'))))
+            },
+            getter: function () { return null } }
+          : null,
         { name: 'name', label: t('geo.taskName') + ' *', value: value.name || '', required: true, placeholder: t('geo.taskNamePlaceholder') },
         { name: 'platforms', label: t('geo.platforms') + ' *', type: 'multiselect', value: value.platforms || [], options: (meta.platforms || []).map(function (item) { return { value: item, label: item } }) },
         taskChannelField(row),
@@ -1828,12 +1950,16 @@
         {
           name: 'enterpriseKbId', label: t('geo.enterpriseKb') + ' *', type: 'select', required: true,
           value: value.enterpriseKbId || '',
-          options: enterprise.map(function (item) { return { value: item.id, label: item.name } })
+          hint: kbHints.join('；'),
+          options: enterprise.length
+            ? kbOptions(enterprise)
+            : [{ value: '', label: t('geo.noEnterpriseKbForTask') }]
         },
         {
           name: 'productKbId', label: t('geo.productKb'), type: 'select',
           value: value.productKbId || '',
-          options: [{ value: '', label: t('common.none') }].concat(products.map(function (item) { return { value: item.id, label: item.name } }))
+          hint: kbHints.join('；'),
+          options: [{ value: '', label: t('common.none') }].concat(kbOptions(products))
         },
         { name: 'auto', label: t('geo.taskAuto'), type: 'checkbox', value: Boolean(value.auto), placeholder: t('geo.taskAutoHint') },
         { name: 'cron', label: t('geo.taskRepeat'), type: 'select', value: value.cron || 'daily', options: [{ value: 'daily', label: t('geo.autoDaily') }, { value: 'weekly', label: t('geo.autoWeekly') }] },
@@ -2871,7 +2997,6 @@
     if (detail.kind === 'form') return detail.options.title || ''
     if (detail.kind === 'skill') return detail.skill.name
     if (detail.kind === 'artifact') return detail.artifact.title || t('skills.artifacts')
-    if (detail.kind === 'capabilities') return t('skills.capabilities')
     if (detail.kind === 'objection') return detail.row ? (detail.row.customer || t('obj.title')) : t('obj.title')
     if (detail.kind === 'lead' && detail.data) return detail.data.name
     if (detail.kind === 'connection') return detail.row.name
@@ -2896,7 +3021,6 @@
     if (detail.kind === 'skill') return skillRunPage(detail)
     if (detail.kind === 'artifact') return artifactPage(detail)
     if (MIGRATED_VIEWS[detail.kind]) return migratedShell()
-    if (detail.kind === 'capabilities') return capabilitiesView()
     if (detail.kind === 'objection') return objectionDetailPage(detail)
     if (detail.kind === 'lead') return leadDetailPage(detail)
     if (detail.kind === 'connection') return connectionDetailPage(detail)
@@ -2933,7 +3057,12 @@
       var getter
       var writeBack = null
       var boxes = null
-      if (field.type === 'textarea') {
+      if (field.type === 'password') {
+        input = h('input', { id: controlId, type: 'password', placeholder: field.placeholder || '', autocomplete: 'off' })
+        input.value = field.value === undefined || field.value === null ? '' : String(field.value)
+        getter = function () { return input.value }
+        writeBack = function () { field.value = input.value }
+      } else if (field.type === 'textarea') {
         input = h('textarea', { id: controlId, placeholder: field.placeholder || '' })
         input.value = field.value === undefined || field.value === null ? '' : String(field.value)
         getter = function () { return input.value }
@@ -3214,63 +3343,7 @@
 
   // 技能库不再有独立的详情页与页签：技能卡平铺在营销工具主页，点开即进入运行页。
 
-  // ---------- 渠道连接 / 定时任务（对齐平台技能库的同名视图） ----------
-
-  function capabilitiesView () {
-    var rows = (S.skillsData && S.skillsData.capabilities) || []
-    return h('div', null,
-      h('div', { class: 'notice' }, t('skills.capabilitiesHint')),
-      h('div', { class: 'toolbar' },
-        h('div', { class: 'spacer' }),
-        h('button', { class: 'btn primary', onclick: function () { openCapabilityForm(null) } }, '＋ ' + t('skills.connect'))
-      ),
-      rows.length ? table([
-        { title: t('skills.capName'), key: 'name', class: 'cell-strong' },
-        { title: t('skills.capAccount'), key: 'accountName' },
-        { title: t('skills.capState'), render: function (row) { return row.connected ? badge(t('skills.connected'), 'green') : badge(t('skills.disconnected'), 'gray') } },
-        { title: t('skills.capSync'), render: function (row) { return row.lastSyncAt ? new Date(row.lastSyncAt).toLocaleString() : '—' } },
-        {
-          title: t('common.actions'),
-          render: function (row) {
-            return h('div', { class: 'toolbar', style: 'margin:0' },
-              h('button', { class: 'btn small', onclick: function () { openCapabilityForm(row) } }, t('common.edit')),
-              row.connected ? h('button', { class: 'btn small danger', onclick: function () { void disconnectCapability(row) } }, t('skills.disconnect')) : null
-            )
-          }
-        }
-      ], rows) : h('div', { class: 'notice' }, t('skills.noCapabilities'))
-    )
-  }
-
-  function openCapabilityForm (row) {
-    openForm({
-      title: row ? t('common.edit') : t('skills.connect'),
-      submitText: t('common.save'),
-      fields: [
-        { name: 'key', label: t('skills.capKey'), value: row ? row.key : '', required: true },
-        { name: 'name', label: t('skills.capName'), value: row ? row.name : '' },
-        { name: 'accountName', label: t('skills.capAccount'), value: row ? row.accountName : '', required: true },
-        { name: 'credential', label: t('skills.capCredential'), placeholder: t('skills.capCredentialHint') },
-        { name: 'note', label: t('skills.capNote'), value: row ? row.note : '' }
-      ],
-      onSubmit: async function (values) {
-        await api('capability/connect', values)
-        await loadSkills()
-        toast(t('common.saved'), 'ok')
-        render()
-      }
-    })
-  }
-
-  async function disconnectCapability (row) {
-    if (!(await confirmDialog(t('skills.disconnect'), t('skills.disconnectConfirm', { name: row.name }), { confirmLabel: t('skills.disconnect') }))) return
-    try {
-      await api('capability/disconnect', { key: row.key })
-      await loadSkills()
-      toast(t('common.saved'), 'ok')
-      render()
-    } catch (error) { reportError(t('common.error'), error) }
-  }
+  // 渠道连接已迁入「新媒体矩阵运营 → 渠道连接」（panel/hub-views-accounts.js 的 'capabilities' 视图）。
 
   /** 技能卡点开即进入它的运行页（一层页面，不是弹层）。 */
   function openSkillRun (skill) {
@@ -4481,22 +4554,11 @@
 
   // ---------- SEO 优化（字段对齐平台 packages/contracts/src/seo.ts） ----------
 
-  function seoShell () {
-    if (!S.seoData) {
-      if (!S.busy) {
-        S.busy = true
-        void loadSeo().then(function () { S.busy = false; render() })
-      }
-      return h('main', { class: 'page' }, h('div', { class: 'notice' }, t('common.loading')))
-    }
-    var data = S.seoData
+  /** SEO 工作区本体（项目栏 + SEO 页签 + 当前页签内容），供 GEOSEO 模式复用，不重复渲染 main / hero。 */
+  function seoWorkspace (data) {
     var views = (data.meta && data.meta.views) || []
-    return h('main', { class: 'page' },
+    return h('div', { 'data-seo-workspace': 'true' },
       data.loadError ? h('div', { class: 'notice error' }, t('common.error')) : null,
-      h('section', { class: 'hero' },
-        h('h2', { text: t('seo.title') }),
-        h('p', { text: t('seo.hint') })
-      ),
       seoProjectBar(data),
       data.project
         ? h('div', { class: 'tabs' }, views.map(function (view) {
@@ -4507,6 +4569,24 @@
         }))
         : h('div', { class: 'notice' }, t('seo.noProject')),
       data.project ? seoViewContent(data) : null
+    )
+  }
+
+  function seoShell () {
+    if (!S.seoData) {
+      if (!S.busy) {
+        S.busy = true
+        void loadSeo().then(function () { S.busy = false; render() })
+      }
+      return h('main', { class: 'page' }, h('div', { class: 'notice' }, t('common.loading')))
+    }
+    var data = S.seoData
+    return h('main', { class: 'page' },
+      h('section', { class: 'hero' },
+        h('h2', { text: t('seo.title') }),
+        h('p', { text: t('seo.hint') })
+      ),
+      seoWorkspace(data)
     )
   }
 

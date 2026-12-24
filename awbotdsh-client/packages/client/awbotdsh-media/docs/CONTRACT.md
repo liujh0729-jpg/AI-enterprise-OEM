@@ -113,7 +113,7 @@ creation_library    素材与产物
 creation_models     模型目录与能力
 creation_stage      3D 场景/摄像机/关键帧（Stage：list/get/create/save/镜头与角色/关键帧/时间轴/plan/delete/export/import_blend/blender_status/generate3d）
 creation_garment    3D 服装设计（内置版型 / 试衣 / PBD 布料模拟 / 导出 / 图片生成 3D：env/templates/catalog3d/list/get/create/save/delete/simulate/export/generate3d）
-creation_tools      工具箱/ComfyUI/VectCut
+creation_tools      工具箱/ComfyUI/AIPDDCut
 ```
 
 结果形状为 `ToolResult`：`taskId?`、`artifactIds`、`warnings`、`resolvedModel`。只返回稳定 ID（`projectId`/`jobId`/`artifactId`），不返回整库状态、settings/凭据或内部路径。旧 `drama_*` 仅作兼容别名，不扩展。`creation_job` 当前只提供 `status` / `cancel`；断点恢复只在 HTTP `POST /jobs/{id}/resume` 开放（§1.3），工具面不额外暴露恢复动作。
@@ -150,6 +150,7 @@ asset.imported
 - 设置页只提供两个默认勾选的开关（IPv6 本机直连、AWBotDSH 数字资产管理）。保存时提交 `{ assetChannel: 'local', assetPublicBaseUrl }`，取消 IPv6 则地址为空串；两项都不勾时拒绝保存。数字资产管理是否优先由宿主按服务状态判定，不由这两个开关提交。
 - 云同步（`artifactSync.cloud`）只经平台资产服务：未就绪时工具箱任务前置检查阻断，建项目降级为警告；上传成功后写回外链，台账写回失败按 `pending` 标记待重试。
 - `GET/POST /asset-channel` 读写这些设置，`POST /asset-channel-test` 探测当前通道并返回 `{ ok, channel, url, detail }`。
+- 参考素材（`references`）可以保存本机地址（`/drama-media/<项目>/<相对路径>`、`/drama-asset/<令牌>` 或项目内相对路径）。图片模型直接把本机文件作为 multipart 参考字节读取，不要求公网地址；需要公网地址的模型接口（如视频）在生成时逐个解析：`http(s)` 地址直接使用，台账已有 `externalUrl` 直接复用，本地素材才自动上传换取公网地址（平台数字资产 → TOS → 已配置的公开直连地址），都没有时抛出可操作提示。参考用途的 `POST /asset-link` 在无公开地址时（`allowLocal: true`）返回项目内 `/drama-media/...` 地址，复制外链用途仍明确报缺公开地址。
 
 ## 5. 存储 schema 版本规则
 

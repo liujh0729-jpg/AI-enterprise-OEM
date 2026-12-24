@@ -94,7 +94,7 @@ const DEFERRED = new Set([
   'daily_prototype_update', 'daily_prototype_apply', 'daily_prototype_text_patch', 'daily_prototype_export', 'daily_prototype_generate_image',
   'daily_code_project', 'daily_code_doctor', 'daily_code_scripts', 'daily_code_open', 'daily_code_git',
   'daily_code_stop', 'daily_code_log', 'daily_code_preview', 'daily_code_artifacts', 'daily_code_package',
-  'daily_code_wechat', 'daily_code_android', 'daily_code_ios', 'daily_code_self_heal', 'daily_word_block_update', 'daily_word_apply', 'daily_word_generate', 'daily_word_import', 'daily_ppt_apply', 'daily_ppt_generate', 'daily_prototype_design',
+  'daily_code_wechat', 'daily_code_android', 'daily_code_ios', 'daily_code_self_heal', 'daily_code_apitest', 'daily_word_block_update', 'daily_word_apply', 'daily_word_generate', 'daily_word_import', 'daily_ppt_apply', 'daily_ppt_generate', 'daily_prototype_design',
   // 编程卡片：13 个工具全部延迟，避免常驻挤占上下文。
   'daily_code_project', 'daily_code_doctor', 'daily_code_scripts', 'daily_code_open', 'daily_code_git',
   'daily_code_run', 'daily_code_stop', 'daily_code_log', 'daily_code_preview', 'daily_code_artifacts',
@@ -138,7 +138,7 @@ const DEFERRED = new Set([
 describe('registered tool surface', () => {
   it('registers uniquely named tools', () => {
     const names = registeredSurface().map(tool => tool.name)
-    expect(names).toHaveLength(240)
+    expect(names).toHaveLength(241)
     expect(new Set(names).size).toBe(names.length)
   })
 

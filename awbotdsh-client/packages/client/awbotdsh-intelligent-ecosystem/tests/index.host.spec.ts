@@ -50,6 +50,11 @@ describe('plugin entry', () => {
     expect(skills).toContain('ui-ux-pro-max')
     expect(skills).toContain('reverse-engineer-anything')
     expect(skills).toContain('awbotdsh-feishu')
+    // 编程原则：ub-mode 工程原则与 UX/IxD 设计规范作为运行时技能注册。
+    expect(skills).toContain('ub-mode')
+    expect(skills).toContain('ux-ixd-design')
+    // API/UI 测试框架：daily_code_apitest 的完整用法作为运行时技能注册。
+    expect(skills).toContain('api-ui-testing')
     expect(routes).toEqual(expect.arrayContaining(['/intelligent-work', '/api/intelligent-work', '/api/intelligent-work/bigdata', '/intelligent-work/mcp']))
     expect(routes).not.toContain('/bigdata/status')
     expect(routes).not.toContain('/bigdata/query')
@@ -81,10 +86,14 @@ describe('plugin entry', () => {
     expect(ctx.get('awbotdshMail')).toBeDefined()
     expect(ctx.get('awbotdshAppCenter')).toBeDefined()
     expect(ctx.get('awbotdshIdentity')).toBeDefined()
-    const knowledge = ctx.get('awbotdshKnowledge') as { context?: unknown; projects?: unknown; personas?: unknown } | undefined
+    const knowledge = ctx.get('awbotdshKnowledge') as { context?: unknown; projects?: unknown; personas?: unknown; projectEntries?: unknown; createEntry?: unknown; importEntries?: unknown } | undefined
     expect(typeof knowledge?.context).toBe('function')
     expect(typeof knowledge?.projects).toBe('function')
     expect(typeof knowledge?.personas).toBe('function')
+    // 写入面与按项目取全文：其它域（营销 / GEO）通过该服务沉淀与引用知识。
+    expect(typeof knowledge?.projectEntries).toBe('function')
+    expect(typeof knowledge?.createEntry).toBe('function')
+    expect(typeof knowledge?.importEntries).toBe('function')
     const info = ctx.get('awbotdshEcosystemInfo') as EcosystemInfo
     expect(info.capabilities).toEqual(expect.arrayContaining([
       'documents.word', 'diagrams.prototype', 'runner.execute', 'mail.send', 'appcenter.catalog',
@@ -121,6 +130,11 @@ describe('plugin entry', () => {
     })
     expect(rea?.entry.args).toContain('mcp')
     expect(sections.some(spec => spec.name === 'reverse-engineering-mcp')).toBe(true)
+    // 编程原则与 UX/IxD 设计规范也作为系统提示段落注入。
+    expect(sections.some(spec => spec.name === 'ub-mode')).toBe(true)
+    expect(sections.some(spec => spec.name === 'ux-ixd-design')).toBe(true)
+    // API/UI 测试框架的系统提示段落。
+    expect(sections.some(spec => spec.name === 'api-ui-testing')).toBe(true)
     await base.fiber.dispose()
   })
 

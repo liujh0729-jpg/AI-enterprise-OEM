@@ -59,7 +59,7 @@ export function defaultSettings(): DramaSettings {
   return {
     appearance: 'follow',
     workspaceDir: join(pluginRoot(), 'projects'),
-    vectcutDir: '',
+    aipddcutDir: '',
     textSelection: null,
     repairSelection: null,
     visionSelection: null,
@@ -172,12 +172,12 @@ export function normalizeSettings(raw: unknown, base: DramaSettings = defaultSet
   const visionProvider = cleanText(vision?.provider, 200)
   const visionModel = cleanText(vision?.model, 200)
   const workspace = (typeof input.workspaceDir === 'string' && input.workspaceDir ? input.workspaceDir : base.workspaceDir).trim()
-  const drafts = (typeof input.vectcutDir === 'string' ? input.vectcutDir : base.vectcutDir).trim()
+  const drafts = (typeof input.aipddcutDir === 'string' ? input.aipddcutDir : base.aipddcutDir).trim()
   const dimension = Number(input.embeddingDimension)
   return {
     appearance: input.appearance === 'light' || input.appearance === 'dark' || input.appearance === 'follow' ? input.appearance : base.appearance,
     workspaceDir: workspace || base.workspaceDir,
-    vectcutDir: drafts,
+    aipddcutDir: drafts,
     textSelection: provider && model ? { provider, model } : null,
     repairSelection: repairProvider && repairModel ? { provider: repairProvider, model: repairModel } : null,
     visionSelection: visionModel ? { provider: visionProvider, model: visionModel } : null,

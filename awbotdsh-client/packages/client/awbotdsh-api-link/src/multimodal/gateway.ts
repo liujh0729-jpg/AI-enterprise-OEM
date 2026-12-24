@@ -136,6 +136,9 @@ function errorDetail(text: string): string {
   }
 }
 
+/** 网关在等待上游时给出的超时状态：请求可能已经被上游处理完。 */
+const GATEWAY_TIMEOUT_STATUSES: ReadonlySet<number> = new Set([408, 504, 524])
+
 export async function apiJson(ctx: Context, path: string, request: ApiRequest): Promise<unknown> {
   const response = await apiResponse(ctx, path, request)
   const text = await response.text()
@@ -145,7 +148,17 @@ export async function apiJson(ctx: Context, path: string, request: ApiRequest): 
   if (response.status === 402) {
     throw new AipddGuidanceError(`AIPDD ${path} 余额不足（HTTP 402）：${errorDetail(text) || 'Insufficient wallet quota'}。请先到平台充值，或在「应用设置 → API 与平台连接」切换计费/模型后重试`)
   }
-  if (!response.ok) throw new Error(`AIPDD ${path} 失败（HTTP ${response.status}）${retryNote(responseAttempts(response))}${errorDetail(text) ? `：${errorDetail(text)}` : ''}`)
+  if (!response.ok) {
+    const detail = errorDetail(text)
+    if (GATEWAY_TIMEOUT_STATUSES.has(response.status)) {
+      // 524/504 是 AIPDD 网关等待上游超时，不代表模型没生成：明确说明并提示先确认再重试，避免重复扣费。
+      throw new Error(
+        `AIPDD ${path} 网关超时（HTTP ${response.status}）${retryNote(responseAttempts(response))}${detail ? `：${detail}` : ''}。`
+        + '上游可能仍在生成或已生成：请先到 AIPDD 平台查看生成记录/结果，确认没有产物后再重试，以免重复计费。',
+      )
+    }
+    throw new Error(`AIPDD ${path} 失败（HTTP ${response.status}）${retryNote(responseAttempts(response))}${detail ? `：${detail}` : ''}`)
+  }
   if (!text.trim()) return undefined
   let parsed: unknown
   try {

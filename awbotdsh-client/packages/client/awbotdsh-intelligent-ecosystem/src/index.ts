@@ -28,7 +28,7 @@ import { bigdataTools } from './bigdata/tools.ts'
 import { CorpusService } from './corpus/service.ts'
 import { IntelService } from './intel/service.ts'
 import { intelTools } from './intel/tools.ts'
-import { createLlmRunner } from './llm.ts'
+import { createLlmRunner, type LlmRunner } from './llm.ts'
 import { commentSignalTools } from './media-comments.ts'
 import { createMarketingTools } from './marketing/tools.ts'
 import { applyMarketing } from './awb-marketing/index.ts'
@@ -45,6 +45,7 @@ import { createHostTicketService } from './core/tickets-host.ts'
 import { registerRoomTicketRoutes } from './apps/tickets-route.ts'
 import { createAppsRuntime, createAppsService } from './apps/runtime.ts'
 import { registerAppsRoutes } from './apps/routes.ts'
+import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { dshHome } from './settings.ts'
@@ -64,6 +65,7 @@ import { dailyTools } from './daily/tools.ts'
 import { codeTools } from './daily/code/tools.ts'
 import { ReverseMcpService, type ReverseMcpManagerLike } from './daily/code/reverse.ts'
 import { buildRepairPrompt, repairablePluginPackages } from './daily/code/self-heal.ts'
+import type { ApiTestRunnerDeps } from './daily/code/apitest/runner.ts'
 import type { CodeEnvProvider, CodeExecutor } from './daily/code/service.ts'
 import { flowchartTools } from './daily/flowchart/tools.ts'
 import { mindmapTools } from './daily/mindmap/tools.ts'
@@ -88,6 +90,28 @@ import {
   REVERSE_ENGINEERING_SKILL_NAME,
   REVERSE_ENGINEERING_SKILL_WHEN_TO_USE,
 } from './daily/code/reverse-skill.ts'
+import {
+  UB_MODE_PRINCIPLES,
+  UB_MODE_SECTION_NAME,
+  UB_MODE_SKILL_CONTENT,
+  UB_MODE_SKILL_DESCRIPTION,
+  UB_MODE_SKILL_NAME,
+  UB_MODE_SKILL_WHEN_TO_USE,
+  UX_IXD_PRINCIPLES,
+  UX_IXD_SECTION_NAME,
+  UX_IXD_SKILL_CONTENT,
+  UX_IXD_SKILL_DESCRIPTION,
+  UX_IXD_SKILL_NAME,
+  UX_IXD_SKILL_WHEN_TO_USE,
+} from './daily/code/coding-principles.ts'
+import {
+  API_TEST_SKILL_CONTENT,
+  API_TEST_SKILL_DESCRIPTION,
+  API_TEST_SKILL_NAME,
+  API_TEST_SKILL_WHEN_TO_USE,
+  API_TEST_SYSTEM_PROMPT,
+  API_TEST_SYSTEM_PROMPT_NAME,
+} from './daily/code/apitest-skill.ts'
 import { apply as applyKnowledge } from './knowledge/index.ts'
 import { useLinkServiceScope } from './shared/device-binding.ts'
 import { InsightService } from './service.ts'
@@ -198,6 +222,81 @@ function createShellExecutor (ctx: Context): CodeExecutor | undefined {
       return { kill: () => execution.kill(), done }
     },
   }
+}
+
+/** 测试框架调用的宿主工具批处理结果中本文件读取的字段。 */
+interface HostToolBatchLike {
+  results?: ReadonlyArray<{ result?: { isError?: boolean; content?: ReadonlyArray<{ type?: string; text?: string }> } }>
+}
+
+/**
+ * API/UI 测试框架的宿主依赖：
+ * - callTool：经 ctx.tools.execute 调用 AWBotDSH 已注册的全部工具（受管 Chromium 浏览器、RPA、知识库、办公、模型相关等）；
+ * - complete：经宿主模型网关生成文本；
+ * - runShell：经宿主 shell 执行器执行命令（仅桌面端有）。
+ * @param ctx - 宿主上下文。
+ * @param llm - 模型网关封装。
+ * @param codeExecutor - 编程卡片用的 shell 执行器；缺省时 shell 步骤报可行动错误。
+ * @returns 注入给 ApiTestService 的依赖；宿主能力缺失的项不提供，运行时由引擎给出明确提示。
+ */
+function createApiTestDeps(ctx: Context, llm: LlmRunner, codeExecutor: CodeExecutor | undefined): ApiTestRunnerDeps {
+  const tools = ctx.get('tools') as {
+    execute?: (input: {
+      calls: Array<{ type: 'tool-call'; id: string; name: string; arguments: string }>
+      signal: AbortSignal
+      agent?: unknown
+    }) => Promise<HostToolBatchLike>
+  } | undefined
+  const deps: ApiTestRunnerDeps = {
+    complete: async input => await llm.complete({ system: input.system, user: input.user }),
+  }
+  const executeTools = tools?.execute
+  if (typeof executeTools === 'function') {
+    deps.callTool = async (name, args, signal) => {
+      const agent = activeHostAgent(ctx)
+      const batch = await executeTools({
+        calls: [{ type: 'tool-call', id: `apitest-${randomUUID()}`, name, arguments: JSON.stringify(args ?? {}) }],
+        signal: signal ?? new AbortController().signal,
+        ...(agent !== undefined ? { agent } : {}),
+      })
+      const result = batch.results?.[0]?.result
+      if (result === undefined) throw new Error(`宿主工具没有返回结果：${name}`)
+      const textValue = (result.content ?? []).map(block => block.type === 'text' ? block.text ?? '' : '').join('\n').trim()
+      if (result.isError) throw new Error(textValue || `宿主工具执行失败：${name}`)
+      if (textValue === '') return null
+      try {
+        return JSON.parse(textValue) as unknown
+      } catch {
+        return textValue
+      }
+    }
+  }
+  if (codeExecutor !== undefined) {
+    const executor = codeExecutor
+    deps.runShell = async (command, cwd) => {
+      let output = ''
+      const handle = await executor.start({
+        command,
+        cwd,
+        onData: (chunk) => { output += chunk },
+      })
+      const { exitCode } = await handle.done
+      return { exitCode, output }
+    }
+  }
+  return deps
+}
+
+/**
+ * 取一个活动 Agent 给工具调用提供作用域：优先正在运行的，否则取列表第一个。
+ * @param ctx - 宿主上下文。
+ * @returns Agent 对象；没有活动 Agent 时为 undefined（工具不带作用域调用）。
+ */
+function activeHostAgent(ctx: Context): unknown {
+  const agents = record(ctx.get('agents'))
+  const listed = typeof agents.list === 'function' ? (agents.list as () => unknown).call(agents) : []
+  const live = records(listed)
+  return live.find(agent => record(agent).status === 'running') ?? live[0]
 }
 
 /** 智慧分析宿主端：本机数据、独立面板、网页采集与本机定时任务；大数据分片为可选叠加层。 */
@@ -328,9 +427,39 @@ export async function apply(ctx: Context): Promise<void> {
       }) as (() => void) | undefined
       return () => { dispose?.() }
     }, 'awbotdsh-intelligent-ecosystem: 逆向工程 MCP 提示')
+    // ub-mode 编程原则与 UX/IxD 设计规范：写代码与做界面时始终遵守，减少屎山代码、优化客户体验。
+    promptCtx.effect(() => {
+      const dispose = promptService.section({
+        name: UB_MODE_SECTION_NAME,
+        order: promptService.getSectionOrder?.('MCP_SERVERS') ?? 60000,
+        interpolate: false,
+        text: () => UB_MODE_PRINCIPLES,
+      }) as (() => void) | undefined
+      return () => { dispose?.() }
+    }, 'awbotdsh-intelligent-ecosystem: ub-mode 编程原则提示')
+    promptCtx.effect(() => {
+      const dispose = promptService.section({
+        name: UX_IXD_SECTION_NAME,
+        order: (promptService.getSectionOrder?.('MCP_SERVERS') ?? 60000) + 1,
+        interpolate: false,
+        text: () => UX_IXD_PRINCIPLES,
+      }) as (() => void) | undefined
+      return () => { dispose?.() }
+    }, 'awbotdsh-intelligent-ecosystem: UX/IxD 设计规范提示')
+    // API/UI 测试框架：告知 Agent 可用 daily_code_apitest 做接口/页面测试。
+    promptCtx.effect(() => {
+      const dispose = promptService.section({
+        name: API_TEST_SYSTEM_PROMPT_NAME,
+        order: (promptService.getSectionOrder?.('MCP_SERVERS') ?? 60000) + 2,
+        interpolate: false,
+        text: () => API_TEST_SYSTEM_PROMPT,
+      }) as (() => void) | undefined
+      return () => { dispose?.() }
+    }, 'awbotdsh-intelligent-ecosystem: API/UI 测试框架提示')
   })
+  const dailyLlm = createLlmRunner(ctx, () => service.getSettings())
   const daily = await DailyService.create({
-    llm: createLlmRunner(ctx, () => service.getSettings()),
+    llm: dailyLlm,
     web: ctx.web,
     knowledge: (query, limit) => knowledge.context(query, limit),
     knowledgeProjects: () => knowledge.projects(),
@@ -345,6 +474,8 @@ export async function apply(ctx: Context): Promise<void> {
       ...(codeExecutor ? { executor: codeExecutor } : {}),
       ...(codeEnv ? { env: codeEnv } : {}),
       reverse,
+      // API/UI 测试框架：可调用 AWBotDSH 全部工具（含受管 Chromium 浏览器）、模型网关与宿主 shell。
+      apiTest: createApiTestDeps(ctx, dailyLlm, codeExecutor),
     },
     office,
     browser: {
@@ -570,7 +701,10 @@ export async function apply(ctx: Context): Promise<void> {
   const meetingMcpEnv = registerMeetingMcpBridge(ctx, meeting, meetingAssistant)
   registerBuiltinMcp(ctx, { ...officeMcpEnv, ...meetingMcpEnv })
   // 路由在会议与 P2P 装配之后注册：会议入口需要已注入 DHT 寻址依赖的实例。
-  registerRoutes(ctx, service, intel, corpus, prospect, analyses, daily, mail, meeting, assetAssist, feishu, feishuProducts, meetingAssistant)
+  registerRoutes(
+    ctx, service, intel, corpus, prospect, analyses, daily, mail, meeting, assetAssist, feishu, feishuProducts,
+    meetingAssistant,
+  )
 
   // 数字资产：云盘台账 + 做种记录 + 旧小世界数据迁移；公开分享面沿用旧 token。
   const assets = await AssetsService.create(ctx, {
@@ -662,6 +796,29 @@ export async function apply(ctx: Context): Promise<void> {
     source: 'runtime',
     content: FEISHU_SKILL_CONTENT,
     whenToUse: FEISHU_SKILL_WHEN_TO_USE,
+  }))
+  // 编程原则：ub-mode 工程纪律（减少屎山代码）与 UX/IxD 设计规范（优化客户体验），来源为随包内置的运行时技能。
+  ctx.effect(() => ctx.skills.register({
+    name: UB_MODE_SKILL_NAME,
+    description: UB_MODE_SKILL_DESCRIPTION,
+    source: 'runtime',
+    content: UB_MODE_SKILL_CONTENT,
+    whenToUse: UB_MODE_SKILL_WHEN_TO_USE,
+  }))
+  ctx.effect(() => ctx.skills.register({
+    name: UX_IXD_SKILL_NAME,
+    description: UX_IXD_SKILL_DESCRIPTION,
+    source: 'runtime',
+    content: UX_IXD_SKILL_CONTENT,
+    whenToUse: UX_IXD_SKILL_WHEN_TO_USE,
+  }))
+  // API/UI 测试框架：daily_code_apitest 工具的完整用法与用例格式。
+  ctx.effect(() => ctx.skills.register({
+    name: API_TEST_SKILL_NAME,
+    description: API_TEST_SKILL_DESCRIPTION,
+    source: 'runtime',
+    content: API_TEST_SKILL_CONTENT,
+    whenToUse: API_TEST_SKILL_WHEN_TO_USE,
   }))
   ctx.logger.info('智慧分析已启用：/insight（本机为主 + 共享网络 + 官方兜底）')
 }

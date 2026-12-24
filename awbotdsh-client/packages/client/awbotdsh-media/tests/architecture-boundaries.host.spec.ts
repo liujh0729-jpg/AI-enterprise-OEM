@@ -407,7 +407,7 @@ const ARTIFACT_SYNONYM_ALLOW: ReadonlyMap<string, string> = new Map([
   ['src/jobs-adapters.ts', 'LegacyJob 兼容读模型的结果投射'],
   ['src/library/artifact-sync.ts', '同步选项携带旧任务原始 result（迁移期）'],
   ['src/tools/comfyui/host/mcp.ts', 'JSON-RPC 响应包络的 result 字段（MCP 协议原样解码）'],
-  ['src/tools/vectcut/tools.ts', 'ToolOptions.output 是工具输出 schema 声明，不是产物'],
+  ['src/tools/aipddcut/tools.ts', 'ToolOptions.output 是工具输出 schema 声明，不是产物'],
   ['src/harness/adapters/comfyui.ts', 'defineTool 的 output 是宿主工具 API 的输出 schema 字段，不是产物'],
   ['src/harness/adapters/kdenlive.ts', 'defineTool 的 output 是宿主工具 API 的输出 schema 字段，不是产物'],
   ['src/harness/adapters/obs-tools.ts', 'defineTool 的 output 是宿主工具 API 的输出 schema 字段，不是产物'],

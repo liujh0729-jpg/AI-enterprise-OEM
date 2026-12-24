@@ -82,6 +82,7 @@
   hub.text['hub.nav.item.trade'] = { zh: '外贸线索', en: 'Trade leads' }
   hub.text['hub.nav.item.project-sales'] = { zh: '项目商机', en: 'Project opportunities' }
   hub.text['hub.nav.item.credentials'] = { zh: '平台授权', en: 'Credentials' }
+  hub.text['hub.nav.item.capabilities'] = { zh: '渠道连接', en: 'Channel connections' }
   hub.text['hub.nav.item.risk'] = { zh: '风控中心', en: 'Risk center' }
   hub.text['hub.nav.item.notify'] = { zh: '通知渠道', en: 'Notifications' }
   hub.text['hub.nav.item.skills'] = { zh: '技能库', en: 'Skills' }
@@ -145,6 +146,7 @@
     ] },
     { key: 'security', label: '安全与系统', labelKey: 'hub.nav.group.security', items: [
       { key: 'credentials', label: '平台授权', labelKey: 'hub.nav.item.credentials', icon: '⚿' },
+      { key: 'capabilities', label: '渠道连接', labelKey: 'hub.nav.item.capabilities', icon: '⇄' },
       { key: 'risk', label: '风控中心', labelKey: 'hub.nav.item.risk', icon: '◇' },
       { key: 'notify', label: '通知渠道', labelKey: 'hub.nav.item.notify', icon: '♫' },
       { key: 'skills', label: '技能库', labelKey: 'hub.nav.item.skills', icon: '⌘' },

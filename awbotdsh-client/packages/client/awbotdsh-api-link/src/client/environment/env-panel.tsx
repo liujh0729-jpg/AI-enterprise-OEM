@@ -32,10 +32,10 @@ const ITEM_LABEL_KEYS: Record<string, LinkKey> = {
   comfyui: 'env.item.comfyui',
   'comfyui-custom-nodes': 'env.item.comfyui-custom-nodes',
   blender: 'env.item.blender',
-  vectcut: 'env.item.vectcut',
-  'vectcut-editor': 'env.item.vectcut-editor',
-  'vectcut-editor-app': 'env.item.vectcut-editor-app',
-  'vectcut-draft-writable': 'env.item.vectcut-draft-writable',
+  aipddcut: 'env.item.aipddcut',
+  'aipddcut-editor': 'env.item.aipddcut-editor',
+  'aipddcut-editor-app': 'env.item.aipddcut-editor-app',
+  'aipddcut-draft-writable': 'env.item.aipddcut-draft-writable',
   'key-aipdd': 'env.item.key-aipdd',
   'model-gateway': 'env.item.model-gateway',
   'media-api': 'env.item.media-api',
@@ -65,12 +65,12 @@ const GROUP_LABEL_KEYS: Record<EnvGroup, LinkKey> = {
   code: 'env.group.code',
   drama: 'env.group.drama',
   render: 'env.group.render',
-  vectcut: 'env.group.vectcut',
+  aipddcut: 'env.group.aipddcut',
   credentials: 'env.group.credentials',
   network: 'env.group.network',
 }
 
-const GROUPS: readonly EnvGroup[] = ['runtime', 'code', 'drama', 'render', 'vectcut', 'credentials', 'network']
+const GROUPS: readonly EnvGroup[] = ['runtime', 'code', 'drama', 'render', 'aipddcut', 'credentials', 'network']
 
 const STATUS_LABEL_KEYS: Record<EnvStatus, LinkKey> = {
   ok: 'env.status.ok',

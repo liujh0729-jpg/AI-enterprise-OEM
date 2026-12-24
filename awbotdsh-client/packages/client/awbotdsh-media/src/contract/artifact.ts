@@ -37,8 +37,8 @@ export type ArtifactKind =
 /** 候选组槽位，与 Beat 绑定槽位一一对应。 */
 export type ArtifactSlot = 'firstFrame' | 'video' | 'audio' | 'music' | 'thumbnail' | 'export'
 
-/** 生成通道：宿主模型目录、本机 ComfyUI、VectCut、工具箱等。 */
-export type Channel = 'host' | 'local' | 'comfyui' | 'vectcut' | 'toolbox'
+/** 生成通道：宿主模型目录、本机 ComfyUI、AIPDDCut、工具箱等。 */
+export type Channel = 'host' | 'local' | 'comfyui' | 'aipddcut' | 'toolbox'
 
 /** 生成来源；缺少 provenance 的产物不得进入候选组或绑定。 */
 export interface Provenance {

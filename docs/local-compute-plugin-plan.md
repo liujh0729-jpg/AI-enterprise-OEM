@@ -61,7 +61,7 @@ AIPDD 桌面端 = Vue3 前端 + Tauri2 Shell + 两个 sidecar。
 | Ollama | 本地服务 `ollama-default`，托管 `ollama serve` | 127.0.0.1:11434 |
 | ComfyUI | 托管 + 便携包两种 | 便携默认 8188，LTX 8190 |
 | FunASR / LightX2V | Python sidecar 运行时 | 由 local-service 拉起 |
-| LLM / VectCut | 推理与剪辑适配器 | worker 内执行 |
+| LLM / AIPDDCut | 推理与剪辑适配器 | worker 内执行 |
 
 ### 1.3 接单协议与鉴权（参考实现的行为事实）
 

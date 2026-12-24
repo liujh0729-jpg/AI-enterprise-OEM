@@ -21,8 +21,9 @@ import {
   MAIL_LIMITS, type MailAccount, type MailDraft, type MailRule, type MailStore,
 } from './mail-state.ts'
 import {
-  briefingPrompt, cleanPrompt, digestPrompt, extractHtml, htmlMailPrompt, parseAiRules, parseCleanDecisions,
-  parseSplitViews, rulesPrompt, sanitizeGeneratedHtml, splitPrompt, stylePrompt, type AiRuleDraft, type SplitView,
+  briefingPrompt, campaignPrompt, cleanPrompt, digestPrompt, extractHtml, htmlMailPrompt, parseAiRules, parseCampaign,
+  parseCleanDecisions, parseSplitViews, rulesPrompt, sanitizeGeneratedHtml, splitPrompt, stylePrompt,
+  type AiRuleDraft, type CampaignEmail, type SplitView,
 } from './mail-ai.ts'
 
 /** 按名字读写口令的通道（由装配层的凭据服务提供）。 */
@@ -347,6 +348,8 @@ export class MailEngine {
         return { removed: store.removeBlocked(field(input.address, 320)) }
       case 'ai-html':
         return this.aiHtml(input)
+      case 'ai-campaign':
+        return this.aiCampaign(input)
       case 'clear-index':
         return {
           removed: store.clearIndex(
@@ -1331,6 +1334,23 @@ export class MailEngine {
     const html = sanitizeGeneratedHtml(extractHtml(await this.askModel(system, prompt)))
     if (html === '') throw new Error('模型没有返回可用的 HTML，请换个描述再试')
     return { html, subject: topic }
+  }
+
+  /**
+   * 主题 + 受众 + 目标 → 3 封渐进式营销邮件（钩子 / 价值 / 转化）。
+   * 只返回内容，不创建草稿、不发送：由面板填入写信或另存草稿，用户确认后再发出。
+   */
+  private async aiCampaign(input: Record<string, unknown>): Promise<{ emails: CampaignEmail[]; skipped: number }> {
+    const account = this.account(needId(input))
+    const topic = field(input.topic, 200)
+    if (topic === '') throw new Error('请填写邮件主题')
+    const audience = field(input.audience, 2000)
+    if (audience === '') throw new Error('请填写收件人画像')
+    const goal = field(input.goal, 40) || '预约演示'
+    const { system, prompt } = campaignPrompt({ topic, audience, goal, sender: account.name || account.email })
+    const emails = parseCampaign(await this.askModel(system, prompt))
+    if (emails.length === 0) throw new Error('模型没有返回可用的营销邮件，请换个描述再试')
+    return { emails, skipped: 0 }
   }
 
   /** 自然语言描述 → 规则草案；只生成，不落库，由用户确认后 save-rule。 */

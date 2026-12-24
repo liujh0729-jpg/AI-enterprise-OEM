@@ -15,7 +15,7 @@ import type { NodeAssetEntry } from '../types.js'
 const NODE_ID = /^[a-z][a-z0-9-]{1,39}$/
 const NODE_FILE = /^node-assets\/[a-z][a-z0-9-]{1,39}\/[A-Za-z0-9._-]+$/
 const INDEX_FILE = 'index.json'
-const MAX_UPLOAD_BYTES = 200 * 1024 * 1024
+const MAX_UPLOAD_BYTES = 1024 * 1024 * 1024
 const MAX_ENTRIES = 500
 
 /** 节点 id 只允许小写字母开头的短横线标识，杜绝路径片段。 */

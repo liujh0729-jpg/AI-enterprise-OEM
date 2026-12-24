@@ -30,7 +30,7 @@ domain     纯业务规则：状态机、版本、候选、绑定、定价、校
    ↑
 ports      仓储、模型网关、媒体网关、任务运行器、剪辑器、时钟
    ↑
-adapters   文件、SQLite、HTTP、AIPDD、火山、ComfyUI、VectCut、ffmpeg
+adapters   文件、SQLite、HTTP、AIPDD、火山、ComfyUI、AIPDDCut、ffmpeg
 ```
 
 约束：
@@ -51,7 +51,7 @@ adapters   文件、SQLite、HTTP、AIPDD、火山、ComfyUI、VectCut、ffmpeg
 | Library | 用户素材与生成产物、引用、外链、像素/时长元数据 | Asset、Artifact、ArtifactVersion、ArtifactGroup |
 | Models | 模型目录、能力、渠道、限额、计价、默认解析；3D 生成（图片 → 3D）走 DSH 模型网关的 `threeD` 分类 | ModelCatalog、Capability、ModelRef、Generate3dResult |
 | Jobs | 任务生命周期、进度、取消、恢复、事件 | Job、JobStep、JobEvent、Checkpoint |
-| Tools | 本地工具箱、ComfyUI、VectCut 的定义与执行 | ToolDefinition、ToolRun、Draft |
+| Tools | 本地工具箱、ComfyUI、AIPDDCut 的定义与执行 | ToolDefinition、ToolRun、Draft |
 | Editor | 图片编辑 bounded context | Document、Layer、Mask、Export |
 | Stage | 3D（基础设施）：场景、骨骼、镜头、关键帧、渲染导出，结果可供画布、图像创作等使用 | StageDocument、StageShot、KeyframeTrack、StageRender |
 | Garment | 3D 服装设计（专业服务，内置引擎）：版型 / 缝合 / 面料 / 人体试衣 / PBD 布料模拟 / 导出，产物回流画布与图像创作 | GarmentDocument、GarmentPatternPiece、GarmentFabric、GarmentArtifact、GarmentEnvReport |
@@ -85,7 +85,7 @@ Presentation（UI）→ contract only
 - **Binding**：Beat/场景/角色对某个 Artifact 的“主选”引用。
 - **Job**：一次异步执行；一个 Job 可包含多个 Step。
 - **Node**：画布上的能力声明与配置，不是执行器。
-- **Tool**：可直接运行的本机能力（工具箱/ComfyUI/VectCut）。
+- **Tool**：可直接运行的本机能力（工具箱/ComfyUI/AIPDDCut）。
 
 禁止在同一概念上混用 `result`、`output`、`product`、`generatedFile`；统一使用 `artifact`。
 
@@ -234,7 +234,7 @@ creation_library   素材与产物
 creation_models    模型目录与能力
 creation_stage     3D 场景/摄像机/关键帧（Stage）
 creation_garment   3D 服装设计（内置版型 / 试衣 / PBD 布料模拟 / 导出 / 图片生成 3D）
-creation_tools     工具箱/ComfyUI/VectCut
+creation_tools     工具箱/ComfyUI/AIPDDCut
 ```
 
 工具只做 schema 映射与结果裁剪，调用应用服务。结果返回稳定 ID（projectId/jobId/artifactId），不返回整库状态。旧 `drama_*` 作为兼容别名，不扩展。
@@ -341,7 +341,7 @@ asset.imported
 2. Project → Canvas → Story 纵切打通。
 3. Generation → Jobs → Artifact 纵切打通，含取消/恢复/成本。
 4. Library → Models → Tools 纵切打通。
-5. Editor、Research、VectCut、ComfyUI 作为独立上下文接入。
+5. Editor、Research、AIPDDCut、ComfyUI 作为独立上下文接入。
 6. 旧实现按上下文迁移，迁移一层、删除一层；迁移期间新功能只进目标结构。
 
 存量对照与批次计划见 [ARCHITECTURE_AUDIT.md](ARCHITECTURE_AUDIT.md)。批次 0 的 S0 安全/数据损失项未完成前不发布；某领域仍有 A0 阻断时，该领域只允许修复与迁移。

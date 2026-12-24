@@ -13,7 +13,7 @@ import { saveUpload, importLocalFile } from './assets.js'
 import { ensureCloudAssets, syncToolArtifacts } from '../library/artifact-sync.js'
 import { toolboxProvenanceOf } from './artifact-provenance.js'
 
-const MAX_UPLOAD_BYTES = 100 * 1024 * 1024
+const MAX_UPLOAD_BYTES = 1024 * 1024 * 1024
 
 /** Read-only catalog the native tools page renders. */
 export interface ToolboxCatalog {

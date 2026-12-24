@@ -14,7 +14,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { switchSettings } from './settings-switch.js'
 import { MutationGate } from './mutation-gate.js'
-import { allProjects } from './workspace-data.js'
+import { allProjects, projectName } from './workspace-data.js'
 import { Store, atomic, json, hash, now } from './store.js'
 import { list, num, record, strOf, text } from './narrow.js'
 import type { Entry, Host, Job, Message, Settings } from './types.js'
@@ -88,16 +88,54 @@ export class KnowledgeService {
   controllers=new Map<string,AbortController>()
   tail:Promise<void>=Promise.resolve()
   disposed=false
+  private projectRegistry:string[]=[]
   constructor(public home:string,public host:Host,public initialRoot=path.join(os.homedir(),'Documents','知识库')){}
   get configFile(){return path.join(this.home,'awbotdsh-kb','settings.json')}
-  async init(){this.settings=await json(this.configFile,{ root:this.initialRoot,mode:'ai',autoQueue:true });this.settings.root=path.resolve(this.settings.root);this.store=await new Store(this.settings.root).init();this.recall.search=(input,signal)=>this.recallSearch.run(input,signal);this.pending=await json(this.store.local('.awbotdsh-kb','pending.json'),{});for(const f of await fs.readdir(this.store.local('.awbotdsh-kb','jobs'))){if(!f.endsWith('.json'))continue;try{const j=await json<Job|null>(this.store.local('.awbotdsh-kb','jobs',f),null);if(!j)continue;this.jobs.push(j);if(j.status==='running'||j.status==='queued'){const manifest=await json<Entry[]|null>(this.store.local('.awbotdsh-kb','staging',`${j.id}.json`),null);if(['发布','索引','索引失败'].includes(j.stage)&&manifest){for(const e of manifest)if(!this.store.entries.has(e.id))await this.store.save(e);await this.store.flush();j.status='success';j.stage='已恢复';j.entryIds=manifest.map(e=>e.id)}else{j.status='failed';j.error='上次运行中断，可重新生成';j.stage='已中断'}j.finishedAt=now();await this.saveJob(j)}}catch(e){this.store.warnings.push(`任务记录 ${f}：${text(record(e).message)}`)}}this.jobs.sort((a,b)=>b.createdAt.localeCompare(a.createdAt));await atomic(this.configFile,JSON.stringify(this.settings,null,2));await this.imports.init();return this}
+  /** 显式项目注册表：存于知识目录本地 .awbotdsh-kb/projects.json，允许尚无条目的项目。 */
+  get projectsFile(){return this.store.local('.awbotdsh-kb','projects.json')}
+  private async readProjects():Promise<string[]>{
+    const raw=await json<unknown>(this.projectsFile,[])
+    return Array.isArray(raw)?[...new Set(raw.filter((item):item is string=>typeof item==='string'&&!!item.trim()).map(item=>item.trim()))]:[]
+  }
+  /** 注册表项目缓存（同步读取，供 apply 的 projects() 等同步消费方使用）。 */
+  projectNames():string[]{return [...this.projectRegistry]}
+  /** 合并注册表项目与条目中出现的 project，去重排序。 */
+  async listProjects():Promise<string[]>{return allProjects(this.store.entries.values(),this.projectRegistry)}
+  /** 新建项目：校验名称、忽略大小写去重；已存在时返回原名称且不重复写入。 */
+  async createProject(name:string):Promise<{ name:string; created:boolean }>{
+    return this.mutations.run(async()=>{
+      const wanted=projectName(name)
+      const lower=wanted.toLowerCase()
+      const existing=(await this.listProjects()).find(item=>item.toLowerCase()===lower)
+      if(existing)return { name:existing,created:false }
+      const next=[...this.projectRegistry,wanted]
+      await atomic(this.projectsFile,JSON.stringify(next,null,2))
+      this.projectRegistry=next
+      return { name:wanted,created:true }
+    })
+  }
+  /** 删除项目：仅当项目下没有任何条目（包括已归档条目）时才允许。 */
+  async deleteProject(name:string):Promise<{ name:string; deleted:boolean }>{
+    return this.mutations.run(async()=>{
+      const wanted=text(name).trim()
+      if(!wanted)throw new Error('请选择要删除的项目')
+      const count=[...this.store.entries.values()].filter(entry=>entry.project===wanted).length
+      if(count)throw new Error(`项目「${wanted}」下还有 ${count} 条知识：请先移动或删除这些知识再删除项目`)
+      const next=this.projectRegistry.filter(item=>item!==wanted)
+      if(next.length===this.projectRegistry.length)return { name:wanted,deleted:false }
+      await atomic(this.projectsFile,JSON.stringify(next,null,2))
+      this.projectRegistry=next
+      return { name:wanted,deleted:true }
+    })
+  }
+  async init(){this.settings=await json(this.configFile,{ root:this.initialRoot,mode:'ai',autoQueue:true });this.settings.root=path.resolve(this.settings.root);this.store=await new Store(this.settings.root).init();this.projectRegistry=await this.readProjects();this.recall.search=(input,signal)=>this.recallSearch.run(input,signal);this.pending=await json(this.store.local('.awbotdsh-kb','pending.json'),{});for(const f of await fs.readdir(this.store.local('.awbotdsh-kb','jobs'))){if(!f.endsWith('.json'))continue;try{const j=await json<Job|null>(this.store.local('.awbotdsh-kb','jobs',f),null);if(!j)continue;this.jobs.push(j);if(j.status==='running'||j.status==='queued'){const manifest=await json<Entry[]|null>(this.store.local('.awbotdsh-kb','staging',`${j.id}.json`),null);if(['发布','索引','索引失败'].includes(j.stage)&&manifest){for(const e of manifest)if(!this.store.entries.has(e.id))await this.store.save(e);await this.store.flush();j.status='success';j.stage='已恢复';j.entryIds=manifest.map(e=>e.id)}else{j.status='failed';j.error='上次运行中断，可重新生成';j.stage='已中断'}j.finishedAt=now();await this.saveJob(j)}}catch(e){this.store.warnings.push(`任务记录 ${f}：${text(record(e).message)}`)}}this.jobs.sort((a,b)=>b.createdAt.localeCompare(a.createdAt));await atomic(this.configFile,JSON.stringify(this.settings,null,2));await this.imports.init();return this}
   async saveJob(j:Job){await atomic(this.store.local('.awbotdsh-kb','jobs',j.id+'.json'),JSON.stringify(j,null,2));if(j.status==='success')this.graphActivity.emit(this.store.root,'write',j.entryIds,'job:'+j.id)}
   async persistPending(){await atomic(this.store.local('.awbotdsh-kb','pending.json'),JSON.stringify(this.pending,null,2))}
   async markPending(id:string,title:string){
     return this.mutations.run(async()=>{if(!this.settings.autoQueue)return;this.pendingTitles.forget(id)
       this.pending[id]={ title:await this.pendingTitles.one(this.host,id,title),updatedAt:now() };await this.persistPending()})
   }
-  async updateSettings(input:Partial<Settings>){if(this.imports.busy)throw new Error('请等待文件导入完成后修改设置');return this.mutations.run(async()=>{if(this.imports.busy)throw new Error('请等待文件导入完成后修改设置');await this.recallLog.flush();const result=await switchSettings(this,input);await this.recallSearch.dispose();this.recall.configure();await this.recallLog.flush();await this.imports.init();return result})}
+  async updateSettings(input:Partial<Settings>){if(this.imports.busy)throw new Error('请等待文件导入完成后修改设置');return this.mutations.run(async()=>{if(this.imports.busy)throw new Error('请等待文件导入完成后修改设置');await this.recallLog.flush();const result=await switchSettings(this,input);this.projectRegistry=await this.readProjects();await this.recallSearch.dispose();this.recall.configure();await this.recallLog.flush();await this.imports.init();return result})}
   private async enqueue(id:string,mode=this.settings.mode){if(this.imports.busy)throw new Error('请等待文件导入完成');if(this.disposed)throw new Error('插件正在关闭');if(!id)throw new Error('请明确选择要生成的会话');if(!['ai','export'].includes(mode))throw new Error('无效生成模式');const repair=this.jobs.find(j=>j.sessionId===id&&j.stage==='索引失败');if(repair){const manifest=await json<Entry[]|null>(this.store.local('.awbotdsh-kb','staging',repair.id+'.json'),null);if(!manifest)throw new Error('恢复清单缺失，请检查任务日志');for(const e of manifest)if(!this.store.entries.has(e.id))await this.store.save(e);await this.store.rebuild();repair.status='success';repair.stage='完成';repair.error=undefined;repair.finishedAt=now();await this.saveJob(repair);this.pending=forgetPending(this.pending,id);await this.persistPending();return repair}const existing=this.jobs.find(j=>j.sessionId===id&&['queued','running'].includes(j.status));if(existing)return existing;const j:Job={ id:randomUUID(),sessionId:id,title:'正在读取会话',hash:'',stage:'排队',status:'queued',createdAt:now(),entryIds:[],mode,progress:{ done:0,total:0 },lastSeq:-1,messageCount:0 };this.jobs.unshift(j);await this.saveJob(j);const controller=new AbortController();this.controllers.set(j.id,controller);this.tail=this.tail.then(()=>this.run(j,controller)).catch(()=>{});return j}
   async run(j:Job,c:AbortController){const signal=c.signal;try{signal.throwIfAborted();j.status='running';j.stage='读取会话';await this.saveJob(j);const snap={ ...await this.host.snapshot(j.sessionId) };if(j.mode==='ai')snap.model=await organizeModel(this.host,this.settings.organizeModel,snap.model);j.title=snap.title;j.lastSeq=snap.lastSeq;const messages=snap.messages.map(m=>({ ...m,text:redacted(m.text) }));if(!messages.length)throw new Error('会话没有可落库的正文');j.generationKey=hash(JSON.stringify({ mode:j.mode,template:TEMPLATE,model:j.mode==='ai'?snap.model:undefined }));j.hash=hash(JSON.stringify({ sessionId:snap.id,messages,generationKey:j.generationKey }));if(this.jobs.some(x=>x.id!==j.id&&x.hash===j.hash&&x.status==='success')){j.status='skipped';j.stage='无新增内容';this.pending=forgetPending(this.pending,snap.id);await this.persistPending();return}
     const previous=this.jobs.find(x=>x.id!==j.id&&x.sessionId===j.sessionId&&x.mode===j.mode&&x.generationKey===j.generationKey&&x.status==='success'&&x.lastSeq<snap.lastSeq);const selected=previous?messages.filter(m=>m.seq>previous.lastSeq):messages;j.messageCount=selected.length;if(!selected.length){j.status='skipped';j.stage='无新增正文';this.pending=forgetPending(this.pending,snap.id);await this.persistPending();return}const segments=chunks(selected);j.progress={ done:0,total:segments.length };j.stage=j.mode==='ai'?'整理':'原文导出';await this.saveJob(j);let title=snap.title;let noteFields:Partial<ReturnType<typeof metadataFields>>={}
@@ -170,7 +208,7 @@ export class KnowledgeService {
       return { added:added.length,skipped,entryIds:added }
     })
   }
-  async state(){return { security:{ registered:[...this.registeredSecurityTools] },settings:this.settings,recall:{ mode:this.recall.mode,options:this.recall.options(),warning:this.recall.warning,records:this.recall.records.slice(0,20) },imports:this.imports.jobs.slice(0,50),metadataJob:{ status:this.metadataJobs.status,error:this.metadataJobs.error },projects:allProjects(this.store.entries.values()),entries:this.store.search().map(({ body,...e })=>({ ...e,excerpt:body.slice(0,180) })),tools:this.store.tools,jobs:this.jobs.slice(0,100),pending:await this.pendingTitles.resolve(this.host,this.pending),warnings:this.store.warnings,stats:{ cards:[...this.store.entries.values()].filter(e=>e.type!=='note'&&!e.archived).length,notes:[...this.store.entries.values()].filter(e=>e.type==='note'&&!e.archived).length,tools:this.store.tools.length,available:this.store.tools.filter(t=>t.status==='可用').length,pending:Object.keys(this.pending).length,runs:this.jobs.length },aiAvailable:!!this.host.generate }}
+  async state(){return { security:{ registered:[...this.registeredSecurityTools] },settings:this.settings,recall:{ mode:this.recall.mode,options:this.recall.options(),warning:this.recall.warning,records:this.recall.records.slice(0,20) },imports:this.imports.jobs.slice(0,50),metadataJob:{ status:this.metadataJobs.status,error:this.metadataJobs.error },projects:await this.listProjects(),entries:this.store.search().map(({ body,...e })=>({ ...e,excerpt:body.slice(0,180) })),tools:this.store.tools,jobs:this.jobs.slice(0,100),pending:await this.pendingTitles.resolve(this.host,this.pending),warnings:this.store.warnings,stats:{ cards:[...this.store.entries.values()].filter(e=>e.type!=='note'&&!e.archived).length,notes:[...this.store.entries.values()].filter(e=>e.type==='note'&&!e.archived).length,tools:this.store.tools.length,available:this.store.tools.filter(t=>t.status==='可用').length,pending:Object.keys(this.pending).length,runs:this.jobs.length },aiAvailable:!!this.host.generate }}
   async dispose(){
     this.disposed=true
     await this.imports.dispose()

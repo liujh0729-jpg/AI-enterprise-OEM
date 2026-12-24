@@ -5,7 +5,7 @@
  * 一个模板可以声明多个类别；未声明时按类型给默认类别。
  */
 
-import type { CustomTemplateType } from '../../tools/vectcut/custom-templates.ts'
+import type { CustomTemplateType } from '../../tools/aipddcut/custom-templates.ts'
 
 export const TEMPLATE_CATEGORIES = [
   'cinema',

@@ -30,9 +30,9 @@ const API_LINK_DIR = fileURLToPath(new URL('../../../packages/client/awbotdsh-ap
 const DIST_INDEX = fileURLToPath(new URL('../dist/index.html', import.meta.url))
 
 const NODE_IDS = ['upload', 'style', 'screenplay', 'script', 'storyboard', 'image', 'video', 'audio', 'compose'] as const
-const NODE_TITLES = ['小说/素材', '风格', '剧本', '分镜', '分镜板', '图片', '视频', '配音', '合成']
+const NODE_TITLES = ['小说/素材', '风格', '分集故事', '分镜脚本', '分镜板', '图片', '视频', '配音', '合成']
 const HOME_CARDS = ['AI图像创作', '音视频工具', '影视画布', 'AI 剪映自动化', '3D', 'ComfyUI', '3D 服装设计']
-const HOME_ACTIONS = ['open-image-editor', 'open-tools', 'open-canvas', 'open-vectcut-ai', 'open-pro3d', 'open-comfyui', 'open-garment']
+const HOME_ACTIONS = ['open-image-editor', 'open-tools', 'open-canvas', 'open-aipddcut-ai', 'open-pro3d', 'open-comfyui', 'open-garment']
 
 const available = existsSync(DIST_INDEX) && (executablePath !== undefined || existsSync(chromium.executablePath()))
 
@@ -542,7 +542,7 @@ describe.skipIf(!available)('web e2e: 创作画布交互', () => {
     const tripwire = watchConsole(page)
     try {
       await openPanel(page)
-      await page.locator('#app [data-act="open-vectcut-ai"]').click()
+      await page.locator('#app [data-act="open-aipddcut-ai"]').click()
       await page.getByRole('heading', { name: 'AI 剪映自动化', exact: true }).waitFor({ timeout: 10_000 })
       // 默认落在模板库；没有「开始创作」页签，创建入口是「创建模板」。
       expect(await page.locator('.vcai-tab.active').innerText()).toMatch(/^模板库/)
@@ -561,11 +561,11 @@ describe.skipIf(!available)('web e2e: 创作画布交互', () => {
       expect(await page.locator('#vcai-aspect option').count()).toBe(7)
       expect(await page.locator('#vcai-style option').count()).toBe(3)
       expect(await page.locator('#vcai-duration').inputValue()).toBe('30')
-      const plan = page.locator('#app [data-act="vectcut-plan"]')
+      const plan = page.locator('#app [data-act="aipddcut-plan"]')
       expect(await plan.count()).toBe(1)
       expect(await plan.innerText()).toBe('生成分镜方案')
       // 方案未生成前不出现「生成草稿」，避免跳过规划直接跑。
-      expect(await page.locator('#app [data-act="vectcut-run"]').count()).toBe(0)
+      expect(await page.locator('#app [data-act="aipddcut-run"]').count()).toBe(0)
       expect(tripwire.pageErrors).toEqual([])
     } finally {
       await page.close()

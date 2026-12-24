@@ -292,7 +292,7 @@
   }
 
   /** 选中精选模板：回填画幅/风格/时长，空主题时用模板示例，并进入深度制作。 */
-  function chooseVectcutTemplate(id) {
+  function chooseAipddCutTemplate(id) {
     captureAutomationForm()
     var auto = DP.state.automation
     var templates = (auto.library && auto.library.templates) || []
@@ -314,7 +314,7 @@
   }
 
   /** 使用自建模板：回填类型/风格/画幅/时长/口播稿，模板本身不再上传 templateId。 */
-  function useCustomVectcutTemplate(id) {
+  function useCustomAipddCutTemplate(id) {
     captureAutomationForm()
     var auto = DP.state.automation
     var templates = (auto.library && auto.library.customTemplates) || []
@@ -383,9 +383,9 @@
       auto.customTemplateId = existing.id
       return Promise.resolve(null)
     }
-    return DP.api('/vectcut/templates', customTemplatePayload(name)).then(function (data) {
+    return DP.api('/aipddcut/templates', customTemplatePayload(name)).then(function (data) {
       if (data && data.template && data.template.id) auto.customTemplateId = data.template.id
-      DP.loadVectcutLibrary()
+      DP.loadAipddCutLibrary()
       return data
     }).catch(function (error) {
       DP.notify('error', 'vc.templateSaveFailed', { error: error && error.message ? error.message : String(error) })
@@ -400,9 +400,9 @@
     if (label) auto.templateName = String(label.value || '').trim()
     var name = String(auto.templateName || '').trim() || String(auto.brief || '').split(/\r?\n/)[0].slice(0, 20)
     if (!name) { DP.notify('error', 'vc.templateNameRequired'); return }
-    DP.api('/vectcut/templates', customTemplatePayload(name)).then(function () {
+    DP.api('/aipddcut/templates', customTemplatePayload(name)).then(function () {
       DP.notify('ok', 'vc.templateSaved')
-      DP.loadVectcutLibrary()
+      DP.loadAipddCutLibrary()
     }).catch(function (error) { DP.setMessage('error', error.message) })
   }
 
@@ -417,7 +417,7 @@
     auto.aiBusy = true
     auto.aiError = ''
     DP.render()
-    DP.api('/vectcut/templates', { action: 'ai-plan', request: request, model: model }).then(function (data) {
+    DP.api('/aipddcut/templates', { action: 'ai-plan', request: request, model: model }).then(function (data) {
       auto.aiBusy = false
       auto.aiDraft = data && data.draft ? data.draft : null
       DP.render()
@@ -451,13 +451,13 @@
     DP.prompt(DP.t('vc.presetNamePrompt'), '', { title: DP.t('vc.presetNamePrompt') }).then(function (name) {
       if (name === null) return
       var title = String(name || '').trim()
-      return DP.api('/vectcut/presets', {
+      return DP.api('/aipddcut/presets', {
         action: 'create_from_automation',
         automationId: id,
         ...(title ? { name: title } : {})
       }).then(function () {
         DP.notify('ok', 'vc.presetCreated')
-        DP.loadVectcutLibrary()
+        DP.loadAipddCutLibrary()
       }).catch(function (error) { DP.setMessage('error', error.message) })
     })
   }
@@ -532,12 +532,12 @@
     if (dispatchNodeAction(action, button)) return
 
     // 剪辑草稿目录：宿主原生文件夹选择器，选完回填输入框（也可手动输入路径）。
-    if (action === 'pick-vectcut-dir') {
-      var dirInput = document.getElementById('set-vectcut-dir')
+    if (action === 'pick-aipddcut-dir') {
+      var dirInput = document.getElementById('set-aipddcut-dir')
       if (typeof DP.pickDirectory === 'function') {
         DP.pickDirectory().then(function (picked) {
           if (typeof picked !== 'string' || picked === '') return
-          var current = document.getElementById('set-vectcut-dir') || dirInput
+          var current = document.getElementById('set-aipddcut-dir') || dirInput
           if (current) current.value = picked
         })
       }
@@ -685,15 +685,15 @@
       DP.render()
       return
     }
-    if (action === 'open-vectcut-ai') {
-      state.view = 'vectcut-ai'
+    if (action === 'open-aipddcut-ai') {
+      state.view = 'aipddcut-ai'
       state.currentId = ''
       state.detail = null
       state.message = null
       state.automation.mode = ''
       state.automation.tab = 'library'
       DP.render()
-      DP.loadVectcutLibrary()
+      DP.loadAipddCutLibrary()
       return
     }
     if (action === 'open-pro3d') {
@@ -708,7 +708,7 @@
       DP.render()
       return
     }
-    if (action === 'vectcut-plan') {
+    if (action === 'aipddcut-plan') {
       var autoPlan = state.automation
       var planBody = automationPayload()
       autoPlan.busy = true
@@ -718,7 +718,7 @@
       autoPlan.automationId = ''
       DP.render()
       saveCustomTemplateBeforeRun().then(function () {
-        return DP.api('/vectcut/automation/plan', planBody)
+        return DP.api('/aipddcut/automation/plan', planBody)
       }).then(function (data) {
         autoPlan.plan = data && data.plan ? data.plan : null
         autoPlan.busy = false
@@ -730,7 +730,7 @@
       })
       return
     }
-    if (action === 'vectcut-run') {
+    if (action === 'aipddcut-run') {
       var autoRun = state.automation
       var runBody = automationPayload()
       if (autoRun.plan) runBody.plan = autoRun.plan
@@ -738,7 +738,7 @@
       autoRun.error = ''
       DP.render()
       saveCustomTemplateBeforeRun().then(function () {
-        return DP.api('/vectcut/automation/run', runBody)
+        return DP.api('/aipddcut/automation/run', runBody)
       }).then(function (data) {
         autoRun.busy = false
         autoRun.automationId = data && data.automationId ? data.automationId : ''
@@ -754,7 +754,7 @@
       })
       return
     }
-    if (action === 'vectcut-run-batch') {
+    if (action === 'aipddcut-run-batch') {
       var autoBatch = state.automation
       var batchBody = automationPayload()
       // 批量：主题框每行一个主题（或逗号/顿号分隔），逐条各出一条；不足两个时报错提示。
@@ -767,7 +767,7 @@
       autoBatch.busy = true
       autoBatch.error = ''
       DP.render()
-      DP.api('/vectcut/automation/batch', Object.assign({}, batchBody, { briefs: briefLines, plan: autoBatch.plan || undefined })).then(function (data) {
+      DP.api('/aipddcut/automation/batch', Object.assign({}, batchBody, { briefs: briefLines, plan: autoBatch.plan || undefined })).then(function (data) {
         autoBatch.busy = false
         autoBatch.batchIds = (data && data.automationIds) || []
         DP.notify('ok', 'auto.batchStarted')
@@ -779,7 +779,7 @@
       })
       return
     }
-    if (action === 'vectcut-replan-segment') {
+    if (action === 'aipddcut-replan-segment') {
       var autoSeg = state.automation
       var segIndex = Number(button.getAttribute('data-index')) || 0
       DP.prompt(DP.t('auto.segmentPrompt'), '', { title: DP.t('auto.rewriteSegment') }).then(function (reply) {
@@ -788,7 +788,7 @@
         autoSeg.error = ''
         DP.render()
         var segInput = automationPayload()
-        return DP.api('/vectcut/automation/replan', {
+        return DP.api('/aipddcut/automation/replan', {
           plan: autoSeg.plan,
           segmentIndex: segIndex,
           instruction: String(reply).trim().slice(0, 500),
@@ -809,10 +809,10 @@
       })
       return
     }
-    if (action === 'vectcut-refresh') {
+    if (action === 'aipddcut-refresh') {
       var autoRefresh = state.automation
       if (!autoRefresh.automationId) { DP.refresh(); return }
-      DP.api('/vectcut/automation?id=' + encodeURIComponent(autoRefresh.automationId)).then(function (data) {
+      DP.api('/aipddcut/automation?id=' + encodeURIComponent(autoRefresh.automationId)).then(function (data) {
         autoRefresh.record = data && data.automation ? data.automation : autoRefresh.record
         if (autoRefresh.record && autoRefresh.record.plan) autoRefresh.plan = autoRefresh.record.plan
         DP.render()
@@ -821,14 +821,14 @@
       })
       return
     }
-    if (action === 'vectcut-cancel') {
+    if (action === 'aipddcut-cancel') {
       var autoCancel = state.automation
       var cancelId = autoCancel.automationId || (autoCancel.record && autoCancel.record.id) || ''
       if (!cancelId || autoCancel.cancelling) return
       autoCancel.cancelling = true
       autoCancel.error = ''
       DP.render()
-      DP.api('/vectcut/automation/cancel', { id: cancelId }).then(function (data) {
+      DP.api('/aipddcut/automation/cancel', { id: cancelId }).then(function (data) {
         autoCancel.cancelling = false
         if (data && data.automation) autoCancel.record = data.automation
         DP.notify('ok', 'auto.cancelled')
@@ -841,14 +841,14 @@
       })
       return
     }
-    if (action === 'vectcut-resume') {
+    if (action === 'aipddcut-resume') {
       var autoResume = state.automation
       var resumeId = button.getAttribute('data-id') || autoResume.automationId || ''
       if (!resumeId || autoResume.resuming) return
       autoResume.resuming = true
       autoResume.error = ''
       DP.render()
-      DP.api('/vectcut/automation/resume', { id: resumeId }).then(function (data) {
+      DP.api('/aipddcut/automation/resume', { id: resumeId }).then(function (data) {
         autoResume.resuming = false
         autoResume.automationId = (data && data.automationId) || resumeId
         DP.notify('ok', 'auto.resuming')
@@ -863,9 +863,9 @@
       })
       return
     }
-    if (action === 'vectcut-open-editor') {
+    if (action === 'aipddcut-open-editor') {
       var editor = button.getAttribute('data-editor') || 'auto'
-      DP.api('/vectcut/automation/open-editor', { editor: editor }).then(function (data) {
+      DP.api('/aipddcut/automation/open-editor', { editor: editor }).then(function (data) {
         DP.notify('ok', 'auto.opened', { name: (data && data.name) || editor })
       }).catch(function (error) {
         DP.setMessage('error', error.message)
@@ -876,8 +876,8 @@
       captureAutomationForm()
       state.automation.tab = button.getAttribute('data-tab') || 'create'
       DP.render()
-      if (state.automation.tab === 'drafts' || state.automation.tab === 'presets') DP.loadVectcutLibrary()
-      if (state.automation.tab === 'presets') DP.loadVectcutAutomations()
+      if (state.automation.tab === 'drafts' || state.automation.tab === 'presets') DP.loadAipddCutLibrary()
+      if (state.automation.tab === 'presets') DP.loadAipddCutAutomations()
       return
     }
     if (action === 'vc-library-filter') {
@@ -924,11 +924,11 @@
       return
     }
     if (action === 'vc-template-use') {
-      chooseVectcutTemplate(button.getAttribute('data-template') || '')
+      chooseAipddCutTemplate(button.getAttribute('data-template') || '')
       return
     }
     if (action === 'vc-custom-use') {
-      useCustomVectcutTemplate(button.getAttribute('data-template') || '')
+      useCustomAipddCutTemplate(button.getAttribute('data-template') || '')
       return
     }
     if (action === 'vc-custom-delete') {
@@ -936,8 +936,8 @@
       var customName = button.getAttribute('data-name') || customId
       DP.confirm(DP.t('vc.customDeleteConfirm', { name: customName }), { confirmLabel: DP.t('action.delete') }).then(function (yes) {
         if (!yes) return
-        return DP.api('/vectcut/templates', { action: 'delete', id: customId }).then(function () {
-          DP.loadVectcutLibrary()
+        return DP.api('/aipddcut/templates', { action: 'delete', id: customId }).then(function () {
+          DP.loadAipddCutLibrary()
         }).catch(function (error) { DP.setMessage('error', error.message) })
       })
       return
@@ -959,15 +959,15 @@
       return
     }
     if (action === 'vc-library-refresh') {
-      DP.loadVectcutLibrary()
+      DP.loadAipddCutLibrary()
       return
     }
     if (action === 'vc-draft-install') {
       var installId = button.getAttribute('data-id') || ''
-      DP.api('/vectcut/drafts', { action: 'install', id: installId, overwrite: true }).then(function (data) {
+      DP.api('/aipddcut/drafts', { action: 'install', id: installId, overwrite: true }).then(function (data) {
         var installed = data && data.installed ? data.installed : null
         DP.notify('ok', 'vc.draftInstalled', { dir: (installed && installed.draftDir) || '' })
-        DP.loadVectcutLibrary()
+        DP.loadAipddCutLibrary()
       }).catch(function (error) { DP.setMessage('error', error.message) })
       return
     }
@@ -976,17 +976,17 @@
       var oldName = button.getAttribute('data-name') || ''
       DP.prompt(DP.t('vc.draftRenamePrompt'), oldName).then(function (nextName) {
         if (nextName === null) return
-        return DP.api('/vectcut/drafts', { action: 'rename', id: renameId, name: String(nextName).trim() }).then(function () {
-          DP.loadVectcutLibrary()
+        return DP.api('/aipddcut/drafts', { action: 'rename', id: renameId, name: String(nextName).trim() }).then(function () {
+          DP.loadAipddCutLibrary()
         }).catch(function (error) { DP.setMessage('error', error.message) })
       })
       return
     }
     if (action === 'vc-draft-duplicate') {
       var dupId = button.getAttribute('data-id') || ''
-      DP.api('/vectcut/drafts', { action: 'duplicate', id: dupId }).then(function () {
+      DP.api('/aipddcut/drafts', { action: 'duplicate', id: dupId }).then(function () {
         DP.notify('ok', 'vc.draftDuplicated', {})
-        DP.loadVectcutLibrary()
+        DP.loadAipddCutLibrary()
       }).catch(function (error) { DP.setMessage('error', error.message) })
       return
     }
@@ -995,8 +995,8 @@
       var deleteName = button.getAttribute('data-name') || deleteId
       DP.confirm(DP.t('vc.draftDeleteConfirm', { name: deleteName }), { confirmLabel: DP.t('action.delete') }).then(function (yes) {
         if (!yes) return
-        return DP.api('/vectcut/drafts', { action: 'delete', id: deleteId }).then(function () {
-          DP.loadVectcutLibrary()
+        return DP.api('/aipddcut/drafts', { action: 'delete', id: deleteId }).then(function () {
+          DP.loadAipddCutLibrary()
         }).catch(function (error) { DP.setMessage('error', error.message) })
       })
       return
@@ -1004,9 +1004,9 @@
     if (action === 'vc-draft-import') {
       DP.prompt(DP.t('vc.draftImportPrompt'), '').then(function (sourceDir) {
         if (sourceDir === null || String(sourceDir).trim() === '') return
-        return DP.api('/vectcut/drafts', { action: 'import', sourceDir: String(sourceDir).trim() }).then(function () {
+        return DP.api('/aipddcut/drafts', { action: 'import', sourceDir: String(sourceDir).trim() }).then(function () {
           DP.notify('ok', 'vc.draftImported', {})
-          DP.loadVectcutLibrary()
+          DP.loadAipddCutLibrary()
         }).catch(function (error) { DP.setMessage('error', error.message) })
       })
       return
@@ -1019,9 +1019,9 @@
       var presetCategory = String(readValue('vcai-preset-category') || '').trim()
       if (presetTitle) presetBody.name = presetTitle
       if (presetCategory) presetBody.category = presetCategory
-      DP.api('/vectcut/presets', presetBody).then(function () {
+      DP.api('/aipddcut/presets', presetBody).then(function () {
         DP.notify('ok', 'vc.presetCreated', {})
-        DP.loadVectcutLibrary()
+        DP.loadAipddCutLibrary()
       }).catch(function (error) { DP.setMessage('error', error.message) })
       return
     }
@@ -1045,8 +1045,8 @@
       var presetName = button.getAttribute('data-name') || presetId
       DP.confirm(DP.t('vc.presetDeleteConfirm', { name: presetName }), { confirmLabel: DP.t('action.delete') }).then(function (yes) {
         if (!yes) return
-        return DP.api('/vectcut/presets', { action: 'delete', presetId: presetId }).then(function () {
-          DP.loadVectcutLibrary()
+        return DP.api('/aipddcut/presets', { action: 'delete', presetId: presetId }).then(function () {
+          DP.loadAipddCutLibrary()
         }).catch(function (error) { DP.setMessage('error', error.message) })
       })
       return
@@ -1066,7 +1066,7 @@
           return
         }
       }
-      DP.api('/vectcut/presets', {
+      DP.api('/aipddcut/presets', {
         action: 'apply_draft',
         presetId: runPresetId,
         projectName: readValue('vcai-preset-project-name'),
@@ -1081,7 +1081,7 @@
           count: (data && data.added) || 0
         })
         state.automation.presetApplyId = ''
-        DP.loadVectcutLibrary()
+        DP.loadAipddCutLibrary()
       }).catch(function (error) { DP.setMessage('error', error.message) })
       return
     }
@@ -1273,6 +1273,11 @@
     }
     if (action === 'toggle-shortcuts') {
       state.shortcutHelp = !state.shortcutHelp
+      DP.render()
+      return
+    }
+    if (action === 'toggle-guide') {
+      state.guideOpen = !state.guideOpen
       DP.render()
       return
     }
@@ -1468,7 +1473,7 @@
       var patch = {}
       var present = function (id) { return document.getElementById(id) !== null }
       if (present('set-workspace')) patch.workspaceDir = readValue('set-workspace')
-      if (present('set-vectcut-dir')) patch.vectcutDir = readValue('set-vectcut-dir')
+      if (present('set-aipddcut-dir')) patch.aipddcutDir = readValue('set-aipddcut-dir')
       if (present('set-aspect')) patch.aspectRatio = readValue('set-aspect')
       if (present('set-episodes')) patch.targetEpisodes = numberValue('set-episodes')
       if (present('set-beats')) patch.targetBeats = numberValue('set-beats')

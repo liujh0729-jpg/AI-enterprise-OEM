@@ -670,7 +670,10 @@ export class DigitalAssetService {
       throw new BusinessException(ErrorCode.BAD_REQUEST, '文件内容为空');
     }
     if (size > MEDIA_DOWNLOAD_MAX_BYTES) {
-      throw new BusinessException(ErrorCode.PAYLOAD_TOO_LARGE);
+      throw new BusinessException(
+        ErrorCode.PAYLOAD_TOO_LARGE,
+        '文件超过 1GB 上限，请压缩或拆分后再上传',
+      );
     }
     const requested = readText(body.type).trim();
     const type =
@@ -975,7 +978,10 @@ export class DigitalAssetService {
       throw new BusinessException(ErrorCode.BAD_REQUEST, '文件内容为空');
     }
     if (file.size > MEDIA_DOWNLOAD_MAX_BYTES) {
-      throw new BusinessException(ErrorCode.PAYLOAD_TOO_LARGE);
+      throw new BusinessException(
+        ErrorCode.PAYLOAD_TOO_LARGE,
+        '文件超过 1GB 上限，请压缩或拆分后再上传',
+      );
     }
     const requested = readText(fields.type).trim();
     const type =

@@ -6,7 +6,7 @@
  * 输出都是有界文本，且不含任何密钥值。
  *
  * 注册由 `src/index.ts` 完成（这里只导出定义数组），与相邻的
- * `dramaTools` / `toolboxTools` / `vectcutTools` 同一形状。
+ * `dramaTools` / `toolboxTools` / `aipddcutTools` 同一形状。
  *
  * @module reverse/tools
  */
@@ -162,7 +162,7 @@ export function reverseTools (_service?: unknown): ToolDefinition[] {
     }),
     tool({
       name: 'reverse_edl_plan',
-      description: 'Turn a recipe into a reviewable edit-decision list (EDL) before touching any draft: one row per shot with timeline start/end, duration, source and trim, plus CSV text and the list of clip inputs ready for the local VectCut draft. Nothing is edited here - the user confirms the plan first. 中文：把配方变成可审阅的剪辑决策表（EDL）：逐镜给出时间线起止、时长、素材与裁切，并附 CSV 与可直接加入本地剪映草稿的片段输入；本工具不修改任何草稿，先让用户确认计划。',
+      description: 'Turn a recipe into a reviewable edit-decision list (EDL) before touching any draft: one row per shot with timeline start/end, duration, source and trim, plus CSV text and the list of clip inputs ready for the local AIPDDCut draft. Nothing is edited here - the user confirms the plan first. 中文：把配方变成可审阅的剪辑决策表（EDL）：逐镜给出时间线起止、时长、素材与裁切，并附 CSV 与可直接加入本地剪映草稿的片段输入；本工具不修改任何草稿，先让用户确认计划。',
       parameters: {
         recipeJson: { type: 'string' as const, required: true, description: '配方 JSON（与 reverse_verify 相同：premise/duration/shots/rules/referenceSpans）' },
         sources: { type: 'array', items: { type: 'string' }, description: '与镜头一一对应的素材绝对路径（可选）' },
@@ -181,7 +181,7 @@ export function reverseTools (_service?: unknown): ToolDefinition[] {
           `EDL ${entries.length} 条，总时长 ${(entries.at(-1)?.endMs ?? 0) / 1000}s`,
           ...entries.slice(0, 40).map(entry => `- #${String(entry.index)} ${(entry.startMs / 1000).toFixed(2)}–${(entry.endMs / 1000).toFixed(2)}s（${(entry.durationMs / 1000).toFixed(2)}s）${entry.source === '' ? '无素材' : entry.source}`),
           ...entries.length > 40 ? [`…共 ${entries.length} 条，已截断`] : [],
-          inputs.length === 0 ? '没有带素材的条目：只做了时间规划，加入草稿前请提供素材。' : `可加入草稿的片段 ${inputs.length} 个：确认后用 vectcut_create_project + vectcut_add_clip 逐条提交。`,
+          inputs.length === 0 ? '没有带素材的条目：只做了时间规划，加入草稿前请提供素材。' : `可加入草稿的片段 ${inputs.length} 个：确认后用 aipddcut_create_project + aipddcut_add_clip 逐条提交。`,
           '',
           'CSV:',
           edlCsv(entries).slice(0, 3_000),

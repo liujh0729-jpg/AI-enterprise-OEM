@@ -185,6 +185,17 @@ interface AiMailResult {
   archive?: Array<{ key: string; subject: string; reason: string }>
 }
 
+/** 营销序列中的一封邮件（与 Host 侧 CampaignEmail 同形状，避免跨层运行时 import）。 */
+interface CampaignEmail {
+  stage: string
+  subject: string
+  subjectB: string
+  body: string
+  cta: string
+}
+
+const CAMPAIGN_GOALS = ['预约演示', '下载资料', '直接购买', '活动报名'] as const
+
 const EMPTY_PAGE: MailPage = { list: [], total: 0, page: 1, pageSize: 10, hasMore: false }
 const EMPTY_FORM = {
   name: '', email: '', secret: '', imapHost: '', imapPort: '993', smtpHost: '', smtpPort: '465',
@@ -763,6 +774,13 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
   const [aiHtmlTopic, setAiHtmlTopic] = useState('')
   const [aiHtmlIntent, setAiHtmlIntent] = useState('')
   const [aiHtmlResult, setAiHtmlResult] = useState<{ html: string; subject: string } | null>(null)
+  /** 营销邮件序列：主题、受众、目标、结果与每封的收件人。 */
+  const [campaignTopic, setCampaignTopic] = useState('')
+  const [campaignAudience, setCampaignAudience] = useState('')
+  const [campaignGoal, setCampaignGoal] = useState<string>(CAMPAIGN_GOALS[0])
+  const [campaignResult, setCampaignResult] = useState<CampaignEmail[] | null>(null)
+  const [campaignBusy, setCampaignBusy] = useState(false)
+  const [campaignTo, setCampaignTo] = useState<Record<number, string>>({})
   /** AI 辅助：规则描述输入与六种动作的最近结果（规则/视图/清理给条目，摘要/风格/简报给文本）。 */
   const [aiDescription, setAiDescription] = useState('')
   const [aiBriefingSubject, setAiBriefingSubject] = useState('')
@@ -1116,6 +1134,52 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
     })
     setAiHtmlResult(null)
   }, [account, aiHtmlResult])
+
+  /** 主题 + 受众 + 目标 → 3 封渐进式营销邮件（只生成内容，不创建草稿也不发送）。 */
+  const generateCampaign = useCallback(async (): Promise<void> => {
+    if (!account) return
+    if (campaignTopic.trim() === '') { setError(t('mailCampaignNeedTopic')); return }
+    if (campaignAudience.trim() === '') { setError(t('mailCampaignNeedAudience')); return }
+    setCampaignBusy(true); setError(''); setNotice('')
+    try {
+      const result = await mail<{ emails: CampaignEmail[] }>('ai-campaign', {
+        id: account.id, topic: campaignTopic, audience: campaignAudience, goal: campaignGoal,
+      })
+      setCampaignResult(result.emails)
+      setCampaignTo({})
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) }
+    finally { setCampaignBusy(false) }
+  }, [account, campaignAudience, campaignGoal, campaignTopic, t])
+
+  /** 把生成的一封营销邮件填进写信框；备选主题 B 附在正文末尾，方便做 A/B 测试。 */
+  const useCampaignMail = useCallback((email: CampaignEmail): void => {
+    if (!account) return
+    const suffix = email.subjectB !== '' ? `\n\n（备选主题 B：${email.subjectB}）` : ''
+    setCompose({
+      ...EMPTY_COMPOSE, accountId: account.id, subject: email.subject,
+      body: `${email.body}${email.cta !== '' ? `\n\n${email.cta}` : ''}${suffix}`, html: false,
+    })
+    // 写信框只在邮件三栏视图里显示：切回该视图并把当前账号对齐，用户立刻看到填入结果；
+    // 生成结果保留，返回设置页仍可继续操作其余邮件。
+    setView('mail')
+  }, [account])
+
+  /** 把生成的一封营销邮件存为本地草稿（不发送）。 */
+  const saveCampaignDraft = useCallback(async (index: number, email: CampaignEmail): Promise<void> => {
+    if (!account) return
+    const to = String(campaignTo[index] ?? '').trim()
+    if (to === '') { setError(t('mailCampaignNeedTo')); return }
+    setCampaignBusy(true); setError(''); setNotice('')
+    try {
+      await mail('compose', {
+        accountId: account.id, to, subject: email.subject,
+        body: `${email.body}${email.cta !== '' ? `\n\n${email.cta}` : ''}`,
+      })
+      setNotice(t('mailCampaignSaved'))
+      await load()
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) }
+    finally { setCampaignBusy(false) }
+  }, [account, campaignTo, load, t])
 
   const forgetMemory = useCallback(async (memory: MailMemory): Promise<void> => {
     setBusy(true); setError('')
@@ -2349,6 +2413,57 @@ export function MailboxPanel(props: PropsLocale<typeof InsightNS> & {
         </>}
       </div>
       {aiHtmlResult !== null && <MailHtmlPreview html={aiHtmlResult.html} t={t} />}
+
+      <h4 className={css.sectionTitle}>{t('mailCampaign')}</h4>
+      <p className={css.muted}>{t('mailCampaignHint')}</p>
+      <div className={css.grid2}>
+        <Field label={t('mailCampaignTopic')}>
+          <Input value={campaignTopic} placeholder={t('mailCampaignTopicPlaceholder')}
+            onChange={(event: ChangeEvent<HTMLInputElement>) => { setCampaignTopic(event.target.value) }} />
+        </Field>
+        <Field label={t('mailCampaignAudience')}>
+          <Input value={campaignAudience} placeholder={t('mailCampaignAudiencePlaceholder')}
+            onChange={(event: ChangeEvent<HTMLInputElement>) => { setCampaignAudience(event.target.value) }} />
+        </Field>
+      </div>
+      <div className={css.grid2}>
+        <Field label={t('mailCampaignGoal')}>
+          <select className={css.select} value={campaignGoal}
+            onChange={(event: ChangeEvent<HTMLSelectElement>) => { setCampaignGoal(event.target.value) }}>
+            {CAMPAIGN_GOALS.map(goal => <option key={goal} value={goal}>{goal}</option>)}
+          </select>
+        </Field>
+      </div>
+      <div className={css.row}>
+        <Button size="sm" disabled={campaignBusy || account === undefined || campaignTopic.trim() === ''}
+          onClick={() => { void generateCampaign() }}>
+          {campaignBusy ? t('loading') : t('mailCampaignGenerate')}
+        </Button>
+        {campaignResult !== null && <>
+          <Button size="sm" disabled={campaignBusy} onClick={() => { setCampaignResult(null); setCampaignTo({}) }}>{t('cancel')}</Button>
+        </>}
+      </div>
+      {campaignResult !== null && (campaignResult.length === 0
+        ? <p className={css.muted}>{t('mailCampaignEmpty')}</p>
+        : campaignResult.map((email, index) => <article key={`${email.stage}-${index}`} className={css.tile}>
+          <div className={`${css.row} ${css.rowBetween}`}>
+            <strong>{`${t('mailCampaignStage')} · ${email.stage || `${index + 1}`}`}</strong>
+            <span className={css.row}>
+              <Button size="sm" variant="primary" onClick={() => { useCampaignMail(email) }}>{t('mailCampaignFill')}</Button>
+              <Button size="sm" disabled={campaignBusy}
+                title={t('mailCampaignNeedTo')}
+                onClick={() => { void saveCampaignDraft(index, email) }}>{t('mailCampaignSaveDraft')}</Button>
+            </span>
+          </div>
+          <strong>{email.subject}</strong>
+          {email.subjectB !== '' && <p className={css.muted}>{`${t('mailCampaignSubjectB')}：${email.subjectB}`}</p>}
+          <pre className={css.bodyText} style={{ whiteSpace: 'pre-wrap' }}>{email.body}</pre>
+          {email.cta !== '' && <p className={css.bodyText}>{email.cta}</p>}
+          <Field label={t('mailCampaignTo')}>
+            <Input value={campaignTo[index] ?? ''} placeholder={t('mailCampaignToPlaceholder')}
+              onChange={event => setCampaignTo(current => ({ ...current, [index]: event.target.value }))} />
+          </Field>
+        </article>))}
     </section>
 
     <section className={css.section}>

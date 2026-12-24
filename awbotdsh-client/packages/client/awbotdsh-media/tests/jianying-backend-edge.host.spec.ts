@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { VectcutService } from '../src/app/vectcut-service.js'
+import { AipddCutService } from '../src/app/aipddcut-service.js'
 import {
   draftCoverFile,
   draftsRoot,
@@ -14,14 +14,14 @@ import {
   restoreDraft,
   runDraftAction,
   trashDraft,
-} from '../src/tools/vectcut/library.js'
-import { bindRoot } from '../src/tools/vectcut/paths.js'
+} from '../src/tools/aipddcut/library.js'
+import { bindRoot } from '../src/tools/aipddcut/paths.js'
 import {
   editorDocumentFromDraft,
   loadEditorDocument,
   normalizeEditorDocument,
   saveEditorDocument,
-} from '../src/tools/vectcut/editor-persist.js'
+} from '../src/tools/aipddcut/editor-persist.js'
 
 const COVER_BYTES = Buffer.from('fake-cover-bytes')
 
@@ -494,19 +494,66 @@ describe('文档归一化与持久化', () => {
     await writeFile(join(broken, 'draft_content.json'), '{not-json', 'utf8')
     await expect(editorDocumentFromDraft('损坏草稿')).rejects.toThrow('草稿缺少 draft_content.json 或 draft_info.json')
   })
+
+  it('editorDocumentFromDraft 把草稿里轨道类型与素材类型不匹配的片段改放到匹配类型的轨道', async () => {
+    const dir = join(draftsRoot(), '错轨草稿')
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, 'draft_content.json'), JSON.stringify({
+      name: '错轨草稿',
+      canvas_config: { width: 1080, height: 1920 },
+      fps: 30,
+      tracks: [
+        {
+          // 草稿的音频轨里出现了视频素材
+          type: 'audio',
+          name: '草稿音频轨',
+          segments: [{ material_id: 'video-1', target_timerange: { start: 0, duration: 2_000_000 } }],
+        },
+        {
+          // 草稿的视频轨里出现了音频素材
+          type: 'video',
+          name: '草稿视频轨',
+          segments: [
+            { material_id: 'audio-1', target_timerange: { start: 0, duration: 2_000_000 } },
+            { material_id: 'video-2', target_timerange: { start: 2_000_000, duration: 2_000_000 } },
+          ],
+        },
+      ],
+      materials: {
+        videos: [
+          { id: 'video-1', type: 'video', path: join(home, 'a.mp4'), material_name: '视频A' },
+          { id: 'video-2', type: 'video', path: join(home, 'b.mp4'), material_name: '视频B' },
+        ],
+        audios: [{ id: 'audio-1', path: join(home, 'voice.mp3'), material_name: '配音' }],
+      },
+    }), 'utf8')
+
+    const document = await editorDocumentFromDraft('错轨草稿')
+    const trackKind = (trackId: string) => document.tracks.find(track => track.id === trackId)?.kind
+    const clipOfKind = (kind: string) => document.clips.filter(item => item.kind === kind)
+    // 两个视频素材都落在视频轨，音频素材落在音频轨；没有任何片段落在类型不匹配的轨道上。
+    expect(clipOfKind('video').map(item => item.name)).toEqual(['视频A', '视频B'])
+    for (const item of document.clips) expect(trackKind(item.trackId), item.name).toBe(item.kind === 'video' || item.kind === 'image' ? 'video' : item.kind)
+    expect(clipOfKind('audio').every(item => trackKind(item.trackId) === 'audio')).toBe(true)
+    // 复用草稿已有的同类轨道：视频素材回到视频轨、音频素材回到音频轨，不额外造轨道。
+    expect(document.tracks.filter(track => track.kind === 'video')).toHaveLength(1)
+    expect(document.tracks.filter(track => track.kind === 'audio')).toHaveLength(1)
+    expect(clipOfKind('video').every(item => item.trackId === 'track-2-video')).toBe(true)
+    expect(clipOfKind('audio').every(item => item.trackId === 'track-1-audio')).toBe(true)
+  })
 })
 
-describe('VectcutService 服务层', () => {
-  function makeService(): VectcutService {
-    return Object.create(VectcutService.prototype) as VectcutService
+describe('AipddCutService 服务层', () => {
+  function makeService(): AipddCutService {
+    return Object.create(AipddCutService.prototype) as AipddCutService
   }
 
-  it('vectcutLibrary 返回 drafts 与 trashed，vectcutDraftAction 的 trash/restore/purge 走通', async () => {
+  it('aipddcutLibrary 返回 drafts 与 trashed，aipddcutDraftAction 的 trash/restore/purge 走通', async () => {
     const service = makeService()
     await seedDraft('服务草稿', { name: '服务草稿名' })
     await seedDraft('保留草稿', { name: '保留' })
 
-    const before = await service.vectcutLibrary() as {
+    const before = await service.aipddcutLibrary() as {
       drafts: Array<{ id: string }>
       trashed: Array<{ id: string; name: string; deletedAt: string }>
       errors: Record<string, string>
@@ -516,30 +563,30 @@ describe('VectcutService 服务层', () => {
     expect(before.drafts.map(draft => draft.id).sort()).toEqual(['保留草稿', '服务草稿'].sort())
     expect(before.errors).toEqual({})
 
-    expect(await service.vectcutDraftAction({ action: 'trash', id: '服务草稿' })).toEqual({ ok: true, action: 'trash' })
-    const afterTrash = await service.vectcutLibrary() as typeof before
+    expect(await service.aipddcutDraftAction({ action: 'trash', id: '服务草稿' })).toEqual({ ok: true, action: 'trash' })
+    const afterTrash = await service.aipddcutLibrary() as typeof before
     expect(afterTrash.drafts.map(draft => draft.id)).toEqual(['保留草稿'])
     expect(afterTrash.trashed).toHaveLength(1)
     expect(afterTrash.trashed[0]?.id).toBe('服务草稿')
     expect(afterTrash.trashed[0]?.name).toBe('服务草稿名')
 
-    const restored = await service.vectcutDraftAction({ action: 'restore', id: '服务草稿' })
+    const restored = await service.aipddcutDraftAction({ action: 'restore', id: '服务草稿' })
     expect(restored.ok).toBe(true)
     expect(restored.action).toBe('restore')
-    const afterRestore = await service.vectcutLibrary() as typeof before
+    const afterRestore = await service.aipddcutLibrary() as typeof before
     expect(afterRestore.trashed).toEqual([])
     expect(afterRestore.drafts.map(draft => draft.id).sort()).toEqual(['保留草稿', '服务草稿'].sort())
 
-    await service.vectcutDraftAction({ action: 'trash', id: '服务草稿' })
-    expect(await service.vectcutDraftAction({ action: 'purge', id: '服务草稿' })).toEqual({ ok: true, action: 'purge' })
-    const afterPurge = await service.vectcutLibrary() as typeof before
+    await service.aipddcutDraftAction({ action: 'trash', id: '服务草稿' })
+    expect(await service.aipddcutDraftAction({ action: 'purge', id: '服务草稿' })).toEqual({ ok: true, action: 'purge' })
+    const afterPurge = await service.aipddcutLibrary() as typeof before
     expect(afterPurge.trashed).toEqual([])
     expect(afterPurge.drafts.map(draft => draft.id)).toEqual(['保留草稿'])
 
-    await expect(service.vectcutDraftAction({ action: 'unknown', id: '服务草稿' })).rejects.toThrow('不支持的草稿操作')
+    await expect(service.aipddcutDraftAction({ action: 'unknown', id: '服务草稿' })).rejects.toThrow('不支持的草稿操作')
   })
 
-  it('vectcutLibrary 在最近删除索引含非法 id 时把错误放进 errors.trashed，其它区块照常返回', async () => {
+  it('aipddcutLibrary 在最近删除索引含非法 id 时把错误放进 errors.trashed，其它区块照常返回', async () => {
     const service = makeService()
     await seedDraft('正常草稿')
     await mkdir(trashRoot(), { recursive: true })
@@ -547,7 +594,7 @@ describe('VectcutService 服务层', () => {
       entries: [{ id: '../evil', name: '非法', deletedAt: '2026-01-01T00:00:00.000Z' }],
     }), 'utf8')
 
-    const library = await service.vectcutLibrary() as {
+    const library = await service.aipddcutLibrary() as {
       drafts: Array<{ id: string }>
       trashed: unknown[]
       errors: Record<string, string>
@@ -557,7 +604,7 @@ describe('VectcutService 服务层', () => {
     expect(library.errors.trashed).toBe('最近删除读取失败：草稿标识无效')
   })
 
-  it('vectcutEditorAction 的 fromDraft 从草稿生成并保存剪辑文档，export 透传 width/height', async () => {
+  it('aipddcutEditorAction 的 fromDraft 从草稿生成并保存剪辑文档，export 透传 width/height', async () => {
     const service = makeService()
     const draftId = '可转草稿'
     const dir = join(draftsRoot(), draftId)
@@ -582,7 +629,7 @@ describe('VectcutService 服务层', () => {
     }), 'utf8')
     await writeFile(join(dir, 'draft_meta_info.json'), JSON.stringify({ draft_name: '元信息工程名' }), 'utf8')
 
-    const created = await service.vectcutEditorAction({ action: 'fromDraft', draftId }) as {
+    const created = await service.aipddcutEditorAction({ action: 'fromDraft', draftId }) as {
       ok: boolean
       document: {
         id: string
@@ -608,7 +655,7 @@ describe('VectcutService 服务层', () => {
     // fromDraft 只读取草稿，不会把原草稿移入回收站。
     expect((await listDrafts()).map(draft => draft.id)).toContain(draftId)
 
-    const exported = await service.vectcutEditorAction({
+    const exported = await service.aipddcutEditorAction({
       action: 'export',
       documentId: created.document.id,
       name: '服务导出',
@@ -625,7 +672,7 @@ describe('VectcutService 服务层', () => {
     expect(canvas.canvas_config?.height).toBe(720)
 
     // 越界尺寸由 exportEditorDraft 回退到文档尺寸（1920×1080）。
-    const fallback = await service.vectcutEditorAction({
+    const fallback = await service.aipddcutEditorAction({
       action: 'export',
       documentId: created.document.id,
       name: '服务回退导出',
@@ -639,6 +686,6 @@ describe('VectcutService 服务层', () => {
     expect(fallbackCanvas.canvas_config?.width).toBe(1920)
     expect(fallbackCanvas.canvas_config?.height).toBe(1080)
 
-    await expect(service.vectcutEditorAction({ action: 'fromDraft' })).rejects.toThrow('缺少草稿 id')
+    await expect(service.aipddcutEditorAction({ action: 'fromDraft' })).rejects.toThrow('缺少草稿 id')
   })
 })

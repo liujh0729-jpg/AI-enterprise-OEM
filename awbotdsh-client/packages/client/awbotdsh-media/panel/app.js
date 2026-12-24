@@ -18,7 +18,7 @@
   /** 当前视图对应的 AI Agent 页面：只有功能页有，首页/设置没有。 */
   function aiSurfaceTarget() {
     if (state.view === 'projects' || (state.currentId && state.view !== 'settings')) return { kind: 'media-canvas', titleKey: 'home.canvasTitle' }
-    if (state.view === 'vectcut-ai') return { kind: 'media-vectcut', titleKey: 'home.autoTitle' }
+    if (state.view === 'aipddcut-ai') return { kind: 'media-aipddcut', titleKey: 'home.autoTitle' }
     if (state.view === 'pro3d') return { kind: 'media-pro3d', titleKey: 'home.pro3dTitle' }
     if (state.view === 'garment') return { kind: 'media-garment', titleKey: 'home.garmentTitle' }
     if (state.view === 'settings') return { kind: 'media-settings', titleKey: 'settings.title' }
@@ -112,7 +112,7 @@
       { tag: 'home.imageEditorTag', title: 'home.imageEditorTitle', desc: 'home.imageEditorDesc', action: 'open-image-editor' },
       { tag: 'home.toolsTag', title: 'home.toolsTitle', desc: 'home.toolsDesc', action: 'open-tools' },
       { tag: 'home.canvasTag', title: 'home.canvasTitle', desc: 'home.canvasDesc', action: 'open-canvas' },
-      { tag: 'home.autoTag', title: 'home.autoTitle', desc: 'home.autoDesc', action: 'open-vectcut-ai' },
+      { tag: 'home.autoTag', title: 'home.autoTitle', desc: 'home.autoDesc', action: 'open-aipddcut-ai' },
       // 3D 导演台与 3D / 白模合并为一张卡片：进入后在同一页用页签切换。
       { tag: 'home.pro3dTag', title: 'home.pro3dTitle', desc: 'home.pro3dDesc', action: 'open-pro3d' },
       // ComfyUI 依赖本机服务与可选安装，放在最后一张卡，避免挡住开箱即用的入口。
@@ -373,7 +373,7 @@
         '<button class="btn small danger" data-act="vc-custom-delete" data-template="' + DP.esc(card.id) + '" data-name="' + DP.esc(card.name) + '">' + DP.t('action.delete') + '</button>'
     // 精选模板附带自动播放的案例短片；自建模板没有随包素材，保留主题色封面。
     var video = card.source === 'featured'
-      ? '<video class="vcai-cover-video" src="/api/drama/vectcut/template/preview?id=' + encodeURIComponent(card.id) +
+      ? '<video class="vcai-cover-video" src="/api/drama/aipddcut/template/preview?id=' + encodeURIComponent(card.id) +
         '" muted loop playsinline autoplay preload="metadata"></video>'
       : ''
     return '<article class="vcai-card" style="--vcai-accent:' + DP.esc(card.accent || '#2f3b52') + '">' +
@@ -385,7 +385,7 @@
       '<div class="actions">' + actions + '</div></div></article>'
   }
 
-  function renderVectcutAi() {
+  function renderAipddCutAi() {
     var auto = state.automation
     var library = auto.library || { drafts: [], presets: [], templates: [], customTemplates: [] }
     // 剪映风格首页（草稿管理）接管整个「AI 剪映自动化」视图；脚本缺失时退回旧版三页签布局。
@@ -413,7 +413,7 @@
   }
 
   /** 剪映首页里「模板 / 预设」子页正文：复用旧模板库/预设库的渲染。 */
-  DP.renderVectcutLegacy = function (kind, library, auto) {
+  DP.renderAipddCutLegacy = function (kind, library, auto) {
     if (kind === 'presets') return vcRenderPresets(library, auto)
     return vcRenderLibrary(library, auto)
   }
@@ -546,7 +546,7 @@
     var busy = auto.busy === true
     var dirs = DP.t('auto.dirs', {
       workspace: DP.esc(settings.workspaceDir || ''),
-      drafts: DP.esc(settings.vectcutDir || DP.t('auto.draftsDefault'))
+      drafts: DP.esc(settings.aipddcutDir || DP.t('auto.draftsDefault'))
     })
     var form = '<div class="panel"><div class="toolbar"><div><h2>' + DP.t(createMode ? 'vc.createTemplateTitle' : 'vc.produceTitle') + '</h2>' +
       '<div class="hint">' + DP.t(createMode ? 'vc.createTemplateHint' : 'vc.produceHint') + '</div></div>' +
@@ -576,12 +576,12 @@
       '<option value="1">' + DP.t('option.enabled') + '</option><option value="0">' + DP.t('option.disabled') + '</option></select></div>' +
       '<div class="field"><label>' + DP.t('auto.openEditor') + '</label><select id="vcai-open">' +
       '<option value="0">' + DP.t('option.disabled') + '</option><option value="1">' + DP.t('option.enabled') + '</option></select></div></div>' +
-      '<div class="actions"><button class="btn primary" data-act="vectcut-plan"' + (busy ? ' disabled' : '') + '>' +
+      '<div class="actions"><button class="btn primary" data-act="aipddcut-plan"' + (busy ? ' disabled' : '') + '>' +
       DP.t(busy ? 'auto.planning' : plan ? 'auto.replan' : 'auto.plan') + '</button>' +
-      (plan ? '<button class="btn primary" data-act="vectcut-run"' + (busy ? ' disabled' : '') + '>' + DP.t('auto.run') + '</button>' : '') +
-      '<button class="btn" data-act="vectcut-run-batch"' + (busy ? ' disabled' : '') + ' title="' + DP.esc(DP.t('auto.batchHint')) + '">' + DP.t('auto.batchRun') + '</button>' +
-      (record && record.status === 'running' ? '<button class="btn" data-act="vectcut-refresh">' + DP.t('auto.refresh') + '</button>' +
-        '<button class="btn danger" data-act="vectcut-cancel"' + (auto.cancelling ? ' disabled' : '') + '>' +
+      (plan ? '<button class="btn primary" data-act="aipddcut-run"' + (busy ? ' disabled' : '') + '>' + DP.t('auto.run') + '</button>' : '') +
+      '<button class="btn" data-act="aipddcut-run-batch"' + (busy ? ' disabled' : '') + ' title="' + DP.esc(DP.t('auto.batchHint')) + '">' + DP.t('auto.batchRun') + '</button>' +
+      (record && record.status === 'running' ? '<button class="btn" data-act="aipddcut-refresh">' + DP.t('auto.refresh') + '</button>' +
+        '<button class="btn danger" data-act="aipddcut-cancel"' + (auto.cancelling ? ' disabled' : '') + '>' +
         DP.t(auto.cancelling ? 'auto.cancelling' : 'auto.cancel') + '</button>' : '') +
       '</div></div>' +
       (auto.error ? '<div class="message error">' + DP.esc(auto.error) + '</div>' : '') + '</div>'
@@ -612,7 +612,7 @@
           '<div>' + asset + ' · ' + vcSeconds(segment.durationMs) + 's</div>' +
           (segment.narration ? '<div class="hint">' + DP.esc(segment.narration) + '</div>' : '') +
           (segment.caption ? '<div class="hint">' + DP.t('auto.caption') + DP.esc(segment.caption) + '</div>' : '') +
-          '<button class="btn" data-act="vectcut-replan-segment" data-index="' + Number(segment.index) + '">' + DP.t('auto.rewriteSegment') + '</button>' +
+          '<button class="btn" data-act="aipddcut-replan-segment" data-index="' + Number(segment.index) + '">' + DP.t('auto.rewriteSegment') + '</button>' +
           '</div></div>'
       }).join('') +
       ((plan.warnings || []).length > 0 ? '<div class="hint">' + plan.warnings.map(DP.esc).join('<br/>') + '</div>' : '') +
@@ -628,28 +628,28 @@
           ? '<div class="message error">' + DP.t('auto.installError', { error: DP.esc(record.installError) }) + '</div>'
           : ''
       var preview = record.previewPath
-        ? '<div class="field"><label>' + DP.t('auto.previewTitle') + '</label><video controls preload="metadata" style="width:100%;max-height:420px;background:#000" src="/api/drama/vectcut/automation/preview?id=' +
+        ? '<div class="field"><label>' + DP.t('auto.previewTitle') + '</label><video controls preload="metadata" style="width:100%;max-height:420px;background:#000" src="/api/drama/aipddcut/automation/preview?id=' +
           encodeURIComponent(record.id) + '&t=' + encodeURIComponent(record.updatedAt || '') + '"></video></div>'
         : ''
       return '<div class="panel"><div class="section-title"><strong>' + DP.t('auto.result') + '</strong></div>' +
         '<div class="hint">' + DP.t('auto.draftDir', { dir: DP.esc(record.draftDir) }) + '</div>' + installed + preview +
         ((record.warnings || []).length > 0 ? '<div class="hint">' + record.warnings.map(DP.esc).join('<br/>') + '</div>' : '') +
-        '<div class="actions"><button class="btn primary" data-act="vectcut-open-editor" data-editor="jianying">' + DP.t('auto.openJianying') + '</button>' +
-        '<button class="btn" data-act="vectcut-open-editor" data-editor="capcut">' + DP.t('auto.openCapcut') + '</button>' +
+        '<div class="actions"><button class="btn primary" data-act="aipddcut-open-editor" data-editor="jianying">' + DP.t('auto.openJianying') + '</button>' +
+        '<button class="btn" data-act="aipddcut-open-editor" data-editor="capcut">' + DP.t('auto.openCapcut') + '</button>' +
         '<button class="btn" data-act="vc-save-template">' + DP.t('vc.saveAsTemplate') + '</button>' +
         '<button class="btn" data-act="vc-save-preset" data-id="' + DP.esc(record.id) + '">' + DP.t('vc.saveAsPreset') + '</button>' +
-        '<button class="btn" data-act="vectcut-plan">' + DP.t('auto.replan') + '</button></div></div>'
+        '<button class="btn" data-act="aipddcut-plan">' + DP.t('auto.replan') + '</button></div></div>'
     }
     if (record.status === 'failed') {
       return '<div class="panel"><div class="message error">' + DP.t('auto.failed', { error: DP.esc(record.error || '') }) + '</div>' +
-        '<div class="actions"><button class="btn primary" data-act="vectcut-resume" data-id="' + DP.esc(record.id) + '">' + DP.t('auto.resume') + '</button>' +
-        '<button class="btn" data-act="vectcut-plan">' + DP.t('auto.retry') + '</button></div></div>'
+        '<div class="actions"><button class="btn primary" data-act="aipddcut-resume" data-id="' + DP.esc(record.id) + '">' + DP.t('auto.resume') + '</button>' +
+        '<button class="btn" data-act="aipddcut-plan">' + DP.t('auto.retry') + '</button></div></div>'
     }
     if (record.status === 'cancelled') {
       return '<div class="panel"><div class="message ok">' + DP.t('auto.cancelled') + '</div>' +
         (record.error ? '<div class="hint">' + DP.t('auto.cancelReason', { reason: DP.runtimeText(record.error) }) + '</div>' : '') +
-        '<div class="actions"><button class="btn primary" data-act="vectcut-resume" data-id="' + DP.esc(record.id) + '">' + DP.t('auto.resume') + '</button>' +
-        '<button class="btn" data-act="vectcut-plan">' + DP.t('auto.replan') + '</button></div></div>'
+        '<div class="actions"><button class="btn primary" data-act="aipddcut-resume" data-id="' + DP.esc(record.id) + '">' + DP.t('auto.resume') + '</button>' +
+        '<button class="btn" data-act="aipddcut-plan">' + DP.t('auto.replan') + '</button></div></div>'
     }
     return ''
   }
@@ -667,7 +667,7 @@
       (drafts.length === 0 && !auto.libraryLoading ? '<div class="empty">' + DP.t('vc.draftsEmpty') + '</div>' : '') +
       '<div class="vcai-grid">' + drafts.map(function (draft) {
         var cover = draft.cover
-          ? '<img src="/api/drama/vectcut/draft/cover?id=' + encodeURIComponent(draft.id) + '&t=' + encodeURIComponent(draft.updatedAt || '') + '" alt="" />'
+          ? '<img src="/api/drama/aipddcut/draft/cover?id=' + encodeURIComponent(draft.id) + '&t=' + encodeURIComponent(draft.updatedAt || '') + '" alt="" />'
           : '<span>' + DP.esc((draft.name || 'D').slice(0, 1).toUpperCase()) + '</span>'
         return '<article class="vcai-draft">' +
           '<div class="vcai-draft-cover">' + cover + '</div>' +
@@ -858,6 +858,49 @@
       '<button class="btn small" data-act="cancel-job" data-job="' + DP.esc(job.id) + '">' + DP.t('jobPill.cancel') + '</button></div>'
   }
 
+  /** 制作帮助各步骤的完成状态：只读项目现有数据，不新增后端字段。 */
+  function guideStepsOf(project) {
+    var episodes = project.episodes || []
+    var beats = []
+    episodes.forEach(function (episode) {
+      (episode.beats || []).forEach(function (beat) { beats.push(beat) })
+    })
+    var portraits = (project.characters || []).filter(function (item) { return item.portraitFile })
+    var sceneImages = (project.scenes || []).filter(function (item) { return item.imageFile })
+    var frames = beats.filter(function (beat) { return beat.frameFile })
+    var videos = beats.filter(function (beat) { return beat.videoFile })
+    var audios = beats.filter(function (beat) { return beat.audioFile })
+    var finals = episodes.filter(function (episode) { return episode.finalFile })
+    return [
+      { key: 1, done: project.sourceChars > 0 && Boolean(project.bible) },
+      { key: 2, done: episodes.length > 0 },
+      { key: 3, done: episodes.length > 0 && episodes.every(function (episode) { return Boolean(episode.story) }) },
+      { key: 4, done: episodes.length > 0 && episodes.every(function (episode) { return (episode.beats || []).length > 0 }) },
+      { key: 5, done: (project.characters || []).length > 0 && (project.scenes || []).length > 0 },
+      { key: 6, done: portraits.length > 0 && sceneImages.length > 0 && frames.length > 0 },
+      { key: 7, done: beats.length > 0 && beats.every(function (beat) { return beat.imagePrompt && beat.videoPrompt }) },
+      { key: 8, done: beats.length > 0 && videos.length >= beats.length },
+      { key: 9, done: audios.length > 0 },
+      { key: 10, done: finals.length > 0 }
+    ]
+  }
+
+  /** 画布右上角「制作帮助」浮层：从小说到成片的分步操作指引与当前进度。 */
+  function guidePanelHtml(project) {
+    var steps = guideStepsOf(project).map(function (step) {
+      return '<div class="cv-guide-step' + (step.done ? ' is-done' : '') + '" data-guide-step="' + step.key + '" data-guide-done="' + (step.done ? 'true' : 'false') + '">' +
+        '<span class="cv-guide-index">' + (step.done ? '✓' : step.key) + '</span>' +
+        '<div class="cv-guide-copy"><strong class="cv-guide-title">' + DP.esc(DP.t('canvas.guideStep' + step.key + 'Title')) + '</strong>' +
+        '<p class="cv-guide-desc">' + DP.esc(DP.t('canvas.guideStep' + step.key + 'Desc')) + '</p></div></div>'
+    }).join('')
+    return '<aside class="cv-guide" id="cv-guide" role="dialog" aria-label="' + DP.esc(DP.t('canvas.guideTitle')) + '">' +
+      '<div class="cv-guide-head"><strong>' + DP.esc(DP.t('canvas.guideTitle')) + '</strong>' +
+      '<button type="button" class="cv-guide-close" data-act="toggle-guide" title="' + DP.esc(DP.t('action.cancel')) + '">×</button></div>' +
+      '<p class="cv-guide-intro">' + DP.esc(DP.t('canvas.guideIntro')) + '</p>' +
+      '<div class="cv-guide-steps">' + steps + '</div>' +
+      '<div class="cv-guide-foot">' + DP.esc(DP.t('canvas.guideFoot')) + '</div></aside>'
+  }
+
   function renderProject() {
     var project = DP.projectOf()
     if (!project) return '<div class="page"><div class="panel"><div class="empty">' + DP.t('loading.project') + '</div></div></div>'
@@ -872,8 +915,16 @@
               : state.projectTab === 'embed'
                   ? renderEmbed()
                   : DP.renderCanvas(project)
-    return '<div class="project-shell">' + projectTop(project) + '<div class="project-body">' + body +
+    var onCanvas = state.projectTab === 'canvas'
+    // 右上角停靠区：运行中的任务 + 画布「制作帮助」按钮（帮助在任务右边），帮助面板排在下方不遮挡任务。
+    var dock = '<div class="project-dock">' +
+      '<div class="project-dock-row">' +
       (running ? jobPill(running) : '') +
+      (onCanvas ? '<button type="button" class="cv-guide-toggle' + (state.guideOpen ? ' is-on' : '') + '" data-act="toggle-guide" aria-expanded="' + (state.guideOpen ? 'true' : 'false') + '">' + DP.esc(DP.t('canvas.guideButton')) + '</button>' : '') +
+      '</div>' +
+      (onCanvas && state.guideOpen ? guidePanelHtml(project) : '') +
+      '</div>'
+    return '<div class="project-shell">' + projectTop(project) + '<div class="project-body">' + body + dock +
       (state.message ? '<div class="project-toast"><div class="message ' + DP.esc(state.message.kind) + '">' + DP.esc(DP.messageText(state.message)) + '</div></div>' : '') + '</div></div>'
   }
 
@@ -1195,10 +1246,10 @@
       '<div class="field"><label>' + DP.t('settings.mediaConcurrency') + '</label><input id="set-media-concurrency" type="number" min="1" max="8" value="' + DP.esc(settings.mediaConcurrency || 2) + '" /></div></div>' +
       '<div class="field"><label>' + DP.t('settings.embed') + '</label><input id="set-embed" value="' + DP.esc(settings.embedUrl || '') + '" placeholder="' + DP.esc(DP.t('settings.embedPlaceholder')) + '" /><div class="hint">' + DP.t('settings.embedHint') + '</div></div>' +
       '<div class="section-title"><strong>' + DP.t('auto.title') + '</strong></div>' +
-      '<div class="hint" style="margin-bottom:8px">' + DP.t('settings.vectcutDirHint') + '</div>' +
-      '<div class="field"><label>' + DP.t('settings.vectcutDir') + '</label>' +
-      '<div class="dp-dir-pick-row"><input id="set-vectcut-dir" value="' + DP.esc(settings.vectcutDir || '') + '" placeholder="' + DP.esc(DP.t('settings.vectcutDirPlaceholder')) + '" />' +
-      '<button type="button" class="btn" data-act="pick-vectcut-dir">' + DP.t('jy.pickFolder') + '</button></div></div>' +
+      '<div class="hint" style="margin-bottom:8px">' + DP.t('settings.aipddcutDirHint') + '</div>' +
+      '<div class="field"><label>' + DP.t('settings.aipddcutDir') + '</label>' +
+      '<div class="dp-dir-pick-row"><input id="set-aipddcut-dir" value="' + DP.esc(settings.aipddcutDir || '') + '" placeholder="' + DP.esc(DP.t('settings.aipddcutDirPlaceholder')) + '" />' +
+      '<button type="button" class="btn" data-act="pick-aipddcut-dir">' + DP.t('jy.pickFolder') + '</button></div></div>' +
       '<div class="section-title"><strong>' + DP.t('settings.section.directory') + '</strong></div>' +
       '<div class="hint" style="margin-bottom:8px">' + DP.t('settings.directoryHint') + '</div>' +
       '<div class="field"><label>' + DP.t('settings.workspace') + '</label><input id="set-workspace" value="' + DP.esc(settings.workspaceDir || data.workspaceDir || '') + '" /></div>' +
@@ -1477,7 +1528,7 @@
     var html
     if (state.view === 'settings') html = page(renderSettings())
     // 「AI 剪映自动化」是整屏剪映风格界面（草稿管理 / 剪辑 / 模板），自带顶栏，不套通用页壳。
-    else if (state.view === 'vectcut-ai') html = renderVectcutAi()
+    else if (state.view === 'aipddcut-ai') html = renderAipddCutAi()
     else if (state.view === 'pro3d') html = page(renderPro3d())
     else if (state.view === 'garment') html = page(renderGarment())
     else if (state.currentId) html = renderProject()

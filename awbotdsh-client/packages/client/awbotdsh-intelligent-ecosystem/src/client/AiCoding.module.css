@@ -38,6 +38,38 @@
   display: flex;
   flex-direction: column;
 }
+.principles {
+  flex: none;
+  margin: 0 10px 6px;
+  padding: 4px 8px;
+  border: 0.5px solid var(--dsw-alias-border-l2, rgba(0, 0, 0, .1));
+  border-radius: 6px;
+  background: var(--dsw-alias-bg-l2, rgba(127, 127, 127, .06));
+  font-size: 11px;
+  color: var(--dsw-alias-label-secondary, inherit);
+}
+.principlesSummary {
+  cursor: pointer;
+  font-weight: 600;
+  user-select: none;
+}
+.principlesHint {
+  margin-top: 4px;
+  color: var(--dsw-alias-label-tertiary, #888);
+  line-height: 1.5;
+}
+.principlesText {
+  margin: 6px 0 2px;
+  max-height: 220px;
+  overflow: auto;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: var(--dsw-alias-bg-l1, rgba(0, 0, 0, .04));
+  font: inherit;
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.5;
+}
 .frame {
   flex: 1;
   min-height: 0;

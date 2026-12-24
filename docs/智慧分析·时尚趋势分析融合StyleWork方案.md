@@ -253,7 +253,7 @@ StyleWork 的 `fashion-vision` 维度（Collar、Front closure、Sleeve 等）�
 
 环境监测在 `awbotdsh-client/packages/client/awbotdsh-api-link/`：
 - 检测项：`src/environment/scanner.ts`（`scan` 函数，`item(id, group, status, required, detail, extra)`）
-- 类型与分组：`src/environment/types.ts`（`EnvGroup = 'runtime' | 'drama' | 'render' | 'vectcut' | 'credentials' | 'network' | 'code'`）
+- 类型与分组：`src/environment/types.ts`（`EnvGroup = 'runtime' | 'drama' | 'render' | 'aipddcut' | 'credentials' | 'network' | 'code'`）
 - 功能要求矩阵：`src/environment/requirements.ts`（`ENV_CAPABILITIES`，每个能力 = `{ id, title, summary, requirements: [need(check, level, purpose, impact)] }`）
 - 界面分组顺序：`src/client/environment/env-panel.tsx` 的 `GROUPS` 与 `GROUP_LABEL_KEYS`，文案在 `src/client/locales.ts` 的 `env.*`
 - 已存在的相关检测项：`key-aipdd`（credentials，AIPDD_API_KEY 是否配置）、`key-mediakit`（credentials）、`key-tos`（credentials）、`chromium-render` / `chrome-cdp`（render）、`node` / `python` / `ffmpeg` 等（runtime）

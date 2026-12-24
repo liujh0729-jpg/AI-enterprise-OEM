@@ -1,4 +1,4 @@
-import { ApiError, apiEnvelope, requestPath, z } from "@enterprise/contracts";
+import { ErrorCode, ApiError, apiEnvelope, requestPath, z } from "@enterprise/contracts";
 
 export type HttpOptions = Omit<RequestInit, "body"> & {
   body?: unknown;
@@ -157,6 +157,19 @@ export async function http<T>(
         queueMicrotask(() =>
           window.dispatchEvent(new Event("enterprise-session-expired")),
         );
+      // 积分不足不再做入口强校验：真正用到受限功能时由全局弹窗提醒充值积分。
+      if (
+        (error.code === ErrorCode.POINTS_INSUFFICIENT.code ||
+          error.code === ErrorCode.POINTS_ARREARS.code) &&
+        typeof window !== "undefined"
+      )
+        queueMicrotask(() =>
+          window.dispatchEvent(
+            new CustomEvent("enterprise-points-insufficient", {
+              detail: { message: error.message },
+            }),
+          ),
+        );
       throw error;
     }
     throw new ApiError(
@@ -280,7 +293,7 @@ export async function streamSse(
 export async function uploadFormTo(
   url: string,
   body: FormData,
-  timeoutMs = 300000,
+  timeoutMs = 1800000,
 ): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);

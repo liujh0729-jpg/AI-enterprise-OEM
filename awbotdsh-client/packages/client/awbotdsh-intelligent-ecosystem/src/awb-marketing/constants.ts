@@ -173,10 +173,10 @@ export const MARKETING_FEATURES: readonly MarketingFeature[] = [
   },
   {
     id: 'objection',
-    name: '销售异议信息库',
-    description: '预设异议问题库 + 粘贴客户聊天文本诊断真实顾虑，生成可照读话术，沉淀成本机信息库并可推送到企业微信 / 公众号。',
+    name: '销售技能',
+    description: '预设异议问题库 + 粘贴客户聊天文本诊断真实顾虑，生成可照读话术，沉淀成本机信息库并可推送到企业微信 / 公众号；含销售异议应对话术（共情-证据-推进模板）。',
     status: 'ready',
-    tags: ['销售赋能', '异议诊断', '信息库'],
+    tags: ['销售赋能', '异议诊断', '应对话术', '信息库'],
     group: 'acquisition',
   },
 ]

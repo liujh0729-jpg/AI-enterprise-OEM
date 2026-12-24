@@ -14,6 +14,8 @@ import { androidKey as androidKeyDevice, androidLogcat, androidLook, androidOpen
 import { lookWechatDevtools, openWechatDevtools, WxAutomation } from './wechat.ts'
 import { runProbePlan, type ProbePlanItem, type ProbeReport } from './wechat-probe.ts'
 import { bootIosDevice, keyIos, lookIos, openIosApp, scrollIos, tapIos, typeIos } from './ios.ts'
+import { ApiTestService } from './apitest/service.ts'
+import type { ApiTestRunnerDeps } from './apitest/runner.ts'
 import type {
   CodeArtifact,
   CodeCapabilities,
@@ -98,11 +100,16 @@ export interface CodeServiceOptions {
   store?: CodeStore
   reverse?: ReverseMcpService
   selfHeal?: CodeSelfHealService
+  /** API/UI 测试框架的宿主依赖（工具、模型网关、shell）；缺省时只支持纯 HTTP 与内置函数。 */
+  apiTest?: ApiTestRunnerDeps
+  /** 可选注入的测试服务实例（测试用）。 */
+  apiTestService?: ApiTestService
 }
 
 export class CodeService {
   readonly reverse: ReverseMcpService
   readonly selfHeal: CodeSelfHealService
+  readonly apiTest: ApiTestService
   private readonly store: CodeStore
   private readonly executor: CodeExecutor | undefined
   private readonly env: CodeEnvProvider | undefined
@@ -116,6 +123,10 @@ export class CodeService {
     this.env = options.env
     this.reverse = options.reverse ?? new ReverseMcpService()
     this.selfHeal = options.selfHeal ?? new CodeSelfHealService({ code: this })
+    this.apiTest = options.apiTestService ?? new ApiTestService({
+      code: this,
+      ...(options.apiTest ? { runner: options.apiTest } : {}),
+    })
   }
 
   async init (): Promise<void> {

@@ -63,15 +63,17 @@ import { PointsBalanceChip } from "@/components/points-balance-chip";
 import { TermsGate } from "@/components/terms-gate";
 import { UsageTracker } from "@/components/usage-tracker";
 import { usePathname, useRouter } from "next/navigation";
-import { Fragment, useEffect, useState, type ReactNode } from "react";
-import type { AccessSetupStatus } from "@enterprise/contracts";
-import { pointsAccessApi } from "@/api/points-access";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { PRO_AVATAR, PRO_LAYOUT_BACKGROUNDS } from "@/config/default-settings";
 import { navigationFor, type EnterpriseRoute } from "@/config/routes";
 import { governanceApi } from "@/api/governance";
 import { useSiteBrand } from "@/lib/site-brand";
 import { useI18n } from "@/lib/i18n/i18n";
-import { aipddDisabled, useCapabilities } from "@/lib/capabilities";
+import {
+  aipddDisabled,
+  modelConfigDisabled,
+  useCapabilities,
+} from "@/lib/capabilities";
 import { LanguageSwitcher } from "@/components/language-switcher";
 import { PRODUCT_NAME } from "@/lib/brand";
 import { BUSINESS_IDENTITIES, identityLabel } from "@/lib/identity";
@@ -190,25 +192,6 @@ const IDENTITY_GUIDE: Record<string, string> = {
   PROVIDER_STAFF: "请先到「身份与资质」提交职员备案并完成绑定。",
 };
 
-const ACCESS_SETUP_ALLOWED_PATHS = [
-  "/onboarding",
-  "/points",
-  "/model-settings",
-  "/model-plaza",
-  "/api-plaza",
-  "/developer/keys",
-  "/identity",
-  "/account",
-  "/help",
-];
-
-function isAccessSetupAllowed(pathname: string | null) {
-  if (!pathname) return false;
-  return ACCESS_SETUP_ALLOWED_PATHS.some(
-    (path) => pathname === path || pathname.startsWith(`${path}/`),
-  );
-}
-
 export function EnterpriseProLayout({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -222,16 +205,11 @@ export function EnterpriseProLayout({ children }: { children: ReactNode }) {
   const isPlatformArea =
     pathname === "/admin" || pathname.startsWith("/admin/");
   const identity = me?.currentIdentity;
-  const accessSurface = identity === "PLATFORM_ADMIN" || isPlatformArea ? "ADMIN" : "USER";
-  const setupAllowed = isAccessSetupAllowed(pathname);
-  const [accessStatus, setAccessStatus] = useState<AccessSetupStatus | null>(null);
-  const [accessLoading, setAccessLoading] = useState(true);
-  const [accessError, setAccessError] = useState("");
-  const [accessNonce, setAccessNonce] = useState(0);
   // 管理员在「站点设置」隐藏的用户侧菜单项（含首页与各分组）：站配置经 SiteBrandProvider 全局透出，保存后即时生效。
   const siteBrand = useSiteBrand();
   const capabilities = useCapabilities();
   const aipddOff = aipddDisabled(capabilities);
+  const modelConfigOff = modelConfigDisabled(capabilities);
   // AIPDD 关闭时，依赖它的业务/社交/撮合入口整体隐藏；直链由页面显示“功能未启用”。
   const aipddHiddenPaths = aipddOff
     ? [
@@ -276,10 +254,16 @@ export function EnterpriseProLayout({ children }: { children: ReactNode }) {
       alive = false;
     };
   }, [me?.userId, identity]);
+  const modelConfigHiddenPaths = modelConfigOff ? ["/model-settings"] : [];
   const menuRoute = filterClosedMenu(
     withRouteIcons(navigationFor(me, siteBrand.hiddenMenuPaths || []), t),
     // 平台级开关（closedMenuPaths）与用户自定义显隐（hiddenMenuPaths）叠加：两者只收窄菜单，不放开。
-    new Set([...closedMenuPaths, ...hiddenMenuPaths, ...aipddHiddenPaths]),
+    new Set([
+      ...closedMenuPaths,
+      ...hiddenMenuPaths,
+      ...aipddHiddenPaths,
+      ...modelConfigHiddenPaths,
+    ]),
   );
   const aipddGatePath =
     !!pathname &&
@@ -328,77 +312,42 @@ export function EnterpriseProLayout({ children }: { children: ReactNode }) {
     setPathnameReady(true);
   }, []);
 
-  useEffect(() => {
-    if (!me?.userId) return;
-    let alive = true;
-    setAccessLoading(true);
-    setAccessError("");
-    setAccessStatus(null);
-    void pointsAccessApi
-      .setupStatus({ query: { surface: accessSurface } })
-      .then((status) => {
-        if (alive) setAccessStatus(status);
-      })
-      .catch((error) => {
-        if (alive) {
-          setAccessError(error instanceof Error ? error.message : "初始化状态读取失败");
-        }
-      })
-      .finally(() => {
-        if (alive) setAccessLoading(false);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [accessSurface, accessNonce, me?.userId]);
-
-  useEffect(() => {
-    const refresh = () => setAccessNonce((value) => value + 1);
-    // 只响应站内初始化完成事件；窗口重新获得焦点不再刷新，
-    // 避免切回页面时整页 loading 卸载正在填写的表单与弹窗。
-    window.addEventListener("access-setup:changed", refresh);
-    return () => {
-      window.removeEventListener("access-setup:changed", refresh);
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!pathnameReady || !me || accessLoading || accessError || !accessStatus) return;
-    if (pathname === "/onboarding") return;
-    const flag = `access-onboarding-active:${me.userId}`;
-    if (!setupAllowed) {
-      if (!accessStatus.completed) {
-        window.sessionStorage.setItem(flag, "1");
-        router.replace(`/onboarding?surface=${accessSurface}`);
-      }
-      return;
-    }
-    if (accessStatus.completed && window.sessionStorage.getItem(flag) === "1") {
-      window.sessionStorage.removeItem(flag);
-      router.replace(accessSurface === "ADMIN" ? "/admin" : "/dashboard");
-    }
-  }, [
-    accessError,
-    accessLoading,
-    accessStatus,
-    accessSurface,
-    me,
-    pathname,
-    pathnameReady,
-    router,
-    setupAllowed,
-  ]);
-
-  // 新注册账号（一个身份都没开通）：先完成充值或模型配置，再引导提交身份材料。
+  // 新注册账号（一个身份都没开通）：引导提交身份材料。
+  // 积分充值与模型配置不再作为进入系统的强校验，功能用不了时再在功能内提示。
   useEffect(() => {
     if (!me || isPlatformArea || pathname?.startsWith("/identity")) return;
-    if (pathname === "/onboarding" || isAccessSetupAllowed(pathname)) return;
-    if (!accessStatus?.completed || me.identities?.length) return;
+    if (pathname === "/onboarding") return;
+    if (me.identities?.length) return;
     const asked = `aiworkin-identity-onboarded:${me.userId}`;
     if (window.sessionStorage.getItem(asked)) return;
     window.sessionStorage.setItem(asked, "1");
     router.replace("/identity?identity=ENTERPRISE_USER");
-  }, [accessStatus?.completed, isPlatformArea, me, pathname, router]);
+  }, [isPlatformArea, me, pathname, router]);
+
+  // 功能真正用到积分而不够时，全局弹窗提醒充值积分（不再在入口处强校验）。
+  const pointsNoticeOpenRef = useRef(false);
+  useEffect(() => {
+    const notify = () => {
+      if (pointsNoticeOpenRef.current) return;
+      pointsNoticeOpenRef.current = true;
+      modal.confirm({
+        title: "积分余额不足",
+        content: "当前功能需要使用积分，请先充值积分后再使用。",
+        okText: "去充值积分",
+        cancelText: "稍后再试",
+        onOk: () => {
+          router.push("/points");
+        },
+        afterClose: () => {
+          pointsNoticeOpenRef.current = false;
+        },
+      });
+    };
+    window.addEventListener("enterprise-points-insufficient", notify);
+    return () => {
+      window.removeEventListener("enterprise-points-insufficient", notify);
+    };
+  }, [modal, router]);
 
   return (
     <div id="enterprise-pro-layout" className="enterprise-pro-layout">
@@ -662,23 +611,6 @@ export function EnterpriseProLayout({ children }: { children: ReactNode }) {
               )
             }
           />
-        ) : !setupAllowed && accessError ? (
-          <Result
-            status="warning"
-            title={t("暂时无法确认初始化状态")}
-            subTitle={accessError}
-            extra={
-              <Button type="primary" onClick={() => setAccessNonce((value) => value + 1)}>
-                {t("重试")}
-              </Button>
-            }
-          />
-        ) : !setupAllowed && (accessLoading || !accessStatus || !accessStatus.completed) ? (
-          <div className="workspace-loading">
-            <Spin description={t("正在检查使用准备…")}>
-              <div />
-            </Spin>
-          </div>
         ) : aipddPathBlocked ? (
           <Result
             status="info"

@@ -3,7 +3,7 @@
  *
  * 平台机制要点：7 天长效价值考核，权重 收藏 > 复访 > 完播 > 点赞 > 评论；
  * L1 冷启动三大生死线 2s≥70% / 3s≥55% / 5s≥40%。这里是可检查的纯函数与数据表，
- * 渲染通道推荐已替换为 AWBotDSH 自己的底层（随包 Chromium 渲染 / ffmpeg / VectCut 草稿 / AIPDD 视频）。
+ * 渲染通道推荐已替换为 AWBotDSH 自己的底层（随包 Chromium 渲染 / ffmpeg / AIPDDCut 草稿 / AIPDD 视频）。
  */
 
 /** 选题价值四象限。 */
@@ -71,7 +71,7 @@ export const BREAKTHROUGH: Readonly<Record<TrafficLevel['id'], string>> = {
 }
 
 /** 出片方式的标识（AWBotDSH 底层）。 */
-export type RenderChannel = 'render' | 'ffmpeg' | 'vectcut' | 'aipdd-video'
+export type RenderChannel = 'render' | 'ffmpeg' | 'aipddcut' | 'aipdd-video'
 
 /** 四种赛道剧本。 */
 export type Track = 'sales' | 'knowledge' | 'drama' | 'opinion'
@@ -81,11 +81,11 @@ export const TRACK_PLAYBOOKS: Readonly<Record<Track, {
   readonly label: string
   readonly hooks: readonly string[]
   readonly emphasis: string
-  /** AWBotDSH 底层推荐：本地渲染 / ffmpeg / VectCut 草稿 / AIPDD 视频模型。 */
+  /** AWBotDSH 底层推荐：本地渲染 / ffmpeg / AIPDDCut 草稿 / AIPDD 视频模型。 */
   readonly channel: RenderChannel
   readonly promptFragment: string
 }>> = {
-  sales: { label: '带货', hooks: ['benefit', 'fear'], emphasis: '方案段与证据段各占 35%', channel: 'vectcut', promptFragment: '带货博主：利益前置钩子，每 3 句点一次痛点；功能→价格优势→限时利益三层递进' },
+  sales: { label: '带货', hooks: ['benefit', 'fear'], emphasis: '方案段与证据段各占 35%', channel: 'aipddcut', promptFragment: '带货博主：利益前置钩子，每 3 句点一次痛点；功能→价格优势→限时利益三层递进' },
   knowledge: { label: '知识', hooks: ['data', 'counter'], emphasis: '方案段 50%，证据段 25%', channel: 'ffmpeg', promptFragment: '知识博主：反常识开头，每 10 秒一个可操作的方法，结尾给收藏理由，禁书面连接词' },
   drama: { label: '剧情', hooks: ['suspense', 'identity'], emphasis: '痛点（冲突）段 40%，每 5 秒一个小翻转', channel: 'render', promptFragment: '剧情号：2 秒内建立冲突（谁和谁/因为什么/后果），每 5 秒一个情绪起伏，结尾反转或悬念' },
   opinion: { label: '观点', hooks: ['counter', 'identity'], emphasis: '钩子段与证据段各 30%，金句密度最高', channel: 'aipdd-video', promptFragment: '观点号：每 15 秒一条可独立传播的金句（≤30 字），立场鲜明，用个人经历论证' },
@@ -105,7 +105,7 @@ export function recommendChannel(needs: {
   if (needs.talkingHead) return { channel: 'aipdd-video', reason: '需要真人出镜口播：用 AIPDD 视频模型生成人物口播画面' }
   if (needs.motionGraphics) return { channel: 'render', reason: '需要大量程序化动效：随包 Chromium 逐帧渲染最可控' }
   if (needs.staticWithVoice) return { channel: 'ffmpeg', reason: '静态图 + 配音：ffmpeg 极简合成，零外网最快' }
-  if (needs.batch) return { channel: 'vectcut', reason: '批量模板化：生成 VectCut 可编辑草稿便于统一精修' }
+  if (needs.batch) return { channel: 'aipddcut', reason: '批量模板化：生成 AIPDDCut 可编辑草稿便于统一精修' }
   return { channel: 'render', reason: '默认：HTML 版面 + 逐帧渲染，兼顾排版与动效' }
 }
 

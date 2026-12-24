@@ -109,4 +109,21 @@ describe('本地资产库', () => {
     })
     expect(params.references).toEqual(['https://cdn.example.com/a.png', '/drama-asset/xyz', 'https://cdn.example.com/b.png'])
   })
+
+  it('本机参考素材地址（/drama-media 与项目内相对路径）同样进入白名单，越界相对路径被丢弃', () => {
+    const params = mediaParamsOf({
+      references: [
+        '/drama-media/p1/references/a.png',
+        'references/b.png',
+        '../secret.png',
+        'file:///etc/passwd',
+        { url: '/drama-media/p1/assets/uploads/c.mp4', name: 'c' },
+      ],
+    })
+    expect(params.references).toEqual([
+      '/drama-media/p1/references/a.png',
+      'references/b.png',
+      '/drama-media/p1/assets/uploads/c.mp4',
+    ])
+  })
 })

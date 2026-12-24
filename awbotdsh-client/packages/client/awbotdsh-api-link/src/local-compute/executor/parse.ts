@@ -6,7 +6,7 @@
 import type { ComputeTask, TaskKind } from './types.js'
 
 /** 本插件认识的类别；与执行器集合保持一致。 */
-export const KNOWN_KINDS: readonly TaskKind[] = ['llm', 'comfyui-image', 'comfyui-video', 'funasr', 'lightx2v-video', 'lightx2v-image', 'vectcut']
+export const KNOWN_KINDS: readonly TaskKind[] = ['llm', 'comfyui-image', 'comfyui-video', 'funasr', 'lightx2v-video', 'lightx2v-image', 'aipddcut']
 
 function kindOf(raw: unknown): TaskKind | null {
   return KNOWN_KINDS.find((kind) => kind === raw) ?? null

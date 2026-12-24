@@ -1,9 +1,9 @@
 /**
  * 剪辑文档真实导出渲染在服务层与路由层的契约：
- * - VectcutService.vectcutEditorAction 的 export 分支在 format 为 fcpxml 时生成真实文件并返回 rendered；
+ * - AipddCutService.aipddcutEditorAction 的 export 分支在 format 为 fcpxml 时生成真实文件并返回 rendered；
  * - format 缺失或非法时只导出剪映草稿，不返回 rendered；
- * - VectcutService.vectcutEditorExportFile 只放行 `<editorRoot>/exports/<documentId>/<file>` 内的单层文件名；
- * - GET vectcut/editor/export 对非法或不存在的文件返回 404，对合法文件返回 200 并带 content-disposition。
+ * - AipddCutService.aipddcutEditorExportFile 只放行 `<editorRoot>/exports/<documentId>/<file>` 内的单层文件名；
+ * - GET aipddcut/editor/export 对非法或不存在的文件返回 404，对合法文件返回 200 并带 content-disposition。
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -13,16 +13,16 @@ import { isAbsolute, join } from 'node:path'
 import { Readable } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { ApiContext } from '../src/api/http.js'
-import { registerVectcutRoutes } from '../src/api/vectcut-routes.js'
-import { VectcutService } from '../src/app/vectcut-service.js'
+import { registerAipddCutRoutes } from '../src/api/aipddcut-routes.js'
+import { AipddCutService } from '../src/app/aipddcut-service.js'
 import { CreationService } from '../src/service.js'
-import { editorExportRoot } from '../src/tools/vectcut/editor-render.js'
-import { bindRoot } from '../src/tools/vectcut/paths.js'
+import { editorExportRoot } from '../src/tools/aipddcut/editor-render.js'
+import { bindRoot } from '../src/tools/aipddcut/paths.js'
 import {
   loadEditorDocument,
   saveEditorDocument,
   type EditorDocumentRecord,
-} from '../src/tools/vectcut/editor-persist.js'
+} from '../src/tools/aipddcut/editor-persist.js'
 
 let home = ''
 
@@ -61,8 +61,8 @@ async function seedEditorDocument(): Promise<EditorDocumentRecord> {
 }
 
 /** 原型造桩：只装配本文件用到的服务方法。 */
-function makeVectcutService(): VectcutService {
-  return Object.create(VectcutService.prototype) as VectcutService
+function makeAipddCutService(): AipddCutService {
+  return Object.create(AipddCutService.prototype) as AipddCutService
 }
 
 beforeEach(async () => {
@@ -77,11 +77,11 @@ afterEach(async () => {
   await rm(home, { recursive: true, force: true })
 })
 
-describe('VectcutService.vectcutEditorAction：export 真实渲染', () => {
+describe('AipddCutService.aipddcutEditorAction：export 真实渲染', () => {
   it('format 为 fcpxml 时生成真实文件并返回 rendered 与 draftDir', async () => {
     const document = await seedEditorDocument()
-    const service = makeVectcutService()
-    const result = await service.vectcutEditorAction({
+    const service = makeAipddCutService()
+    const result = await service.aipddcutEditorAction({
       action: 'export',
       documentId: document.id,
       install: false,
@@ -108,8 +108,8 @@ describe('VectcutService.vectcutEditorAction：export 真实渲染', () => {
 
   it('format 缺失或非法时只导出剪映草稿，结果中没有 rendered 键', async () => {
     const document = await seedEditorDocument()
-    const service = makeVectcutService()
-    const missing = await service.vectcutEditorAction({
+    const service = makeAipddCutService()
+    const missing = await service.aipddcutEditorAction({
       action: 'export',
       documentId: document.id,
       install: false,
@@ -119,7 +119,7 @@ describe('VectcutService.vectcutEditorAction：export 真实渲染', () => {
     expect(existsSync(String(missing.draftDir))).toBe(true)
     expect('rendered' in missing).toBe(false)
 
-    const invalid = await service.vectcutEditorAction({
+    const invalid = await service.aipddcutEditorAction({
       action: 'export',
       documentId: document.id,
       install: false,
@@ -132,24 +132,24 @@ describe('VectcutService.vectcutEditorAction：export 真实渲染', () => {
   })
 })
 
-describe('VectcutService.vectcutEditorExportFile：导出文件路径校验', () => {
+describe('AipddCutService.aipddcutEditorExportFile：导出文件路径校验', () => {
   it('合法 documentId 与单层文件名返回导出目录内的绝对路径', () => {
-    const service = makeVectcutService()
-    const target = service.vectcutEditorExportFile('vcedit-abc123', '成片.fcpxml')
+    const service = makeAipddCutService()
+    const target = service.aipddcutEditorExportFile('vcedit-abc123', '成片.fcpxml')
     expect(target).toBe(join(editorExportRoot('vcedit-abc123'), '成片.fcpxml'))
     expect(target !== null && isAbsolute(target)).toBe(true)
     // CreationService 的代理方法返回同一结果。
     const proxy = Object.create(CreationService.prototype) as CreationService
-    expect(proxy.vectcutEditorExportFile('vcedit-abc123', '成片.fcpxml')).toBe(target)
+    expect(proxy.aipddcutEditorExportFile('vcedit-abc123', '成片.fcpxml')).toBe(target)
   })
 
   it('非法 documentId 或含路径片段的文件名返回 null', () => {
-    const service = makeVectcutService()
+    const service = makeAipddCutService()
     for (const documentId of ['../evil', '', 'ab', 'vcedit/abc']) {
-      expect(service.vectcutEditorExportFile(documentId, '成片.fcpxml'), documentId).toBeNull()
+      expect(service.aipddcutEditorExportFile(documentId, '成片.fcpxml'), documentId).toBeNull()
     }
     for (const file of ['a/b.txt', '..', 'a\\b', '.', '', 'a:b.txt']) {
-      expect(service.vectcutEditorExportFile('vcedit-abc123', file), file).toBeNull()
+      expect(service.aipddcutEditorExportFile('vcedit-abc123', file), file).toBeNull()
     }
   })
 })
@@ -188,7 +188,7 @@ function reply(): RouteReply {
 }
 
 /** 最小 ApiContext 替身：捕获注册的 GET handler，send 写回响应，serveStoredFile 读取真实文件。 */
-function bootVectcutRoutes(service: CreationService): {
+function bootAipddCutRoutes(service: CreationService): {
   handler: (action: string) => GetHandler
   served: Array<{ file: string; cacheControl: string }>
 } {
@@ -224,7 +224,7 @@ function bootVectcutRoutes(service: CreationService): {
     route: () => undefined,
     mount: () => undefined,
   } as unknown as ApiContext
-  registerVectcutRoutes(api)
+  registerAipddCutRoutes(api)
   return {
     handler: (action) => {
       const found = gets.get(action)
@@ -240,7 +240,7 @@ function getRequest(url: string): IncomingMessage {
   return Object.assign(Readable.from([]), { method: 'GET', url, headers: {} }) as unknown as IncomingMessage
 }
 
-describe('GET vectcut/editor/export：下载导出文件', () => {
+describe('GET aipddcut/editor/export：下载导出文件', () => {
   it('合法文件返回 200 并带 content-disposition 与文件内容', async () => {
     const documentId = 'vcedit-route123'
     const file = '成片.fcpxml'
@@ -249,10 +249,10 @@ describe('GET vectcut/editor/export：下载导出文件', () => {
     await writeFile(join(dir, file), '<xmeml version="5">路由字幕</xmeml>', 'utf8')
 
     const service = Object.create(CreationService.prototype) as CreationService
-    const routes = bootVectcutRoutes(service)
-    const handler = routes.handler('vectcut/editor/export')
+    const routes = bootAipddCutRoutes(service)
+    const handler = routes.handler('aipddcut/editor/export')
     const url = new URL(
-      `/api/drama/vectcut/editor/export?documentId=${documentId}&file=${encodeURIComponent(file)}`,
+      `/api/drama/aipddcut/editor/export?documentId=${documentId}&file=${encodeURIComponent(file)}`,
       'http://local',
     )
     const response = reply()
@@ -265,8 +265,8 @@ describe('GET vectcut/editor/export：下载导出文件', () => {
 
   it('不存在或非法的文件返回 404 JSON 且不读取文件', async () => {
     const service = Object.create(CreationService.prototype) as CreationService
-    const routes = bootVectcutRoutes(service)
-    const handler = routes.handler('vectcut/editor/export')
+    const routes = bootAipddCutRoutes(service)
+    const handler = routes.handler('aipddcut/editor/export')
     const cases = [
       { documentId: 'vcedit-route123', file: '不存在.fcpxml' },
       { documentId: '../evil', file: '成片.fcpxml' },
@@ -274,7 +274,7 @@ describe('GET vectcut/editor/export：下载导出文件', () => {
     ]
     for (const item of cases) {
       const url = new URL(
-        `/api/drama/vectcut/editor/export?documentId=${encodeURIComponent(item.documentId)}&file=${encodeURIComponent(item.file)}`,
+        `/api/drama/aipddcut/editor/export?documentId=${encodeURIComponent(item.documentId)}&file=${encodeURIComponent(item.file)}`,
         'http://local',
       )
       const response = reply()
@@ -286,14 +286,14 @@ describe('GET vectcut/editor/export：下载导出文件', () => {
   })
 })
 
-describe('GET vectcut/editor/media：剪辑器预览本地媒体', () => {
+describe('GET aipddcut/editor/media：剪辑器预览本地媒体', () => {
   it('合法媒体绝对路径返回 200 并读取文件', async () => {
     const mediaFile = join(home, 'preview.mp4')
     await writeFile(mediaFile, 'FAKE-MP4', 'utf8')
     const service = Object.create(CreationService.prototype) as CreationService
-    const routes = bootVectcutRoutes(service)
-    const handler = routes.handler('vectcut/editor/media')
-    const url = new URL(`/api/drama/vectcut/editor/media?path=${encodeURIComponent(mediaFile)}`, 'http://local')
+    const routes = bootAipddCutRoutes(service)
+    const handler = routes.handler('aipddcut/editor/media')
+    const url = new URL(`/api/drama/aipddcut/editor/media?path=${encodeURIComponent(mediaFile)}`, 'http://local')
     const response = reply()
     await handler(getRequest(url.pathname + url.search), response.res, url)
     expect(response.status()).toBe(200)
@@ -303,11 +303,11 @@ describe('GET vectcut/editor/media：剪辑器预览本地媒体', () => {
 
   it('非媒体扩展名、相对路径或缺失参数返回 404', async () => {
     const service = Object.create(CreationService.prototype) as CreationService
-    const routes = bootVectcutRoutes(service)
-    const handler = routes.handler('vectcut/editor/media')
+    const routes = bootAipddCutRoutes(service)
+    const handler = routes.handler('aipddcut/editor/media')
     const cases = ['', 'relative.mp4', 'C:/tmp/notes.txt', join(home, 'missing.mp4')]
     for (const value of cases) {
-      const url = new URL(`/api/drama/vectcut/editor/media?path=${encodeURIComponent(value)}`, 'http://local')
+      const url = new URL(`/api/drama/aipddcut/editor/media?path=${encodeURIComponent(value)}`, 'http://local')
       const response = reply()
       await handler(getRequest(url.pathname + url.search), response.res, url)
       expect(response.status(), value).toBe(404)

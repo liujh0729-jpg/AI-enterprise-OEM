@@ -93,9 +93,9 @@ function boot(options?: { standalone?: boolean }): {
 }
 
 function seed(dp: PanelRuntime): void {
-  dp.state.view = 'vectcut-ai'
+  dp.state.view = 'aipddcut-ai'
   dp.state.data = {
-    settings: { workspaceDir: '/tmp/workspace', vectcutDir: '', aspectRatio: '9:16' },
+    settings: { workspaceDir: '/tmp/workspace', aipddcutDir: '', aspectRatio: '9:16' },
     projects: [],
     jobs: [],
   }
@@ -235,19 +235,19 @@ describe('剪映风格草稿管理首页', () => {
     expect(document.querySelector('.jy-app')).toBeNull()
     expect(document.querySelector('[data-jy="nav"][data-nav="home"] .jy-nav-label')).toBeNull()
     // 重新进入剪映首页时，草稿箱导航项仍叫「草稿箱」
-    booted.dp.state.view = 'vectcut-ai'
+    booted.dp.state.view = 'aipddcut-ai'
     booted.dp.render()
     expect(document.querySelector('[data-jy="nav"][data-nav="home"] .jy-nav-label')?.textContent).toBe('草稿箱')
   })
 
-  it('「最近删除」展开可恢复/彻底删除，操作走 /vectcut/drafts', async () => {
+  it('「最近删除」展开可恢复/彻底删除，操作走 /aipddcut/drafts', async () => {
     booted.dp.render()
     click('[data-jy="deleted-toggle"]')
     expect(html()).toContain('旧草稿')
     const api = booted.dp.api as unknown as ReturnType<typeof vi.fn>
     api.mockResolvedValueOnce({ ok: true, draft: { id: '旧草稿', name: '旧草稿' } })
     click('[data-jy="restore"]')
-    await vi.waitFor(() => expect(api).toHaveBeenCalledWith('/vectcut/drafts', { action: 'restore', id: '旧草稿' }))
+    await vi.waitFor(() => expect(api).toHaveBeenCalledWith('/aipddcut/drafts', { action: 'restore', id: '旧草稿' }))
   })
 
   it('草稿重命名使用 DP.prompt 模态输入（不再调用原生 window.prompt）', async () => {
@@ -266,7 +266,7 @@ describe('剪映风格草稿管理首页', () => {
     input.value = '新名称'
     const confirm = modal?.querySelector('.btn.primary') as HTMLButtonElement
     confirm.dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
-    await vi.waitFor(() => expect(api).toHaveBeenCalledWith('/vectcut/drafts', { action: 'rename', id: '7月28日', name: '新名称' }))
+    await vi.waitFor(() => expect(api).toHaveBeenCalledWith('/aipddcut/drafts', { action: 'rename', id: '7月28日', name: '新名称' }))
   })
 
   it('搜索框按名称过滤草稿且不重建输入框', () => {
@@ -394,7 +394,7 @@ describe('剪映风格草稿管理首页', () => {
     const api = booted.dp.api as unknown as ReturnType<typeof vi.fn>
     api.mockResolvedValueOnce({ drafts: [], trashed: [], presets: [], templates: [], customTemplates: [] })
     click('[data-act="vc-library-refresh"]')
-    await vi.waitFor(() => expect(api).toHaveBeenCalledWith('/vectcut/library'))
+    await vi.waitFor(() => expect(api).toHaveBeenCalledWith('/aipddcut/library'))
   })
 
   it('模板子页的「视频剪辑」子标签进入剪辑界面并准备新文档', () => {

@@ -15,13 +15,13 @@ import { arch, cpus, homedir, hostname, platform as osPlatform, totalmem } from 
 import { join } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { LocalComputeConfig } from './config.js'
-import { assertLoopbackUrl, probeComfyUI, probeFunasr, probeLightx2v, probeOllama, probeVectcut, type ProbeResult } from './environment/probe.js'
+import { assertLoopbackUrl, probeComfyUI, probeFunasr, probeLightx2v, probeOllama, probeAipddCut, type ProbeResult } from './environment/probe.js'
 import { type RuntimeKind } from './executor/catalog.js'
 import { createOllamaExecutor } from './executor/ollama.js'
 import { createComfyExecutor } from './executor/comfyui.js'
 import { createFunasrExecutor } from './executor/funasr.js'
 import { createLightX2vExecutor } from './executor/lightx2v.js'
-import { createVectcutExecutor } from './executor/vectcut.js'
+import { createAipddCutExecutor } from './executor/aipddcut.js'
 import { createUnsupportedExecutor } from './executor/fallback.js'
 import type { TaskExecutor } from './executor/types.js'
 import { RuntimeManager, type ManagedState } from './runtime/manage.js'
@@ -300,14 +300,14 @@ export class LocalCompute implements LocalComputeService {
 
   private async probe(force: boolean): Promise<Probes> {
     if (!force && this.cached && Date.now() - this.cached.at < PROBE_CACHE_MS) return this.cached.probe
-    const [ollama, comfyui, funasr, lightx2v, vectcut] = await Promise.all([
+    const [ollama, comfyui, funasr, lightx2v, aipddcut] = await Promise.all([
       probeOllama(this.config.ollamaUrl.get()),
       probeComfyUI(this.config.comfyuiUrl.get()),
       probeFunasr(this.config.funasrUrl.get()),
       probeLightx2v(this.config.lightx2vUrl.get()),
-      probeVectcut(this.config.vectcutUrl.get()),
+      probeAipddCut(this.config.aipddcutUrl.get()),
     ])
-    this.cached = { at: Date.now(), probe: { ollama, comfyui, funasr, lightx2v, vectcut } }
+    this.cached = { at: Date.now(), probe: { ollama, comfyui, funasr, lightx2v, aipddcut } }
     return this.cached.probe
   }
 
@@ -466,7 +466,7 @@ export class LocalCompute implements LocalComputeService {
       case 'funasr': return createFunasrExecutor(this.config.funasrUrl.get(), join(dataRoot(), 'output'))
       case 'lightx2v-video': return createLightX2vExecutor(this.config.lightx2vUrl.get(), 'comfyui-video')
       case 'lightx2v-image': return createLightX2vExecutor(this.config.lightx2vUrl.get(), 'comfyui-image')
-      case 'vectcut': return createVectcutExecutor(this.config.vectcutUrl.get())
+      case 'aipddcut': return createAipddCutExecutor(this.config.aipddcutUrl.get())
       default: return createUnsupportedExecutor(kind)
     }
   }

@@ -116,17 +116,17 @@ export function requestBodyLimit(path: string) {
     canonical === '/enterprise/flex/onboardings/attachments'
   )
     return 16 * 1024 * 1024;
-  // 内容创作的素材上传走 AIPDD 数字资产云中转，图片/视频单件上限 100MB
-  if (canonical === '/enterprise/content/uploads') return 100 * 1024 * 1024;
+  // 内容创作的素材上传：与业务侧 UPLOAD_MAX_BYTES 对齐，单件上限 1GB
+  if (canonical === '/enterprise/content/uploads') return 1024 * 1024 * 1024;
   // 创意社区运行表单的输入图：Comfy Cloud 对 >50MiB 的图片输入直接拒收，取到 50MB 即可
   if (canonical === '/enterprise/community/uploads') return 50 * 1024 * 1024;
   // 平台升级包：Release 源码包可能到数百 MB，与 UpgradePackageService 的 512MB 上限对齐
   if (canonical === '/enterprise/admin/upgrade/upload')
     return 512 * 1024 * 1024;
-  // 数字资产直传本站 OSS 的接口：业务侧上限 100MB（content.controller 的 UPLOAD_MAX_BYTES），
-  // 这里必须放到同级，否则 12MB 默认值会先拦一刀，用户看到的是没有说明的 413。
+  // 数字资产直传本站 OSS 的接口：业务侧上限 1GB（MEDIA_DOWNLOAD_MAX_BYTES，与 content.controller 的
+  // UPLOAD_MAX_BYTES 一致），这里必须放到同级，否则 12MB 默认值会先拦一刀，用户看到的是没有说明的 413。
   if (canonical === '/enterprise/content/digital-assets/upload')
-    return 100 * 1024 * 1024;
+    return 1024 * 1024 * 1024;
   // 数字人小程序顾客端上传（头像/素材）：与 dh.public 的 UPLOAD_LIMIT_BYTES=100MB 对齐。
   if (canonical === '/api/public/digital-human/upload')
     return 100 * 1024 * 1024;

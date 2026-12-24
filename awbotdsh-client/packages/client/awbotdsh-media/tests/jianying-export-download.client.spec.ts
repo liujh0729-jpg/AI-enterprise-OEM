@@ -6,9 +6,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 /**
  * 导出确认后的浏览器自动下载：
- * panel/editor.js 的 confirmExport 在 /vectcut/editor（action:'export'）返回
+ * panel/editor.js 的 confirmExport 在 /aipddcut/editor（action:'export'）返回
  * rendered.file / rendered.format 时，创建并点击 <a download>，下载地址指向
- * /api/drama/vectcut/editor/export?documentId=<projectId>&file=<encodeURIComponent>；
+ * /api/drama/aipddcut/editor/export?documentId=<projectId>&file=<encodeURIComponent>；
  * 无 rendered 时不触发下载；请求体携带与弹窗复选框一致的 rangeOnly。
  */
 const panelDir = resolve(import.meta.dirname, '../panel')
@@ -122,8 +122,8 @@ function boot(options: BootOptions = {}): Booted {
   }
   const api = vi.fn(async (path: string, body?: unknown) => {
     const payload = body as Record<string, any> | undefined
-    if (path === '/vectcut/library') return library
-    if (path === '/vectcut/editor') {
+    if (path === '/aipddcut/library') return library
+    if (path === '/aipddcut/editor') {
       if (payload?.action === 'list') return { documents: [] }
       if (payload?.action === 'fromDraft') return { ok: true, document: doc }
       if (payload?.action === 'save') {
@@ -140,12 +140,12 @@ function boot(options: BootOptions = {}): Booted {
       }
       return { ok: true }
     }
-    if (path === '/vectcut/drafts') return { ok: true, installed: { draftDir: '/tmp/draft' } }
+    if (path === '/aipddcut/drafts') return { ok: true, installed: { draftDir: '/tmp/draft' } }
     return {}
   })
   dp.api = api
-  dp.state.view = 'vectcut-ai'
-  dp.state.data = { settings: { workspaceDir: '/tmp/workspace', vectcutDir: '', aspectRatio: '9:16' }, projects: [], jobs: [] }
+  dp.state.view = 'aipddcut-ai'
+  dp.state.data = { settings: { workspaceDir: '/tmp/workspace', aipddcutDir: '', aspectRatio: '9:16' }, projects: [], jobs: [] }
   dp.state.automation = {
     tab: 'library', mode: '', templateType: 'voiceover', templateName: '', libraryFilter: 'all', libraryCategory: '',
     brief: '', media: '', aspect: '', style: 'voiceover', duration: '30', plan: null, automationId: '', record: null,
@@ -221,7 +221,7 @@ describe('导出确认后的自动下载', () => {
 
       const clicked = anchors.clicked[0]!
       expect(clicked.inBody).toBe(true)
-      expect(clicked.hrefAttr.startsWith('/api/drama/vectcut/editor/export?documentId=')).toBe(true)
+      expect(clicked.hrefAttr.startsWith('/api/drama/aipddcut/editor/export?documentId=')).toBe(true)
       expect(clicked.hrefAttr).toContain('documentId=vcedit-1')
       expect(clicked.hrefAttr).toContain('file=' + encodeURIComponent('我的成片.mp4'))
       expect(clicked.href).toContain(clicked.hrefAttr)

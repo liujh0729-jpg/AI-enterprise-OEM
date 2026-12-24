@@ -25,7 +25,7 @@ export const DRAMA_SKILL_CONTENT = String.raw`# AWBotDSH 创作（Agent 主入�
 - 图片 / 视频 / 语音：走 AWBotDSH AIPDD 多模态插件（dsh-awbotdsh-aipdd）网关。
 - 所有图片、视频、配音、字幕、成片都下载/写入本地项目目录；项目里只存本地相对路径。
 - 媒体接口需要 AIPDD_API_KEY；没有配置时先提示用户到「通用设置 → API 聚合设置」（或 设置 → 模型 → AIPDD）配置，不要伪造产物。
-- 原生工具箱：项目页「工具」里的 30 个工具与 Agent 的 aipdd_drama_* 工具共用 DSH 原生实现；不依赖 Python 后端。本地剪辑走本插件内置的 vectcut_* 工具。
+- 原生工具箱：项目页「工具」里的 30 个工具与 Agent 的 aipdd_drama_* 工具共用 DSH 原生实现；不依赖 Python 后端。本地剪辑走本插件内置的 aipddcut_* 工具。
 
 ## 先看状态
 
@@ -63,13 +63,13 @@ drama_media(kind=enhance)：成片画质增强，需要已有 finalFile。默认
 
 「创作」项目页的「工具」入口是插件内置的原生工具箱（不依赖 Python 后端或外部项目），提供口播稿、公众号文章、渠道短视频、音视频提取文案、视频复刻、混剪、口播智能剪辑、一句话生成、人声复刻、视频配音、对口型、换人/换产品、去水印、视频反推剧本、换脸直播控制、动效大片、白板动画、讲解视频、音乐创作。文本走 DSH 模型网关；图片、视频、语音、ASR 与音乐走 AIPDD 多模态/算力网关；本地成片用 ffmpeg 与随包 Chromium。Agent 可直接调用同名能力工具「aipdd_drama_<kind>」（如 aipdd_drama_oral_script、aipdd_drama_video_mix），参数里的上传字段传本机文件绝对路径；projectId 必填。5 个图像能力（aipdd_drama_image_generate / image_edit / image_watermark / image_restore / image_smart_erase）与图片编辑器「AI图像工具」、画布图片节点是同一实现：源图与蒙版传项目内相对路径，model 必填且没有默认模型。
 
-## 剪辑与成片：本插件内置的 VectCut 草稿面
+## 剪辑与成片：本插件内置的 AIPDDCut 草稿面
 
-本机剪辑、加字幕、生成剪映/CapCut 草稿由本插件内置实现（vectcut_create_project / vectcut_probe_media / vectcut_add_clip / vectcut_add_text / vectcut_import_subtitles / vectcut_save_draft / vectcut_install_draft 等），另有同名的 aipdd-vectcut 技能描述完整流程。
+本机剪辑、加字幕、生成剪映/CapCut 草稿由本插件内置实现（aipddcut_create_project / aipddcut_probe_media / aipddcut_add_clip / aipddcut_add_text / aipddcut_import_subtitles / aipddcut_save_draft / aipddcut_install_draft 等），另有同名的 aipddcut 技能描述完整流程。
 
-- 需要把影视产物剪成一条片子时：先用 drama_assets 拿到本地绝对路径，再按 aipdd-vectcut 技能的流程调 vectcut_*（时间单位毫秒，只认本机绝对路径）。
-- drama_media(compose) 只做本机 ffmpeg 直连合成或写 compose.json 清单；要可继续编辑的草稿一律走 vectcut_*。
-- 剪辑项目与草稿目录在「创作设置 → 剪辑草稿目录」，留空时用 $DSH_HOME/awbotdsh-vectcut。
+- 需要把影视产物剪成一条片子时：先用 drama_assets 拿到本地绝对路径，再按 aipddcut 技能的流程调 aipddcut_*（时间单位毫秒，只认本机绝对路径）。
+- drama_media(compose) 只做本机 ffmpeg 直连合成或写 compose.json 清单；要可继续编辑的草稿一律走 aipddcut_*。
+- 剪辑项目与草稿目录在「创作设置 → 剪辑草稿目录」，留空时用 $DSH_HOME/awbotdsh-aipddcut。
 
 ## 口径
 

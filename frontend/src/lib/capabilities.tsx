@@ -52,6 +52,13 @@ export function aipddDisabled(
   return capabilities?.aipdd.enabled === false;
 }
 
+/** 平台管理员是否关闭了「用户自行配置模型」：加载中或读取失败时保持允许，避免误隐藏。 */
+export function modelConfigDisabled(
+  capabilities: PlatformCapabilities | null,
+): boolean {
+  return capabilities?.allowUserModelConfig === false;
+}
+
 export function aipddFeatureEnabled(
   capabilities: PlatformCapabilities | null,
   feature?:

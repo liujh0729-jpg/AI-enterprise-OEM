@@ -24,7 +24,7 @@ const source = ['locales.js', 'core.js', 'config.js']
 type PanelApi = (path: string, body?: unknown) => Promise<unknown>
 
 /** One node's saved field values, keyed by field id. */
-type NodeConfig = Record<string, string | number>
+type NodeConfig = Record<string, string | number | Array<Record<string, string>>>
 /** Saved values for every node, keyed by node id. */
 type NodeConfigs = Record<string, Record<string, NodeConfig>>
 
@@ -43,6 +43,7 @@ interface PanelRuntime {
   configLayer: HTMLElement
   registerNode(spec: unknown): boolean
   renderConfig(): void
+  openAssetLibrary(nodeId?: string): void
 }
 
 interface PanelWindow {
@@ -406,5 +407,69 @@ describe('画布配置层', () => {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     expect(dp.state.selectedNode).toBe('')
     expect(dp.configLayer.classList.contains('is-on')).toBe(false)
+  })
+
+  it('资产库选本地素材作参考：请求带 allowLocal，返回 /drama-media 时正常写入 references', async () => {
+    const { dp, api } = boot()
+    dp.state.selectedNode = 'video'
+    dp.renderConfig()
+    const calls: Array<{ path: string; body: unknown }> = []
+    api.mockImplementation(async (path: string, body?: unknown) => {
+      calls.push({ path, body })
+      if (path.startsWith('/assets?')) {
+        return {
+          media: {},
+          library: {
+            folders: [],
+            entries: [{ id: 'u1', name: 'ref.png', relative: 'references/ref.png', kind: 'references' }],
+          },
+        }
+      }
+      if (path === '/asset-link') {
+        return { url: '/drama-media/p1/references/ref.png', channel: 'local' }
+      }
+      return { ok: true }
+    })
+    dp.openAssetLibrary('video')
+    await new Promise(resolve => setTimeout(resolve, 0))
+    const card = document.querySelector('.dp-asset-card') as HTMLElement
+    expect(card).not.toBeNull()
+    card.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    const useRef = document.querySelector('.dp-asset-reference') as HTMLButtonElement
+    expect(useRef.disabled).toBe(false)
+    useRef.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await new Promise(resolve => setTimeout(resolve, 0))
+    const linkCall = calls.find(call => call.path === '/asset-link')
+    expect(linkCall?.body).toMatchObject({
+      projectId: 'p1',
+      relative: 'references/ref.png',
+      allowLocal: true,
+    })
+    expect(dp.state.configs.video?.video?.references).toEqual([
+      { url: '/drama-media/p1/references/ref.png', name: 'ref.png', relative: 'references/ref.png' },
+    ])
+  })
+
+  it('移除一条参考素材时，其余条目保留 relative 字段', () => {
+    const { dp } = boot({
+      configs: {
+        video: {
+          video: {
+            references: [
+              { url: '/drama-media/p1/references/a.png', name: 'a.png', relative: 'references/a.png' },
+              { url: '/drama-media/p1/references/b.png', name: 'b.png', relative: 'references/b.png' },
+            ],
+          },
+        },
+      },
+    })
+    dp.state.selectedNode = 'video'
+    dp.renderConfig()
+    const remove = dp.configLayer.querySelector('[data-ref-remove="0"]') as HTMLElement
+    expect(remove).not.toBeNull()
+    remove.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    expect(dp.state.configs.video?.video?.references).toEqual([
+      { url: '/drama-media/p1/references/b.png', name: 'b.png', relative: 'references/b.png' },
+    ])
   })
 })

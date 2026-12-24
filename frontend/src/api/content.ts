@@ -298,7 +298,7 @@ export async function uploadDigitalAsset(
   const result = await http(
     "/api/backend/enterprise/content/digital-assets/upload",
     apiEnvelope(contentDigitalAssetSchema),
-    { method: "POST", body: form, timeoutMs: 300000 },
+    { method: "POST", body: form, timeoutMs: 1800000 },
   );
   if (!result.data.data) throw new Error("资产上传没有返回结果");
   return result.data.data;

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  aiModelValueProblem,
   cancelAiTask,
   fetchImageModelDefaults,
   mediaUrlOf,
@@ -58,6 +59,20 @@ afterEach(() => {
 })
 
 describe('image editor AI helpers', () => {
+  it('flags API-key-looking and unknown model values before submitting', () => {
+    const catalog = [{ id: 'host|seedream-4.0' }, { id: 'host|seedream-3.0' }]
+    expect(aiModelValueProblem('', catalog)).toBeNull()
+    expect(aiModelValueProblem('host|seedream-4.0', catalog)).toBeNull()
+    // sk- 前缀和 32 位以上无分隔符的串都按密钥处理。
+    expect(aiModelValueProblem('sk-a6b211faeb2d462aeaca1973bfe52a51f19430c44c573ed4', catalog)).toBe('looks-like-api-key')
+    expect(aiModelValueProblem('a6b211faeb2d462aeaca1973bfe52a51f194', catalog)).toBe('looks-like-api-key')
+    // 目录已加载时，不在目录里的模型也会被拦下。
+    expect(aiModelValueProblem('host|unknown-model', catalog)).toBe('not-in-catalog')
+    // 目录未加载（null / 空）时不判目录，只判密钥形态。
+    expect(aiModelValueProblem('host|unknown-model', null)).toBeNull()
+    expect(aiModelValueProblem('host|unknown-model', [])).toBeNull()
+  })
+
   it('reads relative, absolute and string result images', () => {
     const files = resultImages({
       id: 'task-1',
@@ -127,10 +142,38 @@ describe('image editor AI task polling', () => {
     await vi.advanceTimersByTimeAsync(3100)
     const result = await pending
     expect(result.ok).toBe(false)
-    if (!result.ok) expect((result.error as Error).message).toMatch(/timed out/)
+    if (!result.ok) {
+      const message = (result.error as Error).message
+      expect(message).toMatch(/timed out/)
+      // 详细报错：说明是哪个任务、等了多久、最后看到的状态与下一步。
+      expect(message).toContain('t4')
+      expect(message).toContain('已请求取消')
+      expect(message).toContain('最后观察到')
+    }
     // 超时后只取消一次，且不再继续轮询。
     expect(calls.filter(call => call.method === 'POST')).toHaveLength(1)
     expect(calls.at(-1)?.url).toContain('/api/drama/tools/cancel')
+  })
+
+  it('names the task and last observed progress in the timeout error', async () => {
+    vi.useFakeTimers()
+    stubTaskQueue([{ id: 't9', status: 'running', progress: { done: 0, total: 1, label: '等待模型返回' } }])
+    const pending = track(waitAiTask('t9', { timeoutMs: 3000, intervalMs: 1000 }))
+    await vi.advanceTimersByTimeAsync(0)
+    await vi.advanceTimersByTimeAsync(3100)
+    const result = await pending
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      const message = (result.error as Error).message
+      expect(message).toContain('t9')
+      expect(message).toContain('等待模型返回')
+      expect(message).toContain('running')
+    }
+  })
+
+  it('names the task in a failed task error', async () => {
+    stubTaskQueue([{ id: 't8', status: 'failed', error: '模型额度不足' }])
+    await expect(waitAiTask('t8')).rejects.toThrow(/t8.*失败.*模型额度不足/s)
   })
 
   it('stops when the caller aborts and cancels the running task', async () => {

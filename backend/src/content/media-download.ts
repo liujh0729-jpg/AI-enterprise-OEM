@@ -2,7 +2,8 @@ import { BusinessException } from '../common/business.exception';
 import { ErrorCode } from '../common/error-code';
 import { httpRequest, TransportError } from '../http/transport';
 
-export const MEDIA_DOWNLOAD_MAX_BYTES = 100 * 1024 * 1024;
+/** 数字资产 / 媒体产物的单件上限：1GB（上传、直传签名、下载共用同一口径）。 */
+export const MEDIA_DOWNLOAD_MAX_BYTES = 1024 * 1024 * 1024;
 
 /** 通用媒体直链下载：只经统一传输层，供模型产物落本站 OSS 或旧资产迁移使用。 */
 export async function downloadMediaBytes(

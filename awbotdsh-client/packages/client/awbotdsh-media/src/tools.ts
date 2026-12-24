@@ -1098,8 +1098,8 @@ export function dramaTools(service: CreationService): ToolDefinition[] {
       },
     }),
     tool({
-      name: 'creation_vectcut_automation',
-      description: 'AI 剪映自动化（creation_vectcut_automation）：主题 → 分镜 → 剪映/CapCut 草稿的后台任务入口。'
+      name: 'creation_aipddcut_automation',
+      description: 'AI 剪映自动化（creation_aipddcut_automation）：主题 → 分镜 → 剪映/CapCut 草稿的后台任务入口。'
         + 'plan 只规划分镜（不出媒体、不写草稿，参数 brief 必填，可带 mediaPaths/templateId/aspect/style/targetDurationSec/profile）；'
         + 'batch 用同一模板批量出片，payloadJson 里给 briefs 数组，每条独立任务，单条失败不影响其余；'
         + 'cancel 停止一条自动化记录关联的后台任务（automationId 必填）；resume 断点恢复，只重跑未完成的步骤（已完成/运行中会被拒绝）；'
@@ -1109,12 +1109,12 @@ export function dramaTools(service: CreationService): ToolDefinition[] {
         + '{"action":"plan","brief":"秋季新品开场","templateId":"hook-3s"}；'
         + '{"action":"batch","payloadJson":"{\\"briefs\\":[\\"A 主题\\",\\"B 主题\\"]}"}；'
         + '{"action":"draft","payloadJson":"{\\"action\\":\\"install\\",\\"id\\":\\"draft-1\\",\\"editor\\":\\"jianying\\"}"}。'
-        + '要一条龙生成并安装草稿请用 vectcut_generate_draft；只做时间线增删改请用 vectcut_* 工具。\n\n'
-        + 'English: AI VectCut automation bridge. plan a storyboard from a brief (no media generated), batch-produce drafts from many briefs, '
+        + '要一条龙生成并安装草稿请用 aipddcut_generate_draft；只做时间线增删改请用 aipddcut_* 工具。\n\n'
+        + 'English: AI AIPDDCut automation bridge. plan a storyboard from a brief (no media generated), batch-produce drafts from many briefs, '
         + 'cancel or resume one automation record, read the rendered preview file, launch the local Jianying/CapCut editor, and manage '
         + 'custom templates, presets and the draft library. Put sub-actions and complex parameters in payloadJson, e.g. '
         + '{"action":"template","payloadJson":"{\\"action\\":\\"rename\\",\\"id\\":\\"tpl-1\\",\\"name\\":\\"新名\\"}"}. '
-        + 'Use vectcut_generate_draft to build and install a draft end to end, and vectcut_* tools for plain timeline edits.',
+        + 'Use aipddcut_generate_draft to build and install a draft end to end, and aipddcut_* tools for plain timeline edits.',
       parameters: {
         action: actionParameter(['plan', 'batch', 'cancel', 'resume', 'preview', 'open_editor', 'template', 'preset', 'draft']),
         automationId: { type: 'string', description: '自动化记录 id：cancel / resume / preview 必填（也可放在 payloadJson.id）。' },
@@ -1132,29 +1132,29 @@ export function dramaTools(service: CreationService): ToolDefinition[] {
         const payload = text(args, 'payloadJson') === '' ? {} : jsonObjectArg(args, 'payloadJson')
         const id = text(args, 'automationId') || (typeof payload.id === 'string' ? payload.id.trim() : '')
         const requireId = (): string => {
-          if (!id) throw new Error(`${action} 需要 automationId：一条自动化记录 id（vectcut automation 列表或面板可见）`)
+          if (!id) throw new Error(`${action} 需要 automationId：一条自动化记录 id（aipddcut automation 列表或面板可见）`)
           return id
         }
         if (action === 'plan') {
           const brief = text(args, 'brief')
-          return boundedJson(await service.planVectcutAutomation({ ...payload, ...(brief === '' ? {} : { brief }) }))
+          return boundedJson(await service.planAipddCutAutomation({ ...payload, ...(brief === '' ? {} : { brief }) }))
         }
         if (action === 'batch') {
           const brief = text(args, 'brief')
           const briefs = Array.isArray(payload.briefs) ? payload.briefs : brief === '' ? undefined : [brief]
           if (briefs === undefined) throw new Error('batch 需要 payloadJson.briefs：主题数组（或顶层 brief）')
-          return boundedJson(await service.batchVectcutAutomation({ ...payload, briefs }))
+          return boundedJson(await service.batchAipddCutAutomation({ ...payload, briefs }))
         }
-        if (action === 'cancel') return boundedJson(await service.cancelVectcutAutomation(requireId()))
-        if (action === 'resume') return boundedJson(await service.resumeVectcutAutomation(requireId()))
+        if (action === 'cancel') return boundedJson(await service.cancelAipddCutAutomation(requireId()))
+        if (action === 'resume') return boundedJson(await service.resumeAipddCutAutomation(requireId()))
         if (action === 'preview') {
           const target = requireId()
-          const file = await service.vectcutAutomationPreview(target)
+          const file = await service.aipddcutAutomationPreview(target)
           // 预览是本机绝对路径：只回文件名，完整路径留在面板。
           return json({ automationId: target, file: basename(file) })
         }
         if (action === 'open_editor') {
-          const launched = await service.openVectcutEditor(text(args, 'editor') || 'auto')
+          const launched = await service.openAipddCutEditor(text(args, 'editor') || 'auto')
           // 剪辑器安装路径是本机绝对路径，只回身份与名称。
           return json({ ok: true, editor: { id: launched.id, name: launched.name } })
         }
@@ -1165,8 +1165,8 @@ export function dramaTools(service: CreationService): ToolDefinition[] {
               : action === 'preset' ? 'create_from_automation / create / apply / apply_draft / delete / rename' : 'create / delete / rename'}`)
           }
           const result = action === 'template'
-            ? await service.vectcutTemplateAction(payload)
-            : action === 'preset' ? await service.vectcutPresetAction(payload) : await service.vectcutDraftAction(payload)
+            ? await service.aipddcutTemplateAction(payload)
+            : action === 'preset' ? await service.aipddcutPresetAction(payload) : await service.aipddcutDraftAction(payload)
           return boundedJson(result)
         }
         throw new Error(`未知 action：${action}`)

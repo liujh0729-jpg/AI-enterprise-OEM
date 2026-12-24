@@ -1,5 +1,5 @@
 /**
- * 剪辑文档真实导出渲染（src/tools/vectcut/editor-render.ts）的契约：
+ * 剪辑文档真实导出渲染（src/tools/aipddcut/editor-render.ts）的契约：
  * 导出区间计算、输出文件名净化与导出目录限定、文字滤镜转义、
  * FCPXML 时间线转换与真实文件输出、非法参数拒绝。
  */
@@ -23,9 +23,9 @@ import {
   renderEditorDocument,
   renderExtension,
   videoFilterChain,
-} from '../src/tools/vectcut/editor-render.js'
-import { bindRoot } from '../src/tools/vectcut/paths.js'
-import type { EditorDocumentRecord } from '../src/tools/vectcut/editor-persist.js'
+} from '../src/tools/aipddcut/editor-render.js'
+import { bindRoot } from '../src/tools/aipddcut/paths.js'
+import type { EditorDocumentRecord } from '../src/tools/aipddcut/editor-persist.js'
 
 let home = ''
 const now = '2026-01-01T00:00:00.000Z'
@@ -106,8 +106,8 @@ describe('exportBaseName 与导出目录', () => {
     expect(exportBaseName('x'.repeat(300), 'project')).toHaveLength(120)
   })
 
-  it('导出目录落在 <vectcut 根>/editor/exports/<documentId>', () => {
-    expect(editorExportRoot('vcedit-abc')).toBe(join(home, 'awbotdsh-vectcut', 'editor', 'exports', 'vcedit-abc'))
+  it('导出目录落在 <aipddcut 根>/editor/exports/<documentId>', () => {
+    expect(editorExportRoot('vcedit-abc')).toBe(join(home, 'awbotdsh-aipddcut', 'editor', 'exports', 'vcedit-abc'))
   })
 })
 

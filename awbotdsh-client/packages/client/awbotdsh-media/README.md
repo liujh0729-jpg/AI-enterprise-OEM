@@ -2,11 +2,11 @@
 
 AWBotDSH / DeepSeek Harness 的影视生产插件。侧边栏入口「创作」，把小说做成：
 
-**小说 → 设定集 → 分集 → 故事 → 剧本/分镜 → 人物卡/场景 → 首帧 → 视频 → 配音/字幕 → 成片**
+**小说 → 设定集 → 分集 → 故事 → 分镜脚本 → 人物卡/场景 → 首帧 → 视频 → 配音/字幕 → 成片**
 
 ## Summary
 
-AWBotDSH 影视生产插件：把小说一路做成成片，覆盖设定集、分集、故事、剧本与分镜、人物卡、场景、首帧、逐镜视频、配音与字幕。画布按项目保存节点、连线与提示词预设；内置 72 个能力的原生工具箱覆盖文本、图片、视频与音频任务，不依赖 Python 后端；ComfyUI 工作台与 VectCut 剪辑草稿自动化在本机完成编辑。文本走宿主模型网关，图片 / 视频 / 语音阶段可选接入 AIPDD 多模态插件，所有产物都保存在本地项目目录。
+AWBotDSH 影视生产插件：把小说一路做成成片，覆盖设定集、分集、故事、分镜脚本、人物卡、场景、首帧、逐镜视频、配音与字幕。画布按项目保存节点、连线与提示词预设；内置 72 个能力的原生工具箱覆盖文本、图片、视频与音频任务，不依赖 Python 后端；ComfyUI 工作台与 AIPDDCut 剪辑草稿自动化在本机完成编辑。文本走宿主模型网关，图片 / 视频 / 语音阶段可选接入 AIPDD 多模态插件，所有产物都保存在本地项目目录。
 
 ## 界面入口
 
@@ -31,17 +31,17 @@ AWBotDSH 影视生产插件：把小说一路做成成片，覆盖设定集、�
 
 - 架构（**冻结 v1.0**）：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)；存量对照与迁移批次：[docs/ARCHITECTURE_AUDIT.md](docs/ARCHITECTURE_AUDIT.md)；HTTP / 工具 / 事件 / 存储契约：[docs/CONTRACT.md](docs/CONTRACT.md)；组件验收：[docs/COMPONENT_ACCEPTANCE.md](docs/COMPONENT_ACCEPTANCE.md)。
 - AI图像创作交付说明与已知限制：[docs/IMAGE_EDITOR_COMPLETION.md](docs/IMAGE_EDITOR_COMPLETION.md)（方案见 [docs/IMAGE_EDITOR_PLAN.md](docs/IMAGE_EDITOR_PLAN.md)）。
-- AI 剪映自动化的环境要求、探测顺序与验收步骤：[docs/vectcut-automation-environment.md](docs/vectcut-automation-environment.md)。
+- AI 剪映自动化的环境要求、探测顺序与验收步骤：[docs/aipddcut-automation-environment.md](docs/aipddcut-automation-environment.md)。
 
 ## 当前阶段
 
-- Agent 主入口：20 个 `drama_*` 旧名工具 + `creation_models` 模型目录 + 6 个 `creation_*` 上下文别名（`creation_project/story/canvas/generate/job/library`，与旧名执行同一实现、结果一致），另有 `creation_tools`、`creation_stage`（3D 基础设施）、`creation_garment`（3D 服装设计）等其它 13 个 `creation_*` 工具、72 个 `aipdd_drama_*` 与 41 个 `vectcut_*`（另有 reverse_* / media_* / harness / mcp__comfyui__* 等顶层工具）；内置 `aipdd-drama`（影视主链）与 `aipdd-vectcut`（剪辑草稿）等 5 个 Skill。可从空项目或小说开始，一路跑到成片；首页「音视频工具」卡片进入插件内置的原生工具箱（72 个能力），不依赖 Python 后端或外部项目。
+- Agent 主入口：20 个 `drama_*` 旧名工具 + `creation_models` 模型目录 + 6 个 `creation_*` 上下文别名（`creation_project/story/canvas/generate/job/library`，与旧名执行同一实现、结果一致），另有 `creation_tools`、`creation_stage`（3D 基础设施）、`creation_garment`（3D 服装设计）等其它 13 个 `creation_*` 工具、72 个 `aipdd_drama_*` 与 41 个 `aipddcut_*`（另有 reverse_* / media_* / harness / mcp__comfyui__* 等顶层工具）；内置 `aipdd-drama`（影视主链）与 `aipddcut`（剪辑草稿）等 5 个 Skill。可从空项目或小说开始，一路跑到成片；首页「音视频工具」卡片进入插件内置的原生工具箱（72 个能力），不依赖 Python 后端或外部项目。
 - 后台任务统一走宿主任务管理（`ctx.jobs`）：影视主链任务与工具箱任务都以 `drama` 类型注册，在任务管理器里可见、可取消，AI 完成后经 `tool-jobs` 收到完成通知；任务的 owner 是发起它的会话。
-- 已实现：**先建空项目 → 进画布（默认空画布，按需「添加节点」）→ 从小说导入或直接编排**；核心画布（暗色、点阵背景、浮动工具栏、节点卡片、贝塞尔连线、缩放/平移/小地图、节点位置持久化，画布上只显示已添加的节点，新节点自动避开已有节点）；视频节点内直接选视频模型与超清增强（超清调用火山 AI MediaKit），生成动作失败会在画布上显示具体原因；小说解析、分集、故事、剧本、人物/场景/道具、首帧与视频提示词、人物定妆照、场景图、首帧、逐镜视频、配音+字幕、本机 ffmpeg 合成、Markdown 导出、后台任务与进度。
+- 已实现：**先建空项目 → 进画布（默认空画布，按需「添加节点」）→ 从小说导入或直接编排**；核心画布（暗色、点阵背景、浮动工具栏、节点卡片、贝塞尔连线、缩放/平移/小地图、节点位置持久化，画布上只显示已添加的节点，新节点自动避开已有节点）；视频节点内直接选视频模型与超清增强（超清调用火山 AI MediaKit），生成动作失败会在画布上显示具体原因；小说解析、分集、故事、分镜脚本、人物/场景/道具、首帧与视频提示词、人物定妆照、场景图、首帧、逐镜视频、配音+字幕、本机 ffmpeg 合成、Markdown 导出、后台任务与进度。
 - 项目级「提示词预设」：故事文风、分镜约束、首帧 / 人物 / 场景 / 视频画面风格可查看、编辑、恢复默认，保存在项目的 `project.json`，生成链路即时使用。
 - 文本走 DSH 模型网关；图片 / 视频 / 语音**可选**走 AWBotDSH AIPDD 多模态插件（`dsh-awbotdsh-aipdd`）网关。未安装该插件时，面板、项目存储、本地后端与文本链路照常工作，只有媒体阶段提示接入。本插件不保存模型 Key、不自建模型网关。
 - 所有图片、视频、配音、字幕、成片都下载/写入本地项目目录；项目里只保存本地相对路径。
-- 资产主通道是数字资产：素材交给上游模型时优先走平台资产服务（`awbotdshPlatformAssets`，由 `awbotdsh-api-link` 提供）；该服务未接入时才用本机 IPv6 直连（需填写可被外部访问的公开地址）。阿里云 / 腾讯云 / TOS 等对象存储由数字资产管理在「设置 → 应用设置 → 数字资产」里显式选择，本插件只保留旧台账条目的签名兼容。需要公网 URL 的场景（如视频首帧）会先尝试平台资产上传；也可以让 Agent 调 `drama_tos` 上传任意产物。
+- 资产主通道是数字资产：素材交给上游模型时优先走平台资产服务（`awbotdshPlatformAssets`，由 `awbotdsh-api-link` 提供）；该服务未接入时才用本机 IPv6 直连（需填写可被外部访问的公开地址）。阿里云 / 腾讯云 / TOS 等对象存储由数字资产管理在「设置 → 应用设置 → 数字资产」里显式选择，本插件只保留旧台账条目的签名兼容。需要公网 URL 的场景（如视频首帧、视频参考素材）会先尝试平台资产上传；本地参考素材在图片生成时直接读本机文件，在需要公网地址的模型接口上自动上传换取公网地址，已有公网地址的参考素材直接复用；也可以让 Agent 调 `drama_tos` 上传任意产物。
 - 预留「原样画布」：设置页填写当前 AIPDD 画布地址后，项目页会出现「原样画布」tab，直接 iframe 嵌入当前系统的画布；留空则使用内置核心画布。
 
 ## 界面语言
@@ -69,24 +69,25 @@ AWBotDSH 影视生产插件：把小说一路做成成片，覆盖设定集、�
 首页「AI 剪映自动化」卡片（纯本地）进入仿剪映专业版风格的整屏工作区：剪映风格首页（草稿管理）与剪辑界面，模板库、预设库收在「模板」子页。
 
 - **剪映风格首页（草稿箱）**：左侧栏只有「草稿箱」（`home`）与「模板」两个导航项，以及底部活动 banner（「寻找灵感大神 / 分享创意视频，领现金激励」）；不再有登录账户 / 100GB 云空间卡片、「我的云空间」「热门活动」。主区只保留「开始创作」渐变主按钮与草稿区，不再有剪映 logo 与四张快捷入口卡片（视频翻译、图文成片、智能裁剪、创作脚本）。顶部有「返回创作首页」（`data-jy="back-creation-home"`，文案 `jy.backToHome`，回到创作插件的首页）与「剪映自动化设置」，不再有教程、反馈、最小化 / 最大化 / 关闭按钮。
-- **草稿管理**：草稿来自 `$DSH_HOME/awbotdsh-vectcut/drafts`，标题显示「草稿 (N)」，支持搜索、网格 / 列表视图切换与「最近删除」；草稿卡片显示封面、名称和「大小 | 时长」（大小取草稿目录字节数，缺失时退回素材数）。点击草稿或「开始创作」进入剪辑界面。卡片操作有重命名、复制、安装到剪映、删除；删除是软删除，草稿目录移到 `drafts/.trash/`，可在「最近删除」里恢复或彻底删除。
+- **草稿管理**：草稿来自 `$DSH_HOME/awbotdsh-aipddcut/drafts`，标题显示「草稿 (N)」，支持搜索、网格 / 列表视图切换与「最近删除」；草稿卡片显示封面、名称和「大小 | 时长」（大小取草稿目录字节数，缺失时退回素材数）。点击草稿或「开始创作」进入剪辑界面。卡片操作有重命名、复制、安装到剪映、删除；删除是软删除，草稿目录移到 `drafts/.trash/`，可在「最近删除」里恢复或彻底删除。
 - **模板与预设子页**：侧栏「模板」页顶部用「模板库 / 预设库 / 视频剪辑」子标签切换，模板库与预设库复用原有界面；「视频剪辑」子标签等同「开始创作」，新建空白工程进入剪辑界面。顶部「剪映自动化设置」入口进入剪映外壳内的设置子页（剪辑草稿目录、默认画幅，「打开更多创作设置」进入统一设置页并记住返回视图）；剪辑界面顶栏的设置按钮也进入该子页。
-- **模板交给 AI Agent**：模板卡上的「使用模板」被 `panel/jianying.js` 在捕获阶段拦截，拼出中文提示词后调用 `DP.askAi(prompt, 'AI 剪映自动化')`——`panel/core.js` 的 `DP.AI_PROMPT_MESSAGE = 'awbotdsh-media:ai-prompt'` 经 `postMessage` 交给宿主 `src/client/index.ts` 的 `connectFrame`，宿主调用 `ctx.uiWorkspace.startSession(undefined, { prompt, whenDraftExists: 'append' })`，在左侧对话的新会话里预填提示词，由 AI Agent 调用 `vectcut_*` / `aipdd_vectcut_*` 等 MCP 工具；独立浏览器（无宿主）打开时提示 `jy.aiNeedHost`。「创建模板」在模板子页只有一个（`data-act="vc-template-create"` 被捕获监听接到 `jianying.js`，另有 `data-jy="create-template"` 兜底），点击进入创建表单（`#vcai-template-name` 等字段，可返回模板库）。
-- **模板库**：12 个内置精选模板与用户自建模板（「我的」）在同一个网格里混排，可按 全部 / 精选 / 我的 与品类筛选；顶部主按钮是「创建模板」。创建类型为口播模板（voiceover）/ 图文模板（storyboard）/ 混剪模板（montage）。精选模板卡片带 4 秒案例短片，短片随包存放在 `assets/template-previews/`，运行时只经本地接口 `/api/drama/vectcut/template/preview` 读取，不联网。
+- **模板交给 AI Agent**：模板卡上的「使用模板」被 `panel/jianying.js` 在捕获阶段拦截，拼出中文提示词后调用 `DP.askAi(prompt, 'AI 剪映自动化')`——`panel/core.js` 的 `DP.AI_PROMPT_MESSAGE = 'awbotdsh-media:ai-prompt'` 经 `postMessage` 交给宿主 `src/client/index.ts` 的 `connectFrame`，宿主调用 `ctx.uiWorkspace.startSession(undefined, { prompt, whenDraftExists: 'append' })`，在左侧对话的新会话里预填提示词，由 AI Agent 调用 `aipddcut_*` 等 MCP 工具；独立浏览器（无宿主）打开时提示 `jy.aiNeedHost`。「创建模板」在模板子页只有一个（`data-act="vc-template-create"` 被捕获监听接到 `jianying.js`，另有 `data-jy="create-template"` 兜底），点击进入创建表单（`#vcai-template-name` 等字段，可返回模板库）。
+- **模板库**：12 个内置精选模板与用户自建模板（「我的」）在同一个网格里混排，可按 全部 / 精选 / 我的 与品类筛选；顶部主按钮是「创建模板」。创建类型为口播模板（voiceover）/ 图文模板（storyboard）/ 混剪模板（montage）。精选模板卡片带 4 秒案例短片，短片随包存放在 `assets/template-previews/`，运行时只经本地接口 `/api/drama/aipddcut/template/preview` 读取，不联网。
 - **深度制作**：点「创建模板」进入创建表单——主题/口播稿、本机素材、画幅、风格、时长 → 生成分镜方案 → 生成草稿 → 预览并安装到剪映/CapCut；创建模板时填了模板名会先保存为「我的模板」（保存失败只提示，不阻断生成）。模板卡上的「使用模板」不再进入该表单，而是交给 AI Agent（见上条）；没有宿主的独立浏览器里点它会提示 `jy.aiNeedHost`。
 - **预设库**：内置 8 个文字预设（开场钩子、三点卖点、价格权益、片尾 CTA、对比测评、门店信息、教程步骤、剧情悬念）排在前面并标记「内置」，不可删除、不可改名，可直接 inspect/套用；用户自建预设在后面。新建入口是「从最近生成创建」，只列已完成（done）且带 projectId 的自动化记录；预设库没有「从项目提取」下拉。点「套用」后表单出现在预设库顶部。
-- **剪辑界面**（按剪映专业版 5.9 剪辑界面重绘，`panel/editor.js` + `panel/editor-ui.js` + `panel/jianying-editor.css`）：顶栏不再有剪映 logo / 品牌名，只保留菜单▾、项目名、回到创作首页（`editor:backHome`，回剪映首页）、设置（`editor:openSettings`，进入剪映外壳内的「剪映自动化设置」子页）、AI Agent 图标（`editor:openAiAgent` → `DP.openAiSide('media-vectcut', …)` → postMessage `{ type: 'awbotdsh-ai-surface:open', kind: 'media-vectcut', title }` 打开右侧 AI Agent 三栏）、导出、关闭（`editor:winClose` 回剪映首页）。左侧素材面板只有 2 个页签：「媒体」（子导航「本地」「导入」；导入打开导入弹窗 `#dp-import-modal`，可选本地文件上传到 `/api/drama/tools/upload?projectId=__tools__`，或粘贴本机绝对路径每行一个；导入的素材进入左侧素材列表（`state.importedMedia`），不直接落到时间线，点击素材卡片才经 `addMediaPath` 放到对应类型轨道；空态文案为「还没有导入的素材，点击导入添加」；素材卡片可拖到时间线，拖到已有轨道加到该轨道（类型不匹配时自动新建对应类型轨道），拖到轨道下方空白处按素材类型新建轨道（`Core.addTrack`）；搜索、视图切换 / 排序 / 筛选、草稿素材卡片）与「模板」（回首页模板库）；已删除音频 / 文本 / 贴纸 / 特效 / 转场 / 字幕 / 滤镜 / 调节 8 个占位页签与我的预设 / 云素材 / 素材库 3 个占位子导航。中部播放器（播放 / 暂停、当前 / 总时长帧时间码 HH:MM:SS:FF、比例切换、适应窗口、全屏、播放列表弹层）：播放按钮从当前播放头连续推进（播放中 `DP.setMessage` / 素材库加载等整页重绘不会打断播放；播放头停在结尾时点播放从入点或 0 重新开始）；比例菜单含原始比例 / 16:9 / 9:16 / 1:1 / 4:3 / 3:4 / 自定义比例（输入「宽:高」，如 21:9），预览画幅用 `--jy-preview-ratio` + 容器查询单位严格保持比例；「全屏」把整个播放器放大铺满剪辑界面（`is-fullscreen`，再点一次或按 Esc 退出）；预览区显示当前视频（`<video>`）或图片（`<img>`）片段，并按画布宽度等比换算叠加显示文字轨上的文字片段（字号 / 描边 / 颜色 / 加粗、缩放 / 位置 / 旋转）。预览里的视频 / 图片 / 文字元素都可以直接拖动移动位置、拖四角控制点缩放（选中时显示白色选中框与 4 个手柄，位置 / 缩放实时同步属性面板并在松手后保存）。右侧属性面板：音频片段只有「基础」「变速」两个页签；视频 / 图片片段只有「画面」「音频」「变速」「调节」四个页签（「画面」含缩放、等比缩放、位置、旋转、对齐、混合与混合模式、不透明度、视频防抖；「调节」含曝光 / 对比度 / 饱和度 / 色温 / 色调，由 `panel/jianying-inspector.js` 的 `adjustControlsHtml` 提供；已删除「动画」「AI效果」「声音效果」「抠像 / 蒙版 / 美颜」等占位项）；文字片段为「文本」页签（文本内容 / 字号 / 加粗 / 颜色 / 描边 / 开始 / 时长 / 音量）；音频控件含音量 dB、淡入 / 淡出时长与曲线、响度统一、人声美化强度、音频翻译、三段均衡器与 5 个预设。本软件为开源软件，所有功能免费可用，界面中不显示任何 VIP / 会员标记或徽标（音频翻译保留 AI 徽标）。时间线工具条保留：选择 / 切刀、撤销、重做、分割、删除、波纹删除、复制、定格；右侧吸附、循环播放、AI Agent、缩放适应 / 缩小 / 滑杆 / 放大；已删除关键帧、录音、轨道磁吸、联动、主轨、AI 粗剪等纯提示或无效按钮。轨道头已删除「封面」按钮，属性面板所有「关键帧」菱形按钮已删除；标尺、标记、入出点、片段右键菜单（波纹删除、倒放、关闭空隙等）保留。
-- **导入与预览**：导入弹窗同时支持本地文件上传（服务端 `saveUpload` 返回 `absolutePath`）和粘贴本机绝对路径，导入结果进入左侧素材列表而不是直接加入时间线（点击素材卡片或拖到时间线才加入）；预览 `<video>` / `<img>` 对本地绝对路径通过 `GET /api/drama/vectcut/editor/media?path=...`（`VectcutService.vectcutEditorLocalMedia`，只接受媒体扩展名的绝对路径）预览。输入类弹窗统一改为自定义模态框 `DP.prompt`（`panel/core.js`），不再依赖 iframe 里可能被禁用的 `window.prompt`（`panel/events.js`、`panel/config.js`、`panel/editor.js`、`panel/jianying.js` 的调用点都已替换）。宿主 iframe 增加 `allow="fullscreen"` / `allowFullScreen`。
-- **剪辑能力**：时间线标记（M 添加，标尺旗标，可改名 / 换色 / 跳转 / 删除）、入出点（I / O，Shift+X 清除，范围外压暗）、切刀工具（C）、分割（S / Ctrl+K）、关闭空隙 / 关闭全部空隙（右键或顶栏菜单）、均衡音频电平（顶栏菜单或右键）、倒放（片段右键菜单）、定格帧、循环播放（L）。
+- **剪辑界面**（按剪映专业版 5.9 剪辑界面重绘，`panel/editor.js` + `panel/editor-ui.js` + `panel/jianying-editor.css`）：顶栏不再有剪映 logo / 品牌名，只保留菜单▾、项目名、回到创作首页（`editor:backHome`，回剪映首页）、设置（`editor:openSettings`，进入剪映外壳内的「剪映自动化设置」子页）、AI Agent 图标（`editor:openAiAgent` → `DP.openAiSide('media-aipddcut', …)` → postMessage `{ type: 'awbotdsh-ai-surface:open', kind: 'media-aipddcut', title }` 打开右侧 AI Agent 三栏）、导出、关闭（`editor:winClose` 回剪映首页）。左侧素材面板只有 2 个页签：「媒体」（子导航「本地」「导入」；导入打开导入弹窗 `#dp-import-modal`，可选本地文件上传到 `/api/drama/tools/upload?projectId=__tools__`，或粘贴本机绝对路径每行一个；导入的素材进入左侧素材列表（`state.importedMedia`），不直接落到时间线，点击素材卡片才经 `addMediaPath` 放到对应类型轨道；空态文案为「还没有导入的素材，点击导入添加」；素材卡片可拖到时间线，拖到已有轨道加到该轨道（类型不匹配时自动新建对应类型轨道），拖到轨道下方空白处按素材类型新建轨道（`Core.addTrack`）；搜索、视图切换 / 排序 / 筛选、草稿素材卡片）与「模板」（回首页模板库）；已删除音频 / 文本 / 贴纸 / 特效 / 转场 / 字幕 / 滤镜 / 调节 8 个占位页签与我的预设 / 云素材 / 素材库 3 个占位子导航。中部播放器（播放 / 暂停、当前 / 总时长帧时间码 HH:MM:SS:FF、比例切换、适应窗口、全屏、播放列表弹层）：播放按钮从当前播放头连续推进（播放中 `DP.setMessage` / 素材库加载等整页重绘不会打断播放；播放头停在结尾时点播放从入点或 0 重新开始）；比例菜单含原始比例 / 16:9 / 9:16 / 1:1 / 4:3 / 3:4 / 自定义比例（输入「宽:高」，如 21:9），预览画幅用 `--jy-preview-ratio` + 容器查询单位严格保持比例；「原始比例」跟随播放头处当前视频 / 图片素材的真实宽高（`videoWidth`/`videoHeight`、`naturalWidth`/`naturalHeight`），元数据未就绪或无画面素材时回退文档画幅，打开 / 新建文档时重置为「原始比例」；「全屏」把整个播放器放大铺满剪辑界面（`is-fullscreen`，再点一次或按 Esc 退出）；预览区按轨道配置显示画面与播放声音：画面取所有未隐藏轨道上覆盖播放头的图片（`<img>`）/ 视频（`<video>`）片段，按导出渲染的叠层顺序叠加（`Core.previewVisualLayers`，后出现的片段盖在上面；轨道静音只影响声音，不隐藏画面），并叠加显示未隐藏文字轨上的文字片段（字号 / 描边 / 颜色 / 加粗、缩放 / 位置 / 旋转，`Core.previewTextLayers`）；声音只取未静音、未隐藏音频轨上覆盖播放头的音频片段（`Core.previewAudioLayers`），每条片段一个 `<audio>` 随播放头起止、切换片段、seek、暂停、循环播放同步发声，多音频轨同时播放（混音），音量取片段 `volume`（0–2，播放时按元素上限钳制到 0–1），视频轨自带声音在预览里始终静音——与导出渲染一致（WAV 导出只混音频轨道，忽略视频轨声音）。暂停、停止播放、离开剪辑界面或切换轨道静音 / 隐藏时，所有预览媒体元素都会被暂停并清理，不留残余声音。预览里的视频 / 图片 / 文字元素都可以直接拖动移动位置、拖四角控制点缩放（选中时显示白色选中框与 4 个手柄，位置 / 缩放实时同步属性面板并在松手后保存）。右侧属性面板：音频片段只有「基础」「变速」两个页签；视频 / 图片片段只有「画面」「音频」「变速」「调节」四个页签（「画面」含缩放、等比缩放、位置、旋转、对齐、混合与混合模式、不透明度、视频防抖；「调节」含曝光 / 对比度 / 饱和度 / 色温 / 色调，由 `panel/jianying-inspector.js` 的 `adjustControlsHtml` 提供；已删除「动画」「AI效果」「声音效果」「抠像 / 蒙版 / 美颜」等占位项）；文字片段为「文本」页签（文本内容 / 字号 / 加粗 / 颜色 / 描边 / 开始 / 时长 / 音量）；音频控件含音量 dB、淡入 / 淡出时长与曲线、响度统一、人声美化强度、音频翻译、三段均衡器与 5 个预设。本软件为开源软件，所有功能免费可用，界面中不显示任何 VIP / 会员标记或徽标（音频翻译保留 AI 徽标）。时间线工具条保留：选择 / 切刀、撤销、重做、分割、删除、波纹删除、复制、定格；右侧吸附、循环播放、AI Agent、缩放适应 / 缩小 / 滑杆 / 放大；已删除关键帧、录音、轨道磁吸、联动、主轨、AI 粗剪等纯提示或无效按钮。轨道头已删除「封面」按钮，属性面板所有「关键帧」菱形按钮已删除；标尺、标记、入出点、片段右键菜单（波纹删除、倒放、关闭空隙等）保留。时间线片段按素材类型显示不同样式：音频片段 `is-audio`（深蓝底 + 铺满宽度的 `.jy-ed-wave` 波形柱状图，柱高由片段 id 确定性派生，代表音量起伏）、视频片段 `is-video`（青绿底 + `.jy-ed-thumbs-video` 占位缩略帧条）、图片片段 `is-image`（紫色底 + `.jy-ed-thumbs-image` 用 `previewSrc(clip.path)` 平铺的图片缩略图）、文字片段 `is-text`（棕色底）；每类都有独立的选中 / 悬停配色，片段同时带 `data-kind` 属性。
+- **导入与预览**：导入弹窗同时支持本地文件上传（服务端 `saveUpload` 返回 `absolutePath`）和粘贴本机绝对路径，导入结果进入左侧素材列表而不是直接加入时间线（点击素材卡片或拖到时间线才加入）；预览 `<video>` / `<img>` 对本地绝对路径通过 `GET /api/drama/aipddcut/editor/media?path=...`（`AipddCutService.aipddcutEditorLocalMedia`，只接受媒体扩展名的绝对路径）预览。输入类弹窗统一改为自定义模态框 `DP.prompt`（`panel/core.js`），不再依赖 iframe 里可能被禁用的 `window.prompt`（`panel/events.js`、`panel/config.js`、`panel/editor.js`、`panel/jianying.js` 的调用点都已替换）。宿主 iframe 增加 `allow="fullscreen"` / `allowFullScreen`。
+- **剪辑能力**：时间线标记（M 添加，标尺旗标，可改名 / 换色 / 跳转 / 删除）、入出点（I / O，Shift+X 清除，范围外压暗）、切刀工具（C）、分割（S / Ctrl+K）、关闭空隙 / 关闭全部空隙（右键或顶栏菜单）、均衡音频电平（顶栏菜单或右键）、倒放（片段右键菜单）、定格帧、循环播放（L）、视频片段右键菜单的「分离音频」与「人声分离」（见下条）。
+- **分离音频 / 人声分离**：选中带素材路径的视频片段（`clip.kind === 'video'` 且 `path` 非空）时，右键菜单（`ACTIONS.separateAudio` / `ACTIONS.separateVocal`，仅这两项在 `state.busy` 时禁用）出现「分离音频」「人声分离」；音频 / 图片 / 文字或没有路径的视频片段不显示。面板经 `DP.api('/aipddcut/editor', { action: 'separateAudio', documentId, clipId, mode: 'audio' | 'vocal' })` 请求服务端，未建工程时先 `ensureProject() -> persist()` 保存当前文档再请求。服务端 `AipddCutService.aipddcutEditorAction` 的 `separateAudio` 分支调用 `src/tools/aipddcut/editor-audio-separate.ts`：`separateClipAudio` 先用 ffprobe 确认视频有音轨并取声道数，再用本机 ffmpeg 从 `trimStartUs` 截取 `durationUs × speed` 的源区间（`speed ≠ 1` 时用 `atempo` 链校回时间线时长），输出 AAC / m4a 48kHz 立体声到 `<剪辑根>/editor/media/<documentId>/<安全名>-<角色>-<短id>.m4a`，原视频文件不改动。`mode: 'audio'` 用 `-vn -map 0:a:0` 直接提取音轨，产物名 `<原名>-音频`；`mode: 'vocal'` 输出人声 `<原名>-人声` 与伴奏 `<原名>-伴奏` 两个文件。本机无专用音源分离引擎（`demucs` / `spleeter` / `uvr` 未安装，仓库内也无可调用的分离模型），因此人声分离采用 ffmpeg `pan` 的中置 / 侧向声道提取近似：人声 = mid = (L+R)/2 并叠加 80Hz 高通，伴奏 = side = (L−R)/2；界面返回结果时会提示这是近似方案。单声道素材做人声分离、视频没有音轨、找不到文件、ffmpeg 失败都会返回明确中文错误且清理半成品。规划新片段时（服务端 `planSeparatedClips` 与面板 `Core.planSeparatedClips`）优先复用与视频同时间且在该区间空闲的未锁定音频轨，没有则自动新建 `音频 N` 轨道，新片段与视频片段同 `startUs` / `durationUs`、`kind: 'audio'`、`volume: 1`，保留原视频片段；面板侧整次分离记一条撤销历史。
 - **导出与打开草稿**：顶栏「导出」打开导出设置弹窗，可设文件名、格式（MP4 / WAV / FCPXML）、分辨率、画幅、编码（H.264 / HEVC）、质量、包含音频、响度目标、只导出入出点范围，并实时显示输出尺寸与估算大小；确认后先保存文档，再按所选导出画布尺寸生成草稿并安装到剪映。点击首页草稿卡片会把剪映/CapCut 草稿读成可编辑的剪辑文档后进入剪辑界面（不认识的贴纸 / 特效等素材跳过，不让整份草稿打不开）。
-- **导出真实渲染**：导出弹窗确认后，除保存文档与生成 / 安装剪映草稿外，当 format 为 `mp4` / `wav` / `fcpxml` 时后端还会按弹窗设置做真实文件渲染（`src/tools/vectcut/editor-render.ts` 的 `renderEditorDocument`）；`VectcutService.vectcutEditorAction` 的 `export` 分支在结果里返回 `rendered: { format, file, width, height, durationUs, warnings }`。成品写入 `<剪辑根>/editor/exports/<documentId>/<文件名>.<扩展名>`，通过 `GET /api/drama/vectcut/editor/export?documentId=...&file=...` 下载（`documentId` 与文件名都做白名单校验，非法或不存在返回 404），面板在导出成功后自动触发下载。
+- **导出真实渲染**：导出弹窗确认后，除保存文档与生成 / 安装剪映草稿外，当 format 为 `mp4` / `wav` / `fcpxml` 时后端还会按弹窗设置做真实文件渲染（`src/tools/aipddcut/editor-render.ts` 的 `renderEditorDocument`）；`AipddCutService.aipddcutEditorAction` 的 `export` 分支在结果里返回 `rendered: { format, file, width, height, durationUs, warnings }`。成品写入 `<剪辑根>/editor/exports/<documentId>/<文件名>.<扩展名>`，通过 `GET /api/drama/aipddcut/editor/export?documentId=...&file=...` 下载（`documentId` 与文件名都做白名单校验，非法或不存在返回 404），面板在导出成功后自动触发下载。
 - **渲染语义**：MP4 用 ffmpeg 合成——视频 / 图片片段按时间裁剪、缩放、位置（`positionX` / `positionY` 为相对画布中心的百分比）、旋转、不透明度、调色（曝光 / 对比度 / 饱和度）叠加，文字片段用 `drawtext` 烧录（颜色 / 字号 / 加粗 / 描边），音频片段按音量 / 淡入淡出 / 均衡器（低 / 中 / 高频、80Hz 低切）混合，可选响度统一（`loudnorm`），可选 H.264 / HEVC 编码与高质量 / 网页两档 CRF（无音频片段且包含音频时补静音轨）；WAV 只混音频轨（48kHz 16 位 PCM 立体声，没有音频片段时报错）；FCPXML 输出 FCP 7 风格 `xmeml` 工程（`toFcpXml`）。`rangeOnly` 开启且文档有合法入出点时只导出入出点区间。ffmpeg 可执行文件优先取 `FFMPEG_PATH`，否则用 PATH 中的 `ffmpeg`；ffprobe 优先取 ffmpeg 同目录，否则用 PATH 中的 `ffprobe`。
 - **生成结果区**：安装到剪映、打开剪映 / CapCut、保存为我的模板、保存为预设、重新规划。
 
-- 输入为本机绝对路径素材（视频/图片/音频），不接收 URL；任务记录在 `$DSH_HOME/awbotdsh-media/vectcut-automation/`；草稿目录取自「设置 → 创作 → AI 剪映自动化 → 剪辑草稿目录」，空则 `$DSH_HOME/awbotdsh-vectcut`。
-- 随包模板资产：草稿模板在包根 `assets/templates/`（`template_jianying_10_2` = 剪映专业版 10.2、`template_jianying` = 剪映旧版、`template` = CapCut 旧版）。`src/tools/vectcut/draft.ts` 的 `templateRoot(profile)` 经 `src/package-root.ts` 的 `packageResource(['assets', 'templates', <templateDir>])` 从当前模块逐级向上解析真实存在的 `<pkg>/assets/templates/<templateDir>/`，同一份代码在源码运行（`src/tools/vectcut/draft.ts`）与打包运行（`lib/index.js`，可位于 `app.asar` 的 `dsh/node_modules/@aipdd/dsh-awbotdsh-media/` 内）都成立；模板复制改用 `readdir + copyFile` 递归复制，不用 Electron asar 虚拟文件系统不支持的 `fs.promises.cp`（会报 `ENOENT ... not found in ...app.asar`）。随包技能资料（`skill-assets/`）与 ComfyUI 桥接资源（`assets/comfyui/`）在 `src/index.ts`、`src/toolbox/prompt-assist.ts` 同样经 `packageRoot()` 定位。
-- 环境要求与降级：缺文本模型直接报错并提示配置位置；缺剪映/CapCut 时草稿仍保存、返回 `installError`；缺 ffmpeg 时跳过预览；缺 ffprobe 时规划阶段给出素材读取警告。导出真实渲染依赖本机 `ffmpeg` / `ffprobe`（与「设置 → 环境检测」同一口径），缺失时渲染报错并提示到「应用设置 → 环境监测」安装 FFmpeg；草稿安装与渲染文件下载是两件事，渲染失败不影响草稿照常安装。探测器序、环境变量覆盖与验收步骤见 [docs/vectcut-automation-environment.md](docs/vectcut-automation-environment.md)。
-- 取消：运行中的自动化可在页面直接「取消任务」；后台任务由宿主任务管理承载，接口 `POST /api/drama/vectcut/automation/cancel` 同步把自动化记录置为 `cancelled`。
+- 输入为本机绝对路径素材（视频/图片/音频），不接收 URL；任务记录在 `$DSH_HOME/awbotdsh-media/aipddcut-automation/`；草稿目录取自「设置 → 创作 → AI 剪映自动化 → 剪辑草稿目录」，空则 `$DSH_HOME/awbotdsh-aipddcut`。
+- 随包模板资产：草稿模板在包根 `assets/templates/`（`template_jianying_10_2` = 剪映专业版 10.2、`template_jianying` = 剪映旧版、`template` = CapCut 旧版）。`src/tools/aipddcut/draft.ts` 的 `templateRoot(profile)` 经 `src/package-root.ts` 的 `packageResource(['assets', 'templates', <templateDir>])` 从当前模块逐级向上解析真实存在的 `<pkg>/assets/templates/<templateDir>/`，同一份代码在源码运行（`src/tools/aipddcut/draft.ts`）与打包运行（`lib/index.js`，可位于 `app.asar` 的 `dsh/node_modules/@aipdd/dsh-awbotdsh-media/` 内）都成立；模板复制改用 `readdir + copyFile` 递归复制，不用 Electron asar 虚拟文件系统不支持的 `fs.promises.cp`（会报 `ENOENT ... not found in ...app.asar`）。随包技能资料（`skill-assets/`）与 ComfyUI 桥接资源（`assets/comfyui/`）在 `src/index.ts`、`src/toolbox/prompt-assist.ts` 同样经 `packageRoot()` 定位。
+- 环境要求与降级：缺文本模型直接报错并提示配置位置；缺剪映/CapCut 时草稿仍保存、返回 `installError`；缺 ffmpeg 时跳过预览；缺 ffprobe 时规划阶段给出素材读取警告。导出真实渲染依赖本机 `ffmpeg` / `ffprobe`（与「设置 → 环境检测」同一口径），缺失时渲染报错并提示到「应用设置 → 环境监测」安装 FFmpeg；草稿安装与渲染文件下载是两件事，渲染失败不影响草稿照常安装。探测器序、环境变量覆盖与验收步骤见 [docs/aipddcut-automation-environment.md](docs/aipddcut-automation-environment.md)。
+- 取消：运行中的自动化可在页面直接「取消任务」；后台任务由宿主任务管理承载，接口 `POST /api/drama/aipddcut/automation/cancel` 同步把自动化记录置为 `cancelled`。
 - 不生成图片/视频/语音、不做剪映 UI 自动化、不访问网络；导出真实渲染（MP4 / WAV / FCPXML）只是在本机用 ffmpeg 合成或写出工程文件，不联网、不调用云端模型。
 
 ## 设置
@@ -117,10 +118,10 @@ AWBotDSH 影视生产插件：把小说一路做成成片，覆盖设定集、�
 宿主的「设置 → 环境检测」由 AWBotDSH 的 `awbotdsh-api-link` 插件提供，本插件只消费其结论，不自行检测或安装系统软件。与本插件相关的检测项：
 
 - `ffmpeg` / `ffprobe`：本机合成、预览、剪辑界面导出的真实渲染（MP4 / WAV）与白板/讲解/动效渲染。
-- 剪映专业版 / CapCut：草稿目录与客户端程序，供 AI 剪映自动化与 `vectcut_*` 安装草稿。
+- 剪映专业版 / CapCut：草稿目录与客户端程序，供 AI 剪映自动化与 `aipddcut_*` 安装草稿。
 - ComfyUI：本机服务是否在线，供 ComfyUI 工作台与 `mcp__comfyui__*`。
 - Blender：白模 / 3D 预演用（仅检测）。
-- 缺失的 ffmpeg 等开发工具可由该页「一键安装」；剪映/CapCut、ComfyUI、Blender 等外部软件只提供官方下载链接与操作提示，不自动下载安装。项级探测顺序与覆盖用环境变量见 [docs/vectcut-automation-environment.md](docs/vectcut-automation-environment.md)。
+- 缺失的 ffmpeg 等开发工具可由该页「一键安装」；剪映/CapCut、ComfyUI、Blender 等外部软件只提供官方下载链接与操作提示，不自动下载安装。项级探测顺序与覆盖用环境变量见 [docs/aipddcut-automation-environment.md](docs/aipddcut-automation-environment.md)。
 - 3D 服装设计不依赖任何外部软件：版型、3D 试衣、布料模拟与导出全部内置（见下文「3D 服装设计」）。
 
 ## 白模 / 3D 预演
@@ -162,14 +163,16 @@ AWBotDSH 影视生产插件：把小说一路做成成片，覆盖设定集、�
 
 ## 画布节点
 
-画布内置 9 个主链节点（小说/素材、风格、剧本、分集、分镜板、图片、视频、配音、合成），并通过 `panel/nodes/*.js` 插件化扩展 16 个专业节点（**合计 25 个**）：镜头上下文、AI 图片、图片编辑、音频工坊、镜头、结果库、白模素材、3D 服装素材、视频拆解、参考分析、后期包装、文本备注、分镜拆排、智能剪辑、选题参考、宫格分镜。模型/文案/图标由节点文件自注册，`panel/nodes-index.js` 按 `/drama/nodes/manifest` 的顺序串行加载，不改共享定义。
+画布内置 9 个主链节点（小说/素材、风格、分集故事、分镜脚本、分镜板、图片、视频、配音、合成），并通过 `panel/nodes/*.js` 插件化扩展 16 个专业节点（**合计 25 个**）：镜头上下文、AI 图片、图片编辑、音频工坊、镜头、结果库、白模素材、3D 服装素材、视频拆解、参考分析、后期包装、文本备注、分镜拆排、智能剪辑、选题参考、宫格分镜。模型/文案/图标由节点文件自注册，`panel/nodes-index.js` 按 `/drama/nodes/manifest` 的顺序串行加载，不改共享定义。
 
 当前明确边界：白模素材节点只做白模视频的导入与预览，不调用 Blender / ComfyUI 渲染 3D；3D 生成能力是 3D 导演台与 3D 服装设计里的「图片生成 3D」（经 DSH 模型网关的「3D 模型」分类，需用户先配置模型）；音频工坊可写回分集配音、后期包装可替换本镜视频、分镜拆排可保存顺序/删除；智能剪辑产物独立文件；视频拆解写回不可用时自动降级为只读。图片节点与分镜卡可直接打开图片编辑器。
+
+主链命名与功能区一一对应，并在画布右上角（运行中任务浮窗的右侧）提供「制作帮助」按钮，打开从小说到成片的分步指引（10 步，按当前项目数据标记完成状态）：小说/素材（导入并解析小说）→ 分集故事（规划分集、生成全部故事）→ 分镜脚本（生成全部分镜）→ 分镜板（补齐提示词）→ 图片（生成定妆 / 生成场景 / 生成首帧）→ 视频（生成视频）→ 配音（生成配音）→ 合成（合成成片 / 增强到 1080P）。「故事稿」是拆镜头前可编辑的中间稿，因此保留为独立阶段，不合并进分镜脚本。
 
 ## 画布与当前 AIPDD 画布的关系
 
 - 视觉：复用当前 AIPDD 画布的暗色 token（`#0a0c12` 画布、`#242426` 节点、`#5ba0ff` 强调色、14px 节点圆角、20px 点阵）和浮动工具栏/节点卡片/连线的交互习惯。
-- 逻辑：按当前主链编排核心节点（小说 → 剧本 → 分镜 → 分镜板 → 图片 → 视频 → 配音 → 合成），节点操作直接调用本插件工具。
+- 逻辑：按当前主链编排核心节点（小说 → 分集故事 → 分镜脚本 → 分镜板 → 图片 → 视频 → 配音 → 合成），节点操作直接调用本插件工具。
 - 已补白模素材、结果库、图片编辑、AI 图片、视频拆解、后期包装、音频工坊、镜头上下文、文本备注、分镜拆排、宫格分镜等扩展节点；真实 3D 渲染、可编辑时间线、技能节点执行仍未实现，可切到「原样画布」嵌入当前系统。
 
 ## 工具
@@ -182,7 +185,7 @@ AWBotDSH 影视生产插件：把小说一路做成成片，覆盖设定集、�
 | `drama_ingest` | 解析小说，产设定集、人物、章节 |
 | `drama_episodes` | 规划分集 |
 | `drama_story` | 生成 / 优化 / 保存分集故事 |
-| `drama_script` | 生成 beat 剧本与分镜 |
+| `drama_script` | 生成分镜脚本（beat 镜头） |
 | `drama_plan` | 人物卡 / 场景 / 道具规划 |
 | `drama_prompts` | 补齐首帧与视频提示词 |
 | `drama_media` | 人物定妆照 / 场景图 / 首帧 / 逐镜视频 / 配音+字幕 / 合成 / 成片增强 |
@@ -195,11 +198,11 @@ AWBotDSH 影视生产插件：把小说一路做成成片，覆盖设定集、�
 | `drama_status` | 任务状态 |
 | `drama_cancel` | 取消任务 |
 
-6 个 `creation_*` 上下文别名只做 action 路由，执行复用上表工具，结果逐字相同：`creation_project`（list/create/import/detail/source/save_source/export/delete）、`creation_story`（ingest/episodes/story/script/plan/prompts）、`creation_canvas`（detail）、`creation_generate`（media/run）、`creation_job`（status/cancel）、`creation_library`（assets/tos_*）。工具注册总数以实跑为准（当前 211 个）：20 个 `drama_*` 旧名 + `creation_models` + 6 个 `creation_*` 上下文别名 + 13 个其它 `creation_*`（含 `creation_tools`、`creation_stage`、`creation_garment`）+ 72 个 `aipdd_drama_*` + 41 个 `vectcut_*` + 26 个顶层工具（reverse_* / media_* / 桌面软件适配器）+ 32 个 `mcp__comfyui__*`（ComfyUI 桥接）；`scripts/smoke.mjs` 启动插件后断言注册面并打印实际数量。
+6 个 `creation_*` 上下文别名只做 action 路由，执行复用上表工具，结果逐字相同：`creation_project`（list/create/import/detail/source/save_source/export/delete）、`creation_story`（ingest/episodes/story/script/plan/prompts）、`creation_canvas`（detail）、`creation_generate`（media/run）、`creation_job`（status/cancel）、`creation_library`（assets/tos_*）。工具注册总数以实跑为准（当前 211 个）：20 个 `drama_*` 旧名 + `creation_models` + 6 个 `creation_*` 上下文别名 + 13 个其它 `creation_*`（含 `creation_tools`、`creation_stage`、`creation_garment`）+ 72 个 `aipdd_drama_*` + 41 个 `aipddcut_*` + 26 个顶层工具（reverse_* / media_* / 桌面软件适配器）+ 32 个 `mcp__comfyui__*`（ComfyUI 桥接）；`scripts/smoke.mjs` 启动插件后断言注册面并打印实际数量。
 
 `drama_run` 默认只跑文本主链；`through=media/final` 会消耗 AIPDD 图片/视频/语音额度，执行前应先向用户确认。
 
-另注册 5 个 Skill：`aipdd-drama` 告诉模型按主链顺序调用（含 3D 服装设计与 3D 导演台），`aipdd-vectcut` 描述剪辑草稿的完整流程，另有 `video-code-studio`、`reav-video-reverse` 与 `prompt-master`。
+另注册 5 个 Skill：`aipdd-drama` 告诉模型按主链顺序调用（含 3D 服装设计与 3D 导演台），`aipddcut` 描述剪辑草稿的完整流程，另有 `video-code-studio`、`reav-video-reverse` 与 `prompt-master`。
 
 ## 接口、契约与任务状态
 
@@ -245,13 +248,13 @@ AWBotDSH 影视生产插件：把小说一路做成成片，覆盖设定集、�
 - 本集成移植自 MIT 许可的 [dsh-comfyui-web](https://github.com/mangfufu/dsh-comfyui-web) 0.5.19，源码与桥接资源保留在其原始许可下。
 - 如果之前单独安装过 `dsh-comfyui-web`，请卸载后再启用新版「创作」插件，避免两边注册同一组 `/dsh-comfyui/*` 路由和 `mcp__comfyui__*` 工具。
 
-## 内置剪辑面（VectCut）
+## 内置剪辑面（AIPDDCut）
 
-剪辑由本插件内置：纯本地 41 个 `vectcut_*` 工具（主题成片、精选模板、草稿库、预设库、剪辑界面文档（editor_*），以及建项目/素材/片段/文字/字幕、保存并安装剪映 / CapCut 草稿）已收进 **`src/tools/vectcut/`**（25 个文件，原 `src/vectcut-*.ts` 平铺文件已迁走），配套 `aipdd-vectcut` 技能描述完整流程。原独立插件 `@aipdd/dsh-awbotdsh-vectcut` 已退役并入本插件，旧工具名与技能名保持不变。
+剪辑由本插件内置：纯本地 41 个 `aipddcut_*` 工具（主题成片、精选模板、草稿库、预设库、剪辑界面文档（editor_*），以及建项目/素材/片段/文字/字幕、保存并安装剪映 / CapCut 草稿）已收进 **`src/tools/aipddcut/`**（25 个文件，原 `src/vectcut-*.ts` 平铺文件已迁走并统一更名为 `aipddcut`），配套 `aipddcut` 技能描述完整流程。原独立插件 `@aipdd/dsh-awbotdsh-vectcut` 已退役并入本插件（退役包名保持不变，供老 profile 识别）。
 
-- 本插件的 MCP 桥接只注册 `aipdd_drama_*` 前缀，**不桥接 `vectcut_*`**（如 `vectcut_add_text`、`vectcut_save_draft`），对外工具面与并入前一致。
-- `drama_media(compose)` 只做本机 ffmpeg 直连合成或写 `compose.json` 清单；需要可继续编辑的草稿时，用 `drama_assets` 取本地绝对路径后交给 `vectcut_*`。
-- 草稿存储根在「设置 → 创作 → AI 剪映自动化 → 剪辑草稿目录」（`settings.json` 的 `vectcutDir`），留空即 `$DSH_HOME/awbotdsh-vectcut`。
+- 本插件的 MCP 桥接只注册 `aipdd_drama_*` 前缀，**不桥接 `aipddcut_*`**（如 `aipddcut_add_text`、`aipddcut_save_draft`），对外工具面与并入前一致。
+- `drama_media(compose)` 只做本机 ffmpeg 直连合成或写 `compose.json` 清单；需要可继续编辑的草稿时，用 `drama_assets` 取本地绝对路径后交给 `aipddcut_*`。
+- 草稿存储根在「设置 → 创作 → AI 剪映自动化 → 剪辑草稿目录」（`settings.json` 的 `aipddcutDir`），留空即 `$DSH_HOME/awbotdsh-aipddcut`。
 
 ## 资产同步与云资产前置校验
 
@@ -326,8 +329,9 @@ pnpm --filter @aipdd/dsh-awbotdsh-media smoke
 ## 已知限制
 
 - AI图像创作：未接入 RAW / ICC、16-bit 与 CMYK 编辑、GPU 渲染；PSD 的 Multichannel / Duotone / LAB 与部分专有混合模式、图层效果只能近似；图案叠加暂无选择器 UI。完整清单见 [docs/IMAGE_EDITOR_COMPLETION.md](docs/IMAGE_EDITOR_COMPLETION.md)。
-- AI 剪映自动化：尚未在未安装剪映/CapCut 的机器上做完整实机验收（验收步骤见 [docs/vectcut-automation-environment.md](docs/vectcut-automation-environment.md)）；Linux 不支持拉起编辑器。剪映风格首页、剪辑界面、模板库 / 预设库子页与草稿软删除 / 恢复 / 彻底删除、从草稿打开、导出弹窗的验证来自面板 / 后端单测（vitest：如 `jianying-panel`、`jianying-editor-panel`、`jianying-editor-integration`、`jianying-export`、`jianying-inspector`、`jianying-editops`、`vectcut-library` 等）以及一次临时的 Playwright 浏览器验证脚本（脚本未入库）；真实剪映/CapCut 安装与实机验收仍需人工完成。
+- AI 剪映自动化：尚未在未安装剪映/CapCut 的机器上做完整实机验收（验收步骤见 [docs/aipddcut-automation-environment.md](docs/aipddcut-automation-environment.md)）；Linux 不支持拉起编辑器。剪映风格首页、剪辑界面、模板库 / 预设库子页与草稿软删除 / 恢复 / 彻底删除、从草稿打开、导出弹窗的验证来自面板 / 后端单测（vitest：如 `jianying-panel`、`jianying-editor-panel`、`jianying-editor-integration`、`jianying-export`、`jianying-inspector`、`jianying-editops`、`aipddcut-library` 等）以及一次临时的 Playwright 浏览器验证脚本（脚本未入库）；真实剪映/CapCut 安装与实机验收仍需人工完成。
 - AI 剪映自动化 · 导出真实渲染：真实 MP4 / WAV 渲染依赖本机 ffmpeg，目前只在无 ffmpeg 环境下验证了 FCPXML 真实文件输出与参数 / 纯函数 / 服务 / 路由单测（vitest：`jianying-editor-render`、`jianying-export-render-service`、`jianying-backend-edge` 等），MP4 / WAV 渲染参数尚未在装有 ffmpeg 的机器上做端到端实测。
+- AI 剪映自动化 · 分离音频 / 人声分离：分离音频与人声分离依赖本机 ffmpeg / ffprobe（`FFMPEG_PATH`）。人声分离在无专用分离引擎（`demucs` / `spleeter` / `uvr` 等）时使用 ffmpeg `pan` 的中置 / 侧向声道提取近似，只对立体声素材可用（单声道会报错提示），人声居中、伴奏偏两侧的素材效果较好，不等同于基于模型的音源分离；后续如需更高质量，可在此同时接入专用分离引擎。相关测试见 `tests/editor-audio-separate.host.spec.ts`、`tests/editor-core.host.spec.ts` 与 `tests/jianying-audio-separate.client.spec.ts`。
 - 白模 / 3D：首页「3D」进入 3D 基础设施工作台，白模视频在画布「白模素材」节点导入、预览和删除；不做 3D 场景渲染。
 - 3D 服装设计：内置版型 / 试衣 / 模拟 / 导出已由单元测试覆盖（`garment-engine.host.spec.ts`、`garment-scene.client.spec.ts`、`garment-service.host.spec.ts`）；WebGL 离屏渲染与 WebCodecs 视频编码取决于运行环境的浏览器能力，在无 WebGL（如 jsdom）时给出可操作错误；未在真实桌面客户端的 GPU 环境做端到端人工验收。
 - 图片生成 3D：通过 DSH 模型网关的「3D 模型」分类调用，单测用假网关验证（`model3d.host.spec.ts`）；真实 3D 生成模型（如 Hy3D）的调用依赖用户在「设置 → 模型 → 各分类默认模型 → 3D 模型」配置可用模型，是否支持 3D 输出由所选模型决定。

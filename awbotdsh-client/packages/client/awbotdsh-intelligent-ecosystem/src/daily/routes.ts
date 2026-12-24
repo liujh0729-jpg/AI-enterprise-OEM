@@ -17,6 +17,7 @@ import type { CodeService } from './code/service.ts'
 import type { CodeRunKind } from './code/types.ts'
 import { uiUxCatalog, uiUxDesignSystem, uiUxGuidance, uiUxReference, uiUxSearch } from './ui-ux.ts'
 import { parseMergeSource } from './office/merge-source.ts'
+import { codingPrinciples } from './code/coding-principles.ts'
 
 /** 导入文件的扩展名白名单：只认卡片自己支持的格式。 */
 const IMPORT_EXTENSION = { mindmap: '.xmind' } as const
@@ -228,6 +229,8 @@ export async function dailyAction(service: DailyService, method: 'GET' | 'POST',
     if (action === 'prototype/skill') return getDesignSkill(strOf(query.get('id')))
     if (action === 'prototype/prompt-template') return getPromptTemplate(strOf(query.get('id')))
     if (action === 'code/state') return service.code.state()
+    // 编程原则：ub-mode 工程纪律 + UX/IxD 设计规范，供面板预览与复制任务时附带。
+    if (action === 'code/principles') return codingPrinciples()
     if (action === 'code/projects') return service.code.listProjects()
     if (action === 'code/templates') return service.code.templates()
     if (action === 'code/superpowers/skills') return service.code.superpowersSkills()
@@ -244,6 +247,12 @@ export async function dailyAction(service: DailyService, method: 'GET' | 'POST',
     if (action === 'code/env') return service.code.envItems(true)
     if (action === 'code/artifacts') return service.code.artifacts(num(query.get('projectId')))
     if (action === 'code/reverse/state') return service.code.reverseState()
+    // API/UI 测试框架：列出用例文件、读取用例、查看运行记录与详情、默认模板。
+    if (action === 'code/apitest/list') return service.code.apiTest.list(num(query.get('projectId')))
+    if (action === 'code/apitest/read') return service.code.apiTest.read(num(query.get('projectId')), strOf(query.get('path')))
+    if (action === 'code/apitest/runs') return service.code.apiTest.runs(num(query.get('projectId')) || undefined)
+    if (action === 'code/apitest/run-detail') return service.code.apiTest.runDetail(num(query.get('id')))
+    if (action === 'code/apitest/template') return service.code.apiTest.template(strOf(query.get('format')) === 'yaml' ? 'yaml' : 'json')
     if (action === 'convert/catalog') return service.convert.catalog()
     if (action === 'pdf/list') return service.pdf.list()
     if (action === 'pdf/text') return service.pdf.text(num(query.get('id')))
@@ -1078,6 +1087,31 @@ export async function dailyAction(service: DailyService, method: 'GET' | 'POST',
     }
     if (actionName === 'diagnose') return service.code.selfHeal.diagnose(input)
     return service.code.selfHeal.report(input)
+  }
+  // API/UI 测试框架：保存 / 运行 / 删除用例，清空运行记录。
+  if (action === 'code/apitest/save') {
+    return service.code.apiTest.save(num(body.projectId), strOf(body.path), strOf(body.text))
+  }
+  if (action === 'code/apitest/remove') {
+    return service.code.apiTest.remove(num(body.projectId), strOf(body.path))
+  }
+  if (action === 'code/apitest/run') {
+    const input: {
+      path?: string
+      text?: string
+      format?: string
+      variables?: Record<string, unknown>
+    } = {}
+    if (strOf(body.path) !== '') input.path = strOf(body.path)
+    if (strOf(body.text) !== '') input.text = strOf(body.text)
+    if (strOf(body.format) !== '') input.format = strOf(body.format)
+    if (body.variables !== null && typeof body.variables === 'object' && !Array.isArray(body.variables)) {
+      input.variables = body.variables as Record<string, unknown>
+    }
+    return service.code.apiTest.run(num(body.projectId), input)
+  }
+  if (action === 'code/apitest/clear-runs') {
+    return service.code.apiTest.clearRuns(num(body.projectId))
   }
   throw new Error('接口不存在')
 }
