@@ -17,7 +17,7 @@ import {
   type PlanSpec,
 } from './workbuddy-shared';
 
-/** AIPDD 文字模型服务地址：与 RPA 写脚本同一通道，统一取 aipddBaseUrl()（官方 https://app.aipdd.work/v1）。 */
+/** AIPDD 文字模型服务地址：与 RPA 写脚本同一通道，统一取 aipddBaseUrl()（官方 https://api.aipdd.work/v1）。 */
 const MODELS_TIMEOUT_MS = 20000;
 /** 澄清是对话式改稿，一轮给 120s 足够。 */
 const CLARIFY_TIMEOUT_MS = 120000;

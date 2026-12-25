@@ -25,6 +25,11 @@ import {
   toChatPayload,
   toResponseObject,
 } from './model-plaza.responses';
+import {
+  MessagesSseTranslator,
+  toChatPayloadFromMessages,
+  toMessageObject,
+} from './model-plaza.messages';
 import { forwardedHeaders } from './relay.service';
 
 /**
@@ -35,6 +40,7 @@ import { forwardedHeaders } from './relay.service';
 const POST_PATHS = new Set([
   '/v1/chat/completions',
   '/v1/responses',
+  '/v1/messages',
   '/v1/embeddings',
   '/v1/systemone',
   '/v1/images/generations',
@@ -57,6 +63,9 @@ const TASK_GET =
 
 /** 取消/删除任务：AIPDD DELETE /v1/videos/{video_id}（MiniMax-H3 排队中可取消）。 */
 const TASK_DELETE = /^\/v1\/videos\/([^/]+)$/;
+
+/** 取消图片任务：AIPDD POST /v1/images/generations/{id}/cancel 与 /v1/images/edits/{id}/cancel。 */
+const TASK_CANCEL = /^\/v1\/images\/(generations|edits)\/([^/]+)\/cancel$/;
 
 type Principal = {
   userId: string;
@@ -782,6 +791,38 @@ export function registerModelPlazaPublic(
       });
     }
 
+    // POST /v1/images/{generations|edits}/{id}/cancel：取消图片任务，只转发不重复计费。
+    // 官方说明 GrsAI / AtlasCloud 映射均不支持上游取消，当前 Key 可读任务时返回 400，
+    // 状态码与错误体原样透传，由调用方按文档继续查询。
+    const cancelMatch = method === 'POST' ? TASK_CANCEL.exec(path) : null;
+    if (cancelMatch) {
+      const taskId = cancelMatch[2];
+      const found = await plaza.usage.upstreamOfTask(principal.userId, taskId);
+      if (!found) {
+        return errorResponse(
+          404,
+          '任务不存在或不属于当前账号',
+          'invalid_request_error',
+          'task_not_found',
+        );
+      }
+      const credentials = await plaza.upstreams.credentials(found.upstreamId);
+      const response = await plaza.relay.forwardJson(
+        credentials,
+        path.slice('/v1'.length),
+        {},
+        { signal: c.req.raw.signal },
+      );
+      return new Response(response.text, {
+        status: response.status,
+        headers: {
+          'Content-Type':
+            response.contentType || 'application/json; charset=utf-8',
+          ...forwardedHeaders(response.headers),
+        },
+      });
+    }
+
     if (method !== 'POST' || !POST_PATHS.has(path)) {
       return errorResponse(
         404,
@@ -832,20 +873,28 @@ export function registerModelPlazaPublic(
         'model_not_found',
       );
     }
-    // Responses 协议（Codex 一类客户端）翻译成 chat/completions 走同一条通道：
+    // Responses / Messages 协议（Codex、Anthropic 一类客户端）翻译成 chat/completions 走同一条通道：
     // 计量、闸门、结算全部沿用 chat 口径，只有出入参与事件形状换了外壳。
     const isResponses = path === '/v1/responses';
+    const isMessages = path === '/v1/messages';
     if (isResponses) payload = toChatPayload(payload);
-    const endpoint = isResponses
-      ? '/chat/completions'
-      : path.slice('/v1'.length);
+    if (isMessages) payload = toChatPayloadFromMessages(payload);
+    const endpoint =
+      isResponses || isMessages
+        ? '/chat/completions'
+        : path.slice('/v1'.length);
     // `/audio/speech/jobs` 是 `/audio/speech` 的异步任务变体，模型目录只登记 `/audio/speech`
     const declaredEndpoint =
       endpoint === '/audio/speech/jobs' ? '/audio/speech' : endpoint;
     if (!strings(row.endpoints).includes(declaredEndpoint)) {
+      const protocolLabel = isResponses
+        ? '/v1/responses'
+        : isMessages
+          ? '/v1/messages'
+          : endpoint;
       return errorResponse(
         400,
-        `模型 ${modelKey} 不支持 ${isResponses ? '/v1/responses（按 /chat/completions 处理）' : endpoint}，可用端点：${strings(row.endpoints).join('、') || '无'}`,
+        `模型 ${modelKey} 不支持 ${isResponses || isMessages ? `${protocolLabel}（按 /chat/completions 处理）` : protocolLabel}，可用端点：${strings(row.endpoints).join('、') || '无'}`,
         'invalid_request_error',
         'unsupported_endpoint',
       );
@@ -936,13 +985,18 @@ export function registerModelPlazaPublic(
 
     // 对话流式：强制上游回传 usage，边转发边观察最后一个 chunk
     if (endpoint === '/chat/completions' && payload.stream === true) {
-      // Responses 客户端只认 response.* 事件，这里逐帧改写；计费仍读原始帧。
+      // Responses / Messages 客户端只认各自的协议事件，这里逐帧改写；计费仍读原始帧。
       const translator = isResponses
         ? new ResponsesSseTranslator(
             row.modelKey,
             `resp_${requestId.replace(/-/g, '')}`,
           )
-        : null;
+        : isMessages
+          ? new MessagesSseTranslator(
+              row.modelKey,
+              `msg_${requestId.replace(/-/g, '')}`,
+            )
+          : null;
       const encoder = new TextEncoder();
       const upstreamPayload = {
         ...payload,
@@ -1230,9 +1284,9 @@ export function registerModelPlazaPublic(
     if (!traceHeaders['x-request-id']) {
       traceHeaders['x-request-id'] = requestId;
     }
-    // Responses 协议需要把 chat 响应改写成 response 对象；其余一律原样回传上游正文与状态码，
+    // Responses / Messages 协议需要把 chat 响应改写成各自协议对象；其余一律原样回传上游正文与状态码，
     // 二进制音频（audio/wav）不能被包成 JSON，否则用户拿到的不是可播放文件。
-    if (isResponses) {
+    if (isResponses || isMessages) {
       await settle({
         principal,
         row,
@@ -1249,18 +1303,19 @@ export function registerModelPlazaPublic(
         requestId,
         taskId: taskId && taskId !== requestId ? taskId : '',
       });
-      return new Response(
-        JSON.stringify(
-          toResponseObject(parsed, {
+      const body = isResponses
+        ? toResponseObject(parsed, {
             model: row.modelKey,
             id: `resp_${requestId.replace(/-/g, '')}`,
-          }),
-        ),
-        {
-          status: 200,
-          headers: { 'Content-Type': 'application/json; charset=utf-8' },
-        },
-      );
+          })
+        : toMessageObject(parsed, {
+            model: row.modelKey,
+            id: `msg_${requestId.replace(/-/g, '')}`,
+          });
+      return new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json; charset=utf-8' },
+      });
     }
     await settle({
       principal,

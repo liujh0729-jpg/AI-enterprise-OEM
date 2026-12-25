@@ -285,12 +285,3 @@ export function extractVariables(raw: unknown): Set<string> {
   visit(raw)
   return out
 }
-
-/**
- * 从表达式里读取变量名（供调试/文档使用）。
- * @param value - 字符串值。
- * @returns 匹配到的变量名数组。
- */
-export function findallVariables(value: string): string[] {
-  return [...value.matchAll(VARIABLE_TOKEN_ALL_RE)].map(match => match[1] ?? match[2] ?? '').filter(Boolean)
-}

@@ -22,7 +22,7 @@ export interface AiConfirmCard {
 }
 
 const SYSTEM_PROMPT = [
-  '你是 AWBotDSH 新媒体矩阵运营工作台的 AI 助手，服务 11 个平台（抖音/小红书/海外小红书/快手/视频号/TikTok/哔哩哔哩/Instagram/X/Facebook/YouTube）的内容创作者。',
+  '你是 AWBotDSH 新媒体矩阵运营工作台的 AI 助手，服务多平台（抖音/小红书/海外小红书/快手/视频号/TikTok/哔哩哔哩/Instagram/X/Facebook/YouTube/今日头条/微信公众号/知乎/百家号/搜狐号/网易号/百度百科/微信视频号）的内容创作者。',
   '你可以：写平台文案、规划采集与监控、解读数据、诊断任务失败。',
   '你不能替用户直接发布或采集：写操作只能输出确认卡（JSON 字段 confirmCard），由用户确认后由现有引擎执行。',
   '不要编造账号数据或平台能力；不确定时说明限制。',

@@ -35,7 +35,7 @@
     }
   })
 
-  // 当前这版复刻支持的 11 个平台（与 CreatorHub 一致）。
+  // 新媒体矩阵支持的平台（CreatorHub 平台 + GEO 渠道账号来源平台）。
   hub.PLATFORMS = [
     { key: 'douyin', label: '抖音', color: '#fe2c55' },
     { key: 'xhs', label: '小红书', color: '#ff2442' },
@@ -47,7 +47,16 @@
     { key: 'instagram', label: 'Instagram', color: '#e1306c' },
     { key: 'twitter', label: 'Twitter', color: '#1d9bf0' },
     { key: 'facebook', label: 'Facebook', color: '#1877f2' },
-    { key: 'youtube', label: 'YouTube', color: '#ff0000' }
+    { key: 'youtube', label: 'YouTube', color: '#ff0000' },
+    { key: 'toutiao', label: '今日头条', color: '#f85959' },
+    { key: 'wechat_mp', label: '微信公众号', color: '#07c160' },
+    { key: 'zhihu', label: '知乎', color: '#0066ff' },
+    { key: 'baijiahao', label: '百家号', color: '#2932e1' },
+    { key: 'sohu', label: '搜狐号', color: '#f60' },
+    { key: 'netease', label: '网易号', color: '#d92b2b' },
+    { key: 'baidu_baike', label: '百度百科', color: '#2932e1' },
+    { key: 'wechat_channels', label: '微信视频号', color: '#fa9d3b' },
+    { key: 'xiaohongshu', label: '小红书', color: '#ff2442' }
   ]
 
   // 导航条目的中英文文案（key 与 NAV_GROUPS 的 item.key 对应；label 保留中文兼容旧引用）。

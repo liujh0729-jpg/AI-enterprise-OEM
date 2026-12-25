@@ -22,7 +22,7 @@
 | 账号内容列表 | `POST /v1/media/xhs/user/notes` | `POST /v1/media/dy/user/posts` | `POST /v1/media/wx/account/articles` |
 | 评论 | `POST /v1/media/xhs/comments` | `POST /v1/media/dy/comments` | `POST /v1/media/wx/comments` |
 
-上游另有 MCP 入口 `https://app.aipdd.work/mcp/media`（Streamable HTTP，`Authorization: Bearer sk-...`），
+上游另有 MCP 入口 `https://api.aipdd.work/mcp/media`（Streamable HTTP，`Authorization: Bearer sk-...`），
 工具名与接口一一对应（`xhs_search` / `dy_post` / `wx_comments` …），连接与列工具免费。
 
 ### 1.2 平台方言只有三处
@@ -76,7 +76,7 @@
 | 通道 | 目标地址 | 凭据 | 扣费 | 平台参与度 |
 | --- | --- | --- | --- | --- |
 | `points`（默认） | 本站 `{site}/v1/media/*` | 平台签发的 `ek_` Key | 扣**平台积分**（API 广场售价） | 全链路：鉴权、限流、计量、对账 |
-| `awcoin` | `https://app.aipdd.work/v1/media/*` | 用户自己绑定的 `sk-` AIPDD Key | 扣**上游 AWcoin** | 零参与：平台不转发、不抽成、不落账 |
+| `awcoin` | `https://api.aipdd.work/v1/media/*` | 用户自己绑定的 `sk-` AIPDD Key | 扣**上游 AWcoin** | 零参与：平台不转发、不抽成、不落账 |
 
 用户在客户端「设置 → 接口能力」里选默认通道；每个工具调用可临时用 `billing` 参数覆盖。
 两条通道共用同一份请求/响应契约（这正是 §2.1 第 3 点的收益：**客户端代码零分支，只换 base 与凭据**）。
@@ -103,7 +103,7 @@ AWBotDSH media_* 工具 (billing=points)  ├─▶ 本站 POST /v1/media/{platf
                               pending/未知 → 对账任务查 GET /v1/logs/{taskId} 收敛
 
 【通道 B · AWcoin 直连】
-AWBotDSH media_* 工具 (billing=awcoin) ──▶ https://app.aipdd.work/v1/media/**
+AWBotDSH media_* 工具 (billing=awcoin) ──▶ https://api.aipdd.work/v1/media/**
                                            凭据 = 本机 AIPDD_API_KEY（sk-）
                                            上游直接扣用户 AWcoin；平台无记录（属正常，不是漏账）
 ```

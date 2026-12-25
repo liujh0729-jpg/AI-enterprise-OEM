@@ -16,7 +16,8 @@ import { categoryOf, type PlazaCategory } from './model-plaza.category';
  * （如图像编辑的参考图超出量）。种子落库后即可上架售卖；
  * 管理员可在「平台管理后台 → 模型广场」调折扣或下架，后续再「从 baseURL 刷新」对齐上游。
  *
- * 只列本系统对外网关真正支持的端点；上游声明的 `/messages`、`/responses` 暂不开放。
+ * 只列本系统对外网关真正支持的端点；`/v1/responses` 与 `/v1/messages` 是网关适配层，
+ * 目录只登记对应的 `/chat/completions` 端点，不单独列出。
  */
 export type PlazaSeedModel = {
   modelKey: string;

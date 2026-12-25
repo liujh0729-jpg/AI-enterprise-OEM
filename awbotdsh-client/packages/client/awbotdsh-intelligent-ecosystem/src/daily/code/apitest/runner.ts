@@ -6,7 +6,6 @@
  * - 任一步失败则标记该步失败并继续记录后续步骤的状态（与 HttpRunner 的步骤级成功口径一致：整体 success 为所有步骤成功）；
  * - 生成带请求/响应/断言明细的汇总，可序列化为 JSON 报告。
  */
-import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { load as loadYaml } from 'js-yaml'
@@ -43,8 +42,6 @@ export interface ApiTestRunnerDeps {
   cwd?: string
   /** 测试运行时使用的取消信号。 */
   signal?: AbortSignal
-  /** 额外允许的最大报告体大小（默认 2 MiB）。 */
-  maxReportBytes?: number
 }
 
 /** 运行一次用例的结果。 */
@@ -441,14 +438,4 @@ function sanitizeVariables(variables: Record<string, unknown>): Record<string, u
   } catch {
     return {}
   }
-}
-
-/**
- * 生成报告文件路径用的安全文件名。
- * @param name - 用例名。
- * @returns 只含字母数字、中文、下划线与短横线的文件名。
- */
-export function safeReportName(name: string): string {
-  const cleaned = name.replace(/[^\w\u4e00-\u9fa5-]+/g, '_').slice(0, 60)
-  return cleaned || randomUUID()
 }

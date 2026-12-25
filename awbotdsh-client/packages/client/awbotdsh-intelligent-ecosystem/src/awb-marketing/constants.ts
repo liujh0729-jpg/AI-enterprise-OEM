@@ -82,7 +82,7 @@ export const MARKETING_FEATURES: readonly MarketingFeature[] = [
     // 新媒体矩阵运营：复刻 CreatorHub 的多平台矩阵工作台；达人建联并为其子功能。
     id: 'creator-hub',
     name: '新媒体矩阵运营',
-    description: '11 平台账号矩阵、增长预警、文案提取与 AI 拆解、矩阵群发与私信、任务队列、风控、通知与 MCP；达人建联作为子功能，需配置 AIPDD API Key。采集与监控（首页推荐流、关键词采集、采集方案、主页作品监控、评论监控、弹幕监控）已迁至智慧分析的数据采集。',
+    description: '多平台账号矩阵、增长预警、文案提取与 AI 拆解、矩阵群发与私信、任务队列、风控、通知与 MCP；达人建联作为子功能，需配置 AIPDD API Key。采集与监控（首页推荐流、关键词采集、采集方案、主页作品监控、评论监控、弹幕监控）已迁至智慧分析的数据采集。',
     status: 'ready',
     tags: ['账号矩阵', '多平台采集', '矩阵群发', '达人建联'],
     group: 'acquisition',

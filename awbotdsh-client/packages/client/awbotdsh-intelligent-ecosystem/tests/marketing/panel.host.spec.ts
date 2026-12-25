@@ -108,8 +108,6 @@ const projectDetail = {
   project: state.projects[0],
   questions: [],
   questionLibraries: [],
-  enterpriseKbs: [],
-  productKbs: [],
   deliveryTasks: [],
   batches: [],
   topics: [],
@@ -570,7 +568,9 @@ describe('marketing panel', () => {
     expect(document.body.textContent).toContain('较上月提升率')
     expect(document.body.textContent).toContain('竞品话题')
 
-    for (const tab of ['知识库', '投放任务', '任务监控', '监控问题库']) {
+    // GEO 不再有独立的「知识库」页签：知识库统一由公共知识库提供，GEO 直接引用其项目。
+    expect(Array.from(document.querySelectorAll('button')).some(node => node.textContent === '知识库')).toBe(false)
+    for (const tab of ['投放任务', '任务监控', '监控问题库']) {
       const button = Array.from(document.querySelectorAll('button')).find(node => node.textContent === tab)
       if (!button) throw new Error('geo tab is missing: ' + tab)
       button.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -688,7 +688,7 @@ describe('marketing panel', () => {
     await openTool('新媒体矩阵运营')
     expect(document.body.textContent).toContain('指挥概览')
     // 平台芯片在支持平台筛选的视图显示。
-    expect(Array.from(document.querySelectorAll('.pill')).some(node => (node.textContent || '').indexOf('全平台 · 11') >= 0)).toBe(true)
+    expect(Array.from(document.querySelectorAll('.pill')).some(node => (node.textContent || '').indexOf('全平台 · 20') >= 0)).toBe(true)
     const nav = (key: string): void => {
       const button = Array.from(document.querySelectorAll('.hub-nav button')).find(node => (node.textContent || '').indexOf(key) >= 0)
       if (!button) throw new Error(`hub nav item is missing: ${key}`)
@@ -701,11 +701,11 @@ describe('marketing panel', () => {
     // 工具类视图不适用平台筛选：芯片隐藏，避免无效按钮。
     nav('链接下载')
     await flush()
-    expect(Array.from(document.querySelectorAll('.pill')).some(node => (node.textContent || '').indexOf('全平台 · 11') >= 0)).toBe(false)
+    expect(Array.from(document.querySelectorAll('.pill')).some(node => (node.textContent || '').indexOf('全平台 · 20') >= 0)).toBe(false)
     // 顶部平台芯片只在「指挥概览」显示；账号矩阵先引导用户新建矩阵组（演示数据里没有组）。
     nav('账号矩阵')
     await flush()
-    expect(Array.from(document.querySelectorAll('.pill')).some(node => (node.textContent || '').indexOf('全平台 · 11') >= 0)).toBe(false)
+    expect(Array.from(document.querySelectorAll('.pill')).some(node => (node.textContent || '').indexOf('全平台 · 20') >= 0)).toBe(false)
     expect(document.body.textContent).toContain('第 1 步：先新建矩阵组')
     expect(document.body.textContent).not.toContain('该视图正在建设中')
     // 对话式 AI 助手不再在矩阵页内单独实现：统一走宿主 DSH 的 AI Agent 右栏。

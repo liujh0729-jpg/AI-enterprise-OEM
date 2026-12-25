@@ -146,9 +146,9 @@ describe('media call execution', () => {
   it('routes awcoin traffic to the upstream gateway and labels the cost honestly', async () => {
     const { service, calls } = harness([success])
     const result = await service.call('media_search', 'wx', 'search', { platform: 'wx', keyword: '周报', type: 'account' }, 'awcoin', signal)
-    expect(calls[0]).toMatchObject({ baseUrl: 'https://app.aipdd.work/v1', path: '/media/wx/search', body: { keyword: '周报', type: 'account' }, keyRef: 'AIPDD_API_KEY' })
+    expect(calls[0]).toMatchObject({ baseUrl: 'https://api.aipdd.work/v1', path: '/media/wx/search', body: { keyword: '周报', type: 'account' }, keyRef: 'AIPDD_API_KEY' })
     expect(result.cost_note).toBe('本次由上游按次扣费（通道：AIPDD 直连，平台不经手）；续页会再计一次')
-    expect(result.endpoint).toBe('https://app.aipdd.work/v1/media/wx/search')
+    expect(result.endpoint).toBe('https://api.aipdd.work/v1/media/wx/search')
   })
 
   it('says an empty result still bills once', async () => {

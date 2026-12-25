@@ -15,6 +15,8 @@ import type { TextSelection } from '../types.ts'
 export const DRAFT_TITLE_LIMITS: Record<string, number> = {
   douyin: 30, xhs: 20, rednote: 20, kuaishou: 20, channels: 16, tiktok: 20,
   bilibili: 80, instagram: 2200, twitter: 280, facebook: 5000, youtube: 100,
+  toutiao: 30, wechat_mp: 64, zhihu: 100, baijiahao: 30, sohu: 30, netease: 30,
+  baidu_baike: 100, wechat_channels: 16, xiaohongshu: 20,
 }
 
 const DEFAULT_PAGE_SIZE = 20

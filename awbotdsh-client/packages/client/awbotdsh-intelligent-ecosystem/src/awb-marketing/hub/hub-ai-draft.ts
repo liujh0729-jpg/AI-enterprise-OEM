@@ -23,6 +23,15 @@ export const PLATFORM_LIMITS: Readonly<Record<string, { label: string; title: nu
   twitter: { label: 'X', title: 100, desc: 280 },
   facebook: { label: 'Facebook', title: 100, desc: 5000 },
   youtube: { label: 'YouTube', title: 100, desc: 5000 },
+  toutiao: { label: '今日头条', title: 30, desc: 5000 },
+  wechat_mp: { label: '微信公众号', title: 64, desc: 20000 },
+  zhihu: { label: '知乎', title: 100, desc: 5000 },
+  baijiahao: { label: '百家号', title: 30, desc: 5000 },
+  sohu: { label: '搜狐号', title: 30, desc: 5000 },
+  netease: { label: '网易号', title: 30, desc: 5000 },
+  baidu_baike: { label: '百度百科', title: 100, desc: 5000 },
+  wechat_channels: { label: '微信视频号', title: 16, desc: 1000 },
+  xiaohongshu: { label: '小红书', title: 20, desc: 1000 },
 }
 
 export interface DraftPlan {

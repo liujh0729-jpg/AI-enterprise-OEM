@@ -1,12 +1,10 @@
 // @vitest-environment jsdom
 import { execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 const nodeRequire = createRequire(import.meta.url)
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 /**
  * 知识库面板交互回归：
@@ -79,29 +77,21 @@ async function flush (): Promise<void> {
   for (let index = 0; index < 30; index += 1) await new Promise(resolveFn => setTimeout(resolveFn, 0))
 }
 
-let bundleDir = ''
 let panelCode = ''
 
 // jsdom 环境的 TextEncoder 与 Node 不是同一 realm，esbuild 无法在 jsdom 测试进程内初始化；
-// 因此在子 Node 进程里先打包面板脚本，再在 jsdom 里用 window.eval 执行真实源码。
+// 因此在子 Node 进程里先打包面板脚本（输出到 stdout，不落盘），再在 jsdom 里用 window.eval 执行真实源码。
 beforeAll(() => {
   // 包目录：vitest 的 cwd 是仓库根，esbuild 安装在插件包自身的 node_modules 下。
   const packageDir = resolve(process.cwd(), 'packages/client/awbotdsh-intelligent-ecosystem')
-  bundleDir = mkdtempSync(join(tmpdir(), 'kb-panel-bundle-'))
-  const outfile = join(bundleDir, 'panel.js')
   const script = `import { build } from ${JSON.stringify(pathToFileURL(nodeRequire.resolve('esbuild', { paths: [packageDir] })).href)};
-await build({
+const result = await build({
   entryPoints: [${JSON.stringify(join(packageDir, 'src/knowledge/panel/panel.ts'))}],
-  outfile: ${JSON.stringify(outfile)},
-  bundle: true, format: 'iife', target: 'es2022', platform: 'browser', logLevel: 'silent',
-});`
-  execFileSync(process.execPath, ['--input-type=module', '-e', script], { stdio: 'inherit', cwd: packageDir })
-  panelCode = readFileSync(outfile, 'utf8')
+  bundle: true, write: false, format: 'iife', target: 'es2022', platform: 'browser', logLevel: 'silent',
+});
+process.stdout.write(result.outputFiles[0].text);`
+  panelCode = execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd: packageDir, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
 }, 60_000)
-
-afterAll(() => {
-  if (bundleDir) rmSync(bundleDir, { recursive: true, force: true })
-})
 
 async function loadPanel (): Promise<void> {
   const dialog = document.querySelector<HTMLDialogElement>('#modal')

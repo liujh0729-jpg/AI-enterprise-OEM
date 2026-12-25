@@ -4742,7 +4742,6 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
     function codeApiTestPanel (project) {
       var tests = D.apiTests
       var active = tests || []
-      var runs = D.apiTestRuns || []
       return h('div', { class: 'code-stack code-apitest' },
         h('div', { class: 'panel code-output-card' },
           h('div', { class: 'code-task-head' },

@@ -47,7 +47,7 @@ function harness(modelConfig: Record<string, unknown>, options: { aipddKey?: str
   const settings: Harness['settings'] = {
     providers: options.aipddRow === false
       ? {}
-      : { aipdd: { displayName: 'AIPDD（AIworkin）', apiKeyEnv: 'AIPDD_API_KEY', baseURL: 'https://app.aipdd.work/v1', models: [{ id: 'aipdd-chat' }] } },
+      : { aipdd: { displayName: 'AIPDD（AIworkin）', apiKeyEnv: 'AIPDD_API_KEY', baseURL: 'https://api.aipdd.work/v1', models: [{ id: 'aipdd-chat' }] } },
     ns: { platformComputeOnly: false, modelDefaults: {} },
   }
   const mutations: Harness['mutations'] = []
@@ -127,9 +127,9 @@ describe('platformComputeOnly parsing', () => {
 
 describe('platformComputeOnly gating', () => {
   it('开启时不注册 AIPDD 行，且保留用户已存的 AIPDD 凭据', async () => {
-    await writeGrant({ channelId: 0, baseUrl: 'https://app.aipdd.work/v1', apiKey: 'sk-grant', model: 'aipdd-chat' })
+    await writeGrant({ channelId: 0, baseUrl: 'https://api.aipdd.work/v1', apiKey: 'sk-grant', model: 'aipdd-chat' })
     const { sync, settings, credentials } = harness({
-      channels: [{ key: 'aipdd', name: 'AIPDD', baseUrl: 'https://app.aipdd.work/v1', apiKey: 'sk-channel', protocol: 'openai', models: ['aipdd-chat'] }],
+      channels: [{ key: 'aipdd', name: 'AIPDD', baseUrl: 'https://api.aipdd.work/v1', apiKey: 'sk-channel', protocol: 'openai', models: ['aipdd-chat'] }],
       platformComputeOnly: true,
     }, { aipddKey: 'sk-user-kept' })
     const status = await sync.sync(true)
@@ -140,7 +140,7 @@ describe('platformComputeOnly gating', () => {
 
   it('关闭时恢复原有 AIPDD 行注册', async () => {
     const { sync, settings } = harness({
-      channels: [{ key: 'aipdd', name: 'AIPDD', baseUrl: 'https://app.aipdd.work/v1', apiKey: 'sk-channel', protocol: 'openai', models: ['aipdd-chat'] }],
+      channels: [{ key: 'aipdd', name: 'AIPDD', baseUrl: 'https://api.aipdd.work/v1', apiKey: 'sk-channel', protocol: 'openai', models: ['aipdd-chat'] }],
       platformComputeOnly: false,
     })
     const status = await sync.sync(true)

@@ -46,7 +46,7 @@ globalThis.fetch = (async (input: RequestInfo | URL) => {
     return new Response(JSON.stringify({
       ok: true,
       modelGrant: withAipdd || aipddGrantOnly
-        ? { channelId: 0, baseUrl: 'https://app.aipdd.work/v1', protocol: 'openai', apiKey: 'sk-channel-aipdd', model: 'aipdd-chat', source: 'platform' }
+        ? { channelId: 0, baseUrl: 'https://api.aipdd.work/v1', protocol: 'openai', apiKey: 'sk-channel-aipdd', model: 'aipdd-chat', source: 'platform' }
         : null,
     }), { status: 200, headers: { 'content-type': 'application/json' } })
   }
@@ -55,7 +55,7 @@ globalThis.fetch = (async (input: RequestInfo | URL) => {
       ok: true,
       channels: [
         ...withAipdd
-          ? [{ key: 'aipdd', name: 'AIPDD', baseUrl: 'https://app.aipdd.work/v1', apiKey: 'sk-channel-aipdd', protocol: 'openai', models: ['aipdd-chat'] }]
+          ? [{ key: 'aipdd', name: 'AIPDD', baseUrl: 'https://api.aipdd.work/v1', apiKey: 'sk-channel-aipdd', protocol: 'openai', models: ['aipdd-chat'] }]
           : [],
         { key: 'doubao', name: '豆包', baseUrl: 'https://ark.test/v1', apiKey: 'sk-test', protocol: 'openai', models: ['doubao-pro'] },
       ],

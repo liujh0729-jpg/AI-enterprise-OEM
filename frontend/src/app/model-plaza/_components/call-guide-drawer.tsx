@@ -978,7 +978,8 @@ export function CallGuideDrawer({
               外部客户端配置：在 Qoder / Codex 里填
               <b> Base URL </b>、<b>API Key</b> 与 <b>Model ID</b>（就是上面的
               Model ID），计费与站内试用同一套规则；只认 Responses 协议的客户端可直接指向
-              <b> /v1/responses</b>。
+              <b> /v1/responses</b>，Anthropic Messages 协议的客户端可指向
+              <b> /v1/messages</b>。
             </div>
             <HelpTopicButton topic="in-external-clients" label="在 Qoder / Codex 里怎么配" />
           </div>

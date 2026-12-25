@@ -80,6 +80,7 @@ function boot(options?: { standalone?: boolean }): {
     setInterval: () => 0,
     clearInterval: () => {},
     console,
+    URLSearchParams,
   }
   const scripts = [
     'locales.js', 'core.js', 'canvas.js', 'config.js', 'jianying.js', 'app.js',
@@ -197,7 +198,7 @@ describe('剪映风格草稿管理首页', () => {
     expect(body).not.toContain('data-tab="create"')
   })
 
-  it('侧栏只保留草稿箱、模板与活动 banner，不再有登录账户、我的云空间、热门活动', () => {
+  it('侧栏只保留草稿箱与模板，不再有登录账户、我的云空间、热门活动和底部活动 banner', () => {
     booted.dp.render()
     const body = html()
     const navLabels = [...document.querySelectorAll('.jy-nav .jy-nav-item .jy-nav-label')].map(node => node.textContent)
@@ -207,15 +208,14 @@ describe('剪映风格草稿管理首页', () => {
     expect(body).not.toContain('data-nav="cloud"')
     expect(body).not.toContain('data-nav="hot"')
     expect(document.querySelectorAll('.jy-account')).toHaveLength(0)
-    // 底部活动 banner 不在需要移除的红色框范围内，保留
-    const banner = document.querySelector('.jy-sidebar .jy-banner')
-    expect(banner).not.toBeNull()
-    expect(banner?.textContent).toContain('寻找灵感大神')
-    expect(banner?.textContent).toContain('分享创意视频，领现金激励')
+    // 底部活动 banner（「寻找灵感大神」）已移除，不再渲染，也不再保留对应样式钩子
+    expect(document.querySelector('.jy-sidebar .jy-banner')).toBeNull()
+    expect(body).not.toContain('寻找灵感大神')
+    expect(body).not.toContain('分享创意视频，领现金激励')
     expect(document.querySelectorAll('.jy-back-home')).toHaveLength(0)
   })
 
-  it('顶栏只保留返回创作首页与剪映自动化设置，不再有教程、反馈、窗口按钮；返回按钮回到创作首页', () => {
+  it('顶栏包含返回创作首页、AI Agent 与剪映自动化设置，不再有教程、反馈、窗口按钮；返回按钮回到创作首页', () => {
     booted.dp.render()
     click('[data-jy="nav"][data-nav="templates"]')
     const body = html()
@@ -412,6 +412,63 @@ describe('剪映风格草稿管理首页', () => {
     expect(pendingBeforeMount).toEqual({ type: 'new' })
     expect(html()).toContain('class="jy-ed-root"')
     expect(html()).toContain('id="sc-view-root"')
+  })
+
+  it('草稿箱顶栏有 AI Agent 按钮，点击按 ai-surface 协议请求宿主打开右侧三栏', () => {
+    booted.dp.render()
+    const button = document.querySelector('.jy-topbar [data-jy="ai-agent"]')
+    expect(button).not.toBeNull()
+    expect(button?.textContent).toContain('AI Agent')
+    const before = booted.posted.length
+    click('.jy-topbar [data-jy="ai-agent"]')
+    const messages = booted.posted.slice(before).map(item => (item as { data: Record<string, unknown> }).data)
+    expect(messages).toContainEqual({ type: 'awbotdsh-ai-surface:open', kind: 'media-aipddcut', title: 'AI 剪映自动化' })
+  })
+
+  it('模板、预设、剪映自动化设置与创建模板页都有同一个 AI Agent 按钮，点击都能请求打开三栏', () => {
+    booted.dp.render()
+    const pages: Array<[string, () => void]> = [
+      ['模板库', () => { click('[data-jy="nav"][data-nav="templates"]') }],
+      ['预设库', () => { click('[data-jy="nav"][data-nav="presets"]') }],
+      ['创建模板表单', () => { click('[data-jy="nav"][data-nav="templates"]'); click('[data-act="vc-template-create"]') }],
+      ['剪映自动化设置', () => { click('[data-jy="settings"]') }],
+    ]
+    for (const [name, open] of pages) {
+      open()
+      const button = document.querySelector('.jy-topbar [data-jy="ai-agent"]')
+      expect(button, name).not.toBeNull()
+      expect(button?.textContent, name).toContain('AI Agent')
+      const before = booted.posted.length
+      button!.dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
+      const messages = booted.posted.slice(before).map(item => (item as { data: Record<string, unknown> }).data)
+      expect(messages, name).toContainEqual({ type: 'awbotdsh-ai-surface:open', kind: 'media-aipddcut', title: 'AI 剪映自动化' })
+    }
+  })
+
+  it('独立浏览器打开（window.parent === window）点击 AI Agent 给出提示而不是抛错', () => {
+    const standalone = boot({ standalone: true })
+    seed(standalone.dp)
+    standalone.dp.render()
+    const before = standalone.posted.length
+    expect(() => { click('.jy-topbar [data-jy="ai-agent"]') }).not.toThrow()
+    expect(standalone.posted.length).toBe(before)
+    const message = standalone.dp.state.message as { key?: string } | undefined
+    expect(message?.key).toBe('jy.aiNeedHost')
+    expect(html()).toContain('当前不在客户端内')
+  })
+
+  it('在 AI Agent 右栏（?aiSurface=side）打开时按钮保持显示并标记为当前状态', () => {
+    window.history.replaceState({}, '', '/?aiSurface=side')
+    try {
+      booted.dp.render()
+      const button = document.querySelector('.jy-topbar [data-jy="ai-agent"]')
+      expect(button).not.toBeNull()
+      expect(button?.getAttribute('aria-pressed')).toBe('true')
+      expect(button?.classList.contains('is-on')).toBe(true)
+      expect(button?.getAttribute('title')).toBe('这一页已由右侧的 AI Agent 处理；点按钮可切回')
+    } finally {
+      window.history.replaceState({}, '', '/')
+    }
   })
 
 })

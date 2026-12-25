@@ -1211,7 +1211,7 @@
       '<button type="button" class="jy-ed-topbtn jy-ed-backhome" data-act="editor:backHome" title="' + esc(t('backToCreationHome')) + '" aria-label="' + esc(t('backToCreationHome')) + '">' + (ICON.backHome || '') + '<span>' + esc(t('backToCreationHome')) + '</span></button>' +
       '<button type="button" class="jy-ed-topbtn" data-act="editor:openSettings" title="' + esc(t('openSettings')) + '">' + (ICON.settings || '') + '</button>' +
       '<span class="jy-ed-topsep"></span>' +
-      '<button type="button" class="jy-ed-topbtn jy-ed-ai" data-act="editor:openAiAgent" title="' + esc(t('openAiAgent')) + '" aria-label="' + esc(t('openAiAgent')) + '">' + (ICON.agent || '') + '</button>' +
+      '<button type="button" class="jy-ed-topbtn jy-ed-ai" data-act="editor:openAiAgent" title="' + esc(t('openAiAgent')) + '" aria-label="' + esc(t('openAiAgent')) + '">' + (ICON.agent || '') + '<span>' + esc(t('openAiAgent')) + '</span></button>' +
       '<span class="jy-ed-topsep"></span>' +
       '<button type="button" class="jy-ed-export" data-act="editor:openExport" title="' + esc(t('toolSave')) + '">' + (ICON.export || '') + '<span>' + esc(t('exportButton')) + '</span></button>' +
       '<span class="jy-ed-topsep"></span>' +

@@ -21,7 +21,7 @@ interface SettingsRequest {
 const json = (body: unknown): Response => new Response(JSON.stringify(body), { status: 200 })
 
 const CHANNELS = [
-  { channel: 'awcoin', label: 'AIPDD 直连', available: true, reason: '', baseUrl: 'https://app.aipdd.work/v1', keyConfigured: true, masked: 'sk-****1234', credentialRef: 'AIPDD_API_KEY', balance: 88, balanceSource: '/user/info' },
+  { channel: 'awcoin', label: 'AIPDD 直连', available: true, reason: '', baseUrl: 'https://api.aipdd.work/v1', keyConfigured: true, masked: 'sk-****1234', credentialRef: 'AIPDD_API_KEY', balance: 88, balanceSource: '/user/info' },
   { channel: 'points', label: '平台积分', available: false, reason: '还没有配对平台账号', baseUrl: '', keyConfigured: false, masked: '', credentialRef: 'AWBOTDSH_API_PLAZA_KEY', balance: null, balanceSource: 'unpaired' },
 ]
 

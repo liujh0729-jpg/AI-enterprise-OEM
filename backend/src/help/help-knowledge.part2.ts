@@ -197,15 +197,15 @@ export const HELP_CHAPTERS_PART_TWO: HelpChapterContent[] = [
 - **调用方式**：点卡片打开抽屉，按模型支持的能力切换端点，复制 cURL、Python、TypeScript、JavaScript 示例；同一抽屉里能看到支持的参数、速率限制与计费说明。
 - **在线试用**：支持对话的模型可直接在页面里试跑。扣费顺序是先用时长卡、再用积分：命中该模型且卡仍有额度时优先扣卡，卡全额覆盖时不产生积分流水；卡不够扣时才把差额按目录价折成积分扣掉。
 - **余额为 0 也能调用**：只要该模型还有可用时长卡，试用与对外 API 都不会被拒；既无卡又欠费时才会被拒绝，此时到「积分中心 → 兑换订单」兑换或购买日卡即可恢复。
-- **接入方式**：在「API Key 管理」签发 ek_ Key，把 baseURL 指向模型广场给出的地址即可，完全兼容 OpenAI SDK。AIPDD 官方的 OpenAI 兼容 Base URL 是 https://app.aipdd.work/v1（官方文档 https://app.aipdd.work/docs/）。
+- **接入方式**：在「API Key 管理」签发 ek_ Key，把 baseURL 指向模型广场给出的地址即可，完全兼容 OpenAI SDK。AIPDD 官方的 OpenAI 兼容 Base URL 是 https://api.aipdd.work/v1（官方文档 https://app.aipdd.work/docs/）。
 - **同步与异步结果**：媒体类接口（图片、视频、语音合成、录音转写）提交后，HTTP 200 表示已同步返回结果，可直接读取结果字段；HTTP 202 表示已受理为异步任务，响应体带任务 id，响应头 Location 给出查询地址、Retry-After 给出建议重试秒数，按该地址轮询到终态再取产物。所有响应头带 X-Request-ID（单次请求追踪）与 X-Task-ID（调用记录 ID，可用于调用日志核对）。
-- **各能力的查询地址**：图片生成 POST /v1/images/generations，异步按 Location 或 GET /v1/images/generations/{id} 查询；图片编辑 POST /v1/images/edits，查询 GET /v1/images/edits/{id}；视频 POST /v1/videos，查询 GET /v1/videos/{id}，列表 GET /v1/videos，取消 DELETE /v1/videos/{id}；语音合成同步 POST /v1/audio/speech，异步任务 POST /v1/audio/speech/jobs（必带 Idempotency-Key），查询 GET /v1/audio/speech/jobs/{id}；录音转写 POST /v1/audio/transcriptions 同步返回 text，funasr-c 异步返回 HTTP 202 {id, status:"queued"}，再查询 GET /v1/audio/transcriptions/{id}（状态 queued / running / checking / succeeded / failed / expired）。
+- **各能力的查询地址**：图片生成 POST /v1/images/generations，异步按 Location 或 GET /v1/images/generations/{id} 查询，取消 POST /v1/images/generations/{id}/cancel；图片编辑 POST /v1/images/edits，查询 GET /v1/images/edits/{id}，取消 POST /v1/images/edits/{id}/cancel；视频 POST /v1/videos，查询 GET /v1/videos/{id}，列表 GET /v1/videos，取消 DELETE /v1/videos/{id}；语音合成同步 POST /v1/audio/speech，异步任务 POST /v1/audio/speech/jobs（必带 Idempotency-Key），查询 GET /v1/audio/speech/jobs/{id}；录音转写 POST /v1/audio/transcriptions 同步返回 text，funasr-c 异步返回 HTTP 202 {id, status:"queued"}，再查询 GET /v1/audio/transcriptions/{id}（状态 queued / running / checking / succeeded / failed / expired）。
 - **图片生成的两种响应**：同步 200 返回 {model, created, data:[{url, size, asset_id, expires_at}]}；异步 202 返回 {id:"img_...", model, status: SUBMITTING|QUEUED|IN_PROGRESS|SUCCEEDED|FAILED|UNKNOWN, data:[{url?, asset_id?}], created, billing_unit, actual_quantity}。图片编辑 POST /v1/images/edits 支持 JSON（image / images URL）或 multipart 单张二进制 image。
 - **语音合成参数**：input 为 1～100 个 Unicode 字符，voice 必填，response_format 当前固定为 wav（单声道 24 kHz PCM16）；成功响应是 audio/wav 二进制音频流，不是 JSON。
 - **视频参数**：时长用官方字段 seconds（duration 是别名，两者只传其一）；可传顶层 resolution、ratio、size；Seedance 系列也可用 metadata.resolution / metadata.ratio / metadata.content；首帧用 input_reference 或 image，参考图数组用 images，Kling 系列用 first_frame / last_frame。创建响应是视频对象（id、object:"video"、model、status：queued / in_progress / completed / failed、created_at、completed_at、expires_at、progress、seconds、size、error、url，以及可选的 usage、last_frame_url、draft、upgrade_expires_at）；轮询到 status 为 completed 后再读 url。下载成片时不要携带 Authorization。
 - **类型化决策（SystemOne）**：POST /v1/systemone，请求体为 {model, state, questions}，响应为 {model, answers, usage:{input_tokens, output_tokens}}。
 - **模型清单**：GET /v1/models 返回 {object:"list", data:[{id, object, created, owned_by}]}；本站网关在上游字段之外补充 display_name、quota_type、billing_unit、discount_rate、endpoints、aipdd 元数据。
-- **官方端点与 OEM 扩展**：/v1/3d/generations 与 /v1/media/tasks 是本站 OEM 自定义扩展端点，官方 AIPDD 文档未定义；/v1/responses 也是本站网关适配层。官方文档里的 /v1/media/{平台}/… 是新媒体接口，与 /v1/media/tasks 不是同一个端点。
+- **官方端点与 OEM 扩展**：/v1/3d/generations 与 /v1/media/tasks 是本站 OEM 自定义扩展端点，官方 AIPDD 文档未定义；/v1/responses 与 /v1/messages 是本站网关适配层（分别对接 Responses 与 Anthropic Messages 协议，内部翻译成 /chat/completions）。官方文档里的 /v1/media/{平台}/… 是新媒体接口，与 /v1/media/tasks 不是同一个端点。
 - **本地 Chrome 互动任务用哪套模型**：RPA「本地 Chrome」的云端决策走「模型服务 → 模型设置」配置的默认文本模型（平台统一凭据上架的那批），每次决策按同一套口径（先时长卡、再积分）计费；**插件本身不携带任何模型凭据**，只在本地执行动作。`,
       },
       {
@@ -227,13 +227,13 @@ export const HELP_CHAPTERS_PART_TWO: HelpChapterContent[] = [
         ],
         content: `外部客户端只需要三个值，都能在「模型服务 → 模型广场」拿到：
 
-1. **Base URL**：模型广场「接入方式」或调用方式抽屉里的地址（形如 https://你的站点域名/v1；AIPDD 官方 OpenAI 兼容地址是 https://app.aipdd.work/v1，官方文档 https://app.aipdd.work/docs/），完全兼容 OpenAI SDK，直接填进客户端的 base_url / baseURL 配置项。
+1. **Base URL**：模型广场「接入方式」或调用方式抽屉里的地址（形如 https://你的站点域名/v1；AIPDD 官方 OpenAI 兼容地址是 https://api.aipdd.work/v1，官方文档 https://app.aipdd.work/docs/），完全兼容 OpenAI SDK，直接填进客户端的 base_url / baseURL 配置项。
 2. **API Key**：到「模型服务 → API Key 管理」生成 ek_ 开头的 Key，明文只在创建时展示一次，之后随时可在本人页面点「复制 API Key」。Key 上可单独设「积分额度」，超限即拒。
 3. **Model ID**：卡片或调用方式抽屉里复制的模型标识，就是客户端请求里的 model 参数。
 
-支持的调用路径：对话走 **/chat/completions**，向量走 **/embeddings**，类型化决策走 **/systemone**，图片（**/images/generations**、**/images/edits**）、视频（**/videos**）、语音（**/audio/speech**、**/audio/transcriptions**）按模型登记的端点走；同时提供 **/v1/responses** 适配层，Codex 一类只认 Responses 协议的客户端可直接把 Base URL 指过来，请求与响应由网关翻译成对话端点，计费与时长卡口径完全一致。
+支持的调用路径：对话走 **/chat/completions**，向量走 **/embeddings**，类型化决策走 **/systemone**，图片（**/images/generations**、**/images/edits**）、视频（**/videos**）、语音（**/audio/speech**、**/audio/transcriptions**）按模型登记的端点走；同时提供 **/v1/responses** 与 **/v1/messages** 适配层，Codex 一类只认 Responses 协议、Anthropic 一类只认 Messages 协议的客户端可直接把 Base URL 指过来，请求与响应由网关翻译成对话端点，计费与时长卡口径完全一致。
 
-**异步结果怎么拿**：媒体类接口提交后，HTTP 200 表示同步返回结果；HTTP 202 表示任务已受理，响应体带任务 id，响应头 Location 是查询地址、Retry-After 是建议重试秒数。按 Location 轮询到终态再取产物，例如图片 GET /v1/images/generations/{id}、图片编辑 GET /v1/images/edits/{id}、视频 GET /v1/videos/{id}、语音任务 GET /v1/audio/speech/jobs/{id}、异步转写 GET /v1/audio/transcriptions/{id}；视频列表 GET /v1/videos、取消排队中的视频 DELETE /v1/videos/{id}。响应头 X-Request-ID 与 X-Task-ID 可用于追踪与核对调用记录。
+**异步结果怎么拿**：媒体类接口提交后，HTTP 200 表示同步返回结果；HTTP 202 表示任务已受理，响应体带任务 id，响应头 Location 是查询地址、Retry-After 是建议重试秒数。按 Location 轮询到终态再取产物，例如图片 GET /v1/images/generations/{id}、图片编辑 GET /v1/images/edits/{id}、视频 GET /v1/videos/{id}、语音任务 GET /v1/audio/speech/jobs/{id}、异步转写 GET /v1/audio/transcriptions/{id}；取消图片任务 POST /v1/images/generations/{id}/cancel 与 POST /v1/images/edits/{id}/cancel，视频列表 GET /v1/videos、取消排队中的视频 DELETE /v1/videos/{id}。响应头 X-Request-ID 与 X-Task-ID 可用于追踪与核对调用记录。
 
 计费提醒：外部调用与站内试用同一套扣费顺序（先扣命中模型的时长卡，再扣积分），Key 上的「积分额度」只统计积分消费，卡扣掉的部分不占额度。凭证只填自己的 Key，不要把 Key 写进代码仓库、截图或日志。`,
       },
@@ -276,7 +276,7 @@ export const HELP_CHAPTERS_PART_TWO: HelpChapterContent[] = [
         keywords: ['模型', '大模型', '网关', '默认模型', 'AI'],
         content: `「模型服务 → 模型设置」统一管理处全站 AI 能力用的模型：
 
-- **AIPDD 渠道**：直接使用「API Key 管理」里绑定的 AIPDD sk- Key，Base URL 固定为官方地址 https://app.aipdd.work/v1（官方文档 https://app.aipdd.work/docs/），开箱即用。
+- **AIPDD 渠道**：直接使用「API Key 管理」里绑定的 AIPDD sk- Key，Base URL 固定为官方地址 https://api.aipdd.work/v1（官方文档 https://app.aipdd.work/docs/），开箱即用。
 - **自定义渠道**：接入其他 OpenAI 兼容网关与火山 AI MediaKit。
 - **默认值**：为文本、视觉理解、图片、视频、语音、音乐、向量嵌入、3D 模型每种类型选定默认模型，Agent 与内容创作工具都会遵循；其中「3D 模型」走本站 OEM 自定义扩展端点 /v1/3d/generations，官方 AIPDD 文档未定义该端点。`,
       },

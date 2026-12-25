@@ -47,7 +47,7 @@ vi.mock("@/lib/i18n/i18n", () => {
 });
 
 const aipddView = {
-  baseUrl: "https://app.aipdd.work/v1",
+  baseUrl: "https://api.aipdd.work/v1",
   configured: true,
   keyMasked: "sk-****1234",
   localChannelId: 0,
@@ -61,7 +61,7 @@ function settingsOf() {
         id: 0,
         provider: "aipdd" as const,
         name: "AIPDD",
-        baseUrl: "https://app.aipdd.work/v1",
+        baseUrl: "https://api.aipdd.work/v1",
         keyMasked: "sk-****1234",
         asrKeyMasked: "",
         preset: "aipdd",
@@ -94,7 +94,7 @@ describe("ModelSettingsPage 3D 模型槽位", () => {
     mocks.settings.mockResolvedValue(settingsOf());
     mocks.models.mockResolvedValue({
       channelId: 0,
-      baseUrl: "https://app.aipdd.work/v1",
+      baseUrl: "https://api.aipdd.work/v1",
       models: [
         { id: "seedream-4.0", kind: "image", vision: false, endpoints: [] },
         { id: "hy3d-2.1", kind: "threeD", vision: false, endpoints: [] },

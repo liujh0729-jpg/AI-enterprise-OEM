@@ -1207,7 +1207,7 @@
       geoModeTabs(),
       h('div', { class: 'tabs' }, [
         ['dashboard', t('geo.dashboard')], ['report', t('geo.report')], ['questions', t('geo.questions')],
-        ['knowledge', t('geo.knowledge')], ['brief', t('geo.landingBrief')], ['tasks', t('geo.tasks')], ['monitor', t('geo.monitor')],
+        ['brief', t('geo.landingBrief')], ['tasks', t('geo.tasks')], ['monitor', t('geo.monitor')],
         ['batches', t('geo.batches')], ['topics', t('geo.topics')], ['press', t('geo.press')]
       ].map(function (item) {
         return h('button', {
@@ -1230,7 +1230,6 @@
     if (S.geoView === 'dashboard') return dashboardView()
     if (S.geoView === 'report') return reportView()
     if (S.geoView === 'questions') return questionsView()
-    if (S.geoView === 'knowledge') return knowledgeView()
     if (S.geoView === 'tasks') return tasksView()
     if (S.geoView === 'monitor') return monitorView()
     if (S.geoView === 'batches') return batchesView()
@@ -1493,49 +1492,6 @@
     } catch (error) { reportError(t('common.error'), error) }
   }
 
-  function fileToAttachment (file) {
-    return new Promise(function (resolve) {
-      var reader = new FileReader()
-      reader.onload = function () {
-        var data = String(reader.result || '')
-        var comma = data.indexOf(',')
-        resolve({
-          name: file.name || 'file',
-          mime: file.type || 'application/octet-stream',
-          size: file.size || 0,
-          base64: comma >= 0 ? data.slice(comma + 1) : data
-        })
-      }
-      reader.onerror = function () { resolve(null) }
-      reader.readAsDataURL(file)
-    })
-  }
-
-  function attachmentField (name, label, existing, accept, multiple) {
-    var list = (existing || []).slice()
-    var input = h('input', { type: 'file', accept: accept || '', multiple: Boolean(multiple) })
-    var summary = h('div', { class: 'muted', style: 'margin-top:4px' }, list.length ? t('geo.attachmentsCount', { count: list.length }) : t('geo.noAttachments'))
-    input.addEventListener('change', function () {
-      var files = Array.prototype.slice.call(input.files || [])
-      Promise.all(files.map(fileToAttachment)).then(function (items) {
-        items.forEach(function (item) { if (item) list.push(item) })
-        summary.textContent = t('geo.attachmentsCount', { count: list.length })
-      })
-    })
-    return {
-      name: name,
-      label: label,
-      type: 'custom',
-      full: true,
-      render: function () {
-        return h('div', null,
-          list.length ? h('div', { class: 'muted', style: 'margin-bottom:4px' }, list.map(function (item) { return item.name }).join(' / ')) : null,
-          input, summary)
-      },
-      getter: function () { return list.slice() }
-    }
-  }
-
   function openQuickCheckForm () {
     openForm({
       title: t('geo.quickCheck'),
@@ -1605,171 +1561,42 @@
     )
   }
 
-  function knowledgeView () {
-    var data = S.projectData || {}
-    var enterprise = data.enterpriseKbs || []
-    var products = data.productKbs || []
-    var round1 = function (value) { return value === undefined || value === null ? '—' : (Number(value) * 100).toFixed(1) + '%' }
-    void round1
-    return h('div', null,
-      h('div', { class: 'toolbar' },
-        h('h3', { style: 'margin:0' }, t('geo.enterpriseKb')),
-        h('div', { class: 'spacer' }),
-        h('button', { class: 'btn primary', onclick: function () { openEnterpriseKbForm(null) } }, '＋ ' + t('geo.addEnterpriseKb'))
-      ),
-      enterprise.length ? table([
-        { title: t('geo.kbName'), key: 'name', class: 'cell-strong' },
-        { title: t('geo.kbLegalName'), key: 'legalName' },
-        { title: t('geo.kbPhones'), key: 'phones' },
-        { title: t('geo.kbWebsite'), key: 'website' },
-        { title: t('geo.kbProject'), render: function (row) { return row.knowledgeProject ? badge(row.knowledgeProject, 'sky') : h('span', { class: 'muted' }, t('geo.kbProjectUnbound')) } },
-        { title: t('geo.attachments'), render: function (row) { return String((row.attachments || []).length) } },
-        {
-          title: t('common.actions'),
-          render: function (row) {
-            return h('div', { class: 'toolbar', style: 'margin:0' },
-              h('button', { class: 'btn small', onclick: function () { openEnterpriseKbForm(row) } }, t('common.edit')),
-              h('button', { class: 'btn small danger', onclick: async function () {
-                if (!(await confirmDialog(t('confirm.deleteTitle'), t('geo.deleteKbConfirm', { name: row.name })))) return
-                try { await api('enterprise-kb/delete', { id: row.id }); await loadProject(); toast(t('common.deleted'), 'ok'); render() } catch (error) { reportError(t('common.error'), error) }
-              } }, t('common.delete')))
-          }
-        }
-      ], enterprise) : h('div', { class: 'notice' }, t('geo.noEnterpriseKb')),
-      h('div', { class: 'toolbar', style: 'margin-top:20px' },
-        h('h3', { style: 'margin:0' }, t('geo.productKb')),
-        h('div', { class: 'spacer' }),
-        h('button', { class: 'btn primary', onclick: function () { openProductKbForm(null) } }, '＋ ' + t('geo.addProductKb'))
-      ),
-      products.length ? table([
-        { title: t('geo.productName'), key: 'name', class: 'cell-strong' },
-        { title: t('geo.productSpec'), key: 'spec' },
-        { title: t('geo.productCategory'), key: 'category' },
-        { title: t('geo.productOrigin'), key: 'origin' },
-        { title: t('geo.productPositioning'), key: 'positioning' },
-        { title: t('geo.kbProject'), render: function (row) { return row.knowledgeProject ? badge(row.knowledgeProject, 'sky') : h('span', { class: 'muted' }, t('geo.kbProjectUnbound')) } },
-        { title: t('geo.images'), render: function (row) { return String((row.images || []).length) } },
-        {
-          title: t('common.actions'),
-          render: function (row) {
-            return h('div', { class: 'toolbar', style: 'margin:0' },
-              h('button', { class: 'btn small', onclick: function () { openProductKbForm(row) } }, t('common.edit')),
-              h('button', { class: 'btn small danger', onclick: async function () {
-                if (!(await confirmDialog(t('confirm.deleteTitle'), t('geo.deleteKbConfirm', { name: row.name })))) return
-                try { await api('product-kb/delete', { id: row.id }); await loadProject(); toast(t('common.deleted'), 'ok'); render() } catch (error) { reportError(t('common.error'), error) }
-              } }, t('common.delete')))
-          }
-        }
-      ], products) : h('div', { class: 'notice' }, t('geo.noProductKb'))
-    )
+  // GEO 渠道来源 key 对应到新媒体矩阵运营（hub）平台的别名；不在表里的来源（官网、媒体报道等）保持文本输入。
+  var HUB_SOURCE_PLATFORMS = {
+    douyin: ['douyin'],
+    xhs: ['xhs', 'xiaohongshu'],
+    xiaohongshu: ['xiaohongshu', 'xhs'],
+    rednote: ['rednote'],
+    kuaishou: ['kuaishou'],
+    channels: ['channels', 'wechat_channels'],
+    wechat_channels: ['wechat_channels', 'channels'],
+    wechat_mp: ['wechat_mp'],
+    bilibili: ['bilibili'],
+    tiktok: ['tiktok'],
+    instagram: ['instagram'],
+    twitter: ['twitter'],
+    facebook: ['facebook'],
+    youtube: ['youtube'],
+    toutiao: ['toutiao'],
+    zhihu: ['zhihu'],
+    baijiahao: ['baijiahao'],
+    sohu: ['sohu'],
+    netease: ['netease'],
+    baidu_baike: ['baidu_baike']
   }
 
-  // 宿主「知识库」里用户自建的项目（分类）选项：不绑定 + 各项目（含条目数）。
-  function kbProjectOptions (current) {
-    var projects = (S.projectData && S.projectData.knowledgeProjects) || []
-    var options = [{ value: '', label: t('geo.kbProjectNone') }].concat(projects.map(function (item) {
-      return { value: item.name, label: item.name + '（' + item.count + '）' }
-    }))
-    if (current && !projects.some(function (item) { return item.name === current })) {
-      options.push({ value: current, label: current })
-    }
-    return options
+  /** 取新媒体矩阵运营里对应平台的账号（只读快照；不存在时返回空数组）。 */
+  function hubAccountsFor (hubPlatforms) {
+    var accounts = (S.projectData && S.projectData.hubAccounts) || []
+    if (!hubPlatforms || !hubPlatforms.length) return []
+    return accounts.filter(function (item) { return item && hubPlatforms.indexOf(item.platform) >= 0 })
   }
 
-  function kbProjectField (value) {
-    return {
-      name: 'knowledgeProject',
-      label: t('geo.kbProject'),
-      type: 'select',
-      value: value.knowledgeProject || '',
-      options: kbProjectOptions(value.knowledgeProject || ''),
-      hint: t('geo.kbProjectHint')
-    }
-  }
-
-  function openEnterpriseKbForm (row) {
-    var value = row || {}
-    var hasProjects = ((S.projectData && S.projectData.knowledgeProjects) || []).length > 0
-    openForm({
-      title: row ? t('common.edit') + ' · ' + row.name : t('geo.addEnterpriseKb'),
-      submitText: t('common.save'),
-      notice: hasProjects ? t('geo.kbProjectHint') : t('geo.kbProjectMissing'),
-      fields: [
-        { name: 'name', label: t('geo.kbName') + ' *', value: value.name || '', required: true },
-        kbProjectField(value),
-        !hasProjects
-          ? { name: 'kbProjectGo', label: '', type: 'custom', full: true,
-            render: function () {
-              return h('div', { class: 'toolbar', style: 'margin:0' },
-                h('button', { class: 'btn small', type: 'button', onclick: function () { window.open('/kb', '_blank') } }, t('geo.kbProjectGo')))
-            },
-            getter: function () { return null } }
-          : null,
-        { name: 'legalName', label: t('geo.kbLegalName'), value: value.legalName || '' },
-        { name: 'brandName', label: t('geo.kbBrandName'), value: value.brandName || '' },
-        { name: 'brandShortName', label: t('geo.kbBrandShortName'), value: value.brandShortName || '' },
-        { name: 'address', label: t('geo.kbAddress'), value: value.address || '' },
-        { name: 'phones', label: t('geo.kbPhones'), value: value.phones || '' },
-        { name: 'website', label: t('geo.kbWebsite'), value: value.website || '' },
-        { name: 'icpSubject', label: t('geo.kbIcp'), value: value.icpSubject || '' },
-        { name: 'profile', label: t('geo.kbProfile'), type: 'textarea', value: value.profile || '', full: true },
-        { name: 'endorsements', label: t('geo.kbEndorsements'), type: 'textarea', value: value.endorsements || '', full: true },
-        { name: 'promoImages', label: t('geo.kbPromoImages'), type: 'textarea', value: value.promoImages || '', full: true },
-        { name: 'trustMaterials', label: t('geo.kbTrustMaterials'), type: 'textarea', value: value.trustMaterials || '', full: true },
-        attachmentField('attachments', t('geo.kbAttachments'), value.attachments || [], '.doc,.docx,.pdf,.xls,.xlsx,image/*', true)
-      ],
-      onSubmit: async function (values) {
-        await api('enterprise-kb/save', Object.assign({ projectId: S.projectId, id: row ? row.id : 0 }, values))
-        await loadProject()
-        toast(t('common.saved'), 'ok')
-        render()
-      }
-    })
-  }
-
-  function openProductKbForm (row) {
-    var value = row || {}
-    var hasProjects = ((S.projectData && S.projectData.knowledgeProjects) || []).length > 0
-    openForm({
-      title: row ? t('common.edit') + ' · ' + row.name : t('geo.addProductKb'),
-      submitText: t('common.save'),
-      notice: hasProjects ? t('geo.kbProjectHint') : t('geo.kbProjectMissing'),
-      fields: [
-        { name: 'name', label: t('geo.productName') + ' *', value: value.name || '', required: true },
-        kbProjectField(value),
-        !hasProjects
-          ? { name: 'kbProjectGo', label: '', type: 'custom', full: true,
-            render: function () {
-              return h('div', { class: 'toolbar', style: 'margin:0' },
-                h('button', { class: 'btn small', type: 'button', onclick: function () { window.open('/kb', '_blank') } }, t('geo.kbProjectGo')))
-            },
-            getter: function () { return null } }
-          : null,
-        { name: 'spec', label: t('geo.productSpec'), value: value.spec || '' },
-        { name: 'category', label: t('geo.productCategory'), value: value.category || '' },
-        { name: 'origin', label: t('geo.productOrigin'), value: value.origin || '' },
-        { name: 'year', label: t('geo.productYear'), value: value.year || '' },
-        { name: 'harvestSeason', label: t('geo.productHarvest'), value: value.harvestSeason || '' },
-        { name: 'grade', label: t('geo.productGrade'), value: value.grade || '' },
-        { name: 'treeType', label: t('geo.productTree'), value: value.treeType || '' },
-        { name: 'process', label: t('geo.productProcess'), type: 'textarea', value: value.process || '', full: true },
-        { name: 'flavor', label: t('geo.productFlavor'), type: 'textarea', value: value.flavor || '', full: true },
-        { name: 'brewing', label: t('geo.productBrewing'), value: value.brewing || '', full: true },
-        { name: 'storage', label: t('geo.productStorage'), value: value.storage || '', full: true },
-        { name: 'positioning', label: t('geo.productPositioning'), value: value.positioning || '' },
-        { name: 'sellingPoints', label: t('geo.productSellingPoints'), type: 'textarea', value: value.sellingPoints || '', full: true },
-        { name: 'priceRange', label: t('geo.productPrice'), value: value.priceRange || '' },
-        { name: 'services', label: t('geo.productServices'), type: 'textarea', value: value.services || '', full: true },
-        { name: 'other', label: t('geo.productOther'), type: 'textarea', value: value.other || '', full: true },
-        attachmentField('images', t('geo.productImages'), value.images || [], 'image/*', true)
-      ],
-      onSubmit: async function (values) {
-        await api('product-kb/save', Object.assign({ projectId: S.projectId, id: row ? row.id : 0 }, values))
-        await loadProject()
-        toast(t('common.saved'), 'ok')
-        render()
-      }
-    })
+  /** 按 GEO 来源 key 取可选的 hub 账号；该来源没有对应的矩阵平台时返回 null（用普通文本框）。 */
+  function hubAccountsForSource (sourceKey) {
+    var hubPlatforms = HUB_SOURCE_PLATFORMS[sourceKey]
+    if (!hubPlatforms) return null
+    return hubAccountsFor(hubPlatforms)
   }
 
   function taskChannelField (existing) {
@@ -1790,11 +1617,37 @@
       var sourceNodes = platform.sources.map(function (source) {
         var box = h('input', { type: 'checkbox', checked: picked[platform.platform][source.key].checked })
         box.addEventListener('change', function () { picked[platform.platform][source.key].checked = box.checked })
-        var acc = h('input', { type: 'text', value: picked[platform.platform][source.key].account, placeholder: t('geo.channelAccount') })
-        acc.addEventListener('input', function () { picked[platform.platform][source.key].account = acc.value })
+        var hubAccounts = hubAccountsForSource(source.key)
+        var current = String(picked[platform.platform][source.key].account || '')
+        var acc
+        if (hubAccounts === null) {
+          // 官网 / 媒体 / 行业平台等：没有对应的矩阵账号，保留自由输入。
+          acc = h('input', { type: 'text', value: current, placeholder: t('geo.channelAccount') })
+          acc.addEventListener('input', function () { picked[platform.platform][source.key].account = acc.value })
+        } else {
+          var selectOptions = [{ value: '', label: hubAccounts.length ? t('geo.channelAccountPick') : t('geo.channelAccountNone') }].concat(hubAccounts.map(function (item) {
+            var label = item.name + (item.handle ? ' · ' + item.handle : '')
+            return { value: String(item.name), label: label }
+          }))
+          if (current && !hubAccounts.some(function (item) { return String(item.name) === current })) {
+            selectOptions.push({ value: current, label: current })
+          }
+          acc = singleSelect(selectOptions, current, function (value) {
+            picked[platform.platform][source.key].account = value
+            // 选了账号即自动勾选该来源，避免「选了账号却没勾选」导致账号不保存。
+            if (value) { box.checked = true; picked[platform.platform][source.key].checked = true }
+          })
+          acc.setAttribute('aria-label', source.name + ' ' + t('geo.channelAccount'))
+        }
         var links = []
         if (source.registerUrl) links.push(h('a', { href: source.registerUrl, target: '_blank', rel: 'noreferrer' }, t('geo.channelRegister')))
         if (source.loginUrl) links.push(h('a', { href: source.loginUrl, target: '_blank', rel: 'noreferrer' }, t('geo.channelLogin')))
+        if (hubAccounts !== null && !hubAccounts.length) {
+          links.push(h('button', {
+            type: 'button', class: 'btn small',
+            onclick: function () { void openFeature('creator-hub').then(function () { popDetail(); setHubNav('accounts') }) }
+          }, t('geo.channelAccountGo')))
+        }
         if (source.needsSite) links.push(h('span', { class: 'muted' }, t('geo.channelSiteHint')))
         return h('div', { class: 'check', style: 'align-items:flex-start;flex-wrap:wrap;gap:6px;padding:4px 0' },
           h('label', { class: 'check' }, box, source.name),
@@ -1833,8 +1686,6 @@
   function tasksView () {
     var rows = (S.projectData && S.projectData.deliveryTasks) || []
     var questions = (S.projectData && S.projectData.questions) || []
-    var enterprise = (S.projectData && S.projectData.enterpriseKbs) || []
-    var products = (S.projectData && S.projectData.productKbs) || []
     return h('div', null,
       h('div', { class: 'toolbar' },
         h('button', { class: 'btn primary', onclick: function () { openTaskForm(null) } }, '＋ ' + t('geo.newTask')),
@@ -1854,12 +1705,19 @@
         {
           title: t('geo.taskKnowledge'),
           render: function (row) {
-            var e = enterprise.find(function (item) { return item.id === row.enterpriseKbId })
-            var p = products.find(function (item) { return item.id === row.productKbId })
-            return [e && e.name, p && p.name].filter(Boolean).join(' + ') || '—'
+            var names = [row.enterpriseKnowledgeProject, row.productKnowledgeProject].filter(Boolean)
+            return names.length ? names.join(' + ') : '—'
           }
         },
         { title: t('geo.taskAuto'), render: function (row) { return row.auto ? badge(row.cron === 'weekly' ? t('geo.autoWeekly') : t('geo.autoDaily'), 'sky') : badge(t('geo.autoOnce'), 'gray') } },
+        {
+          title: t('geo.taskAutomation'),
+          render: function (row) {
+            return row.scheduleId
+              ? h('span', { title: row.scheduleId }, badge(t('geo.taskScheduled'), 'green'))
+              : badge(t('geo.taskNotScheduled'), 'gray')
+          }
+        },
         { title: t('geo.taskMonitorShort'), render: function (row) { return String(row.runCount || 0) + ' · ' + pct(row.aiIndexRate || 0) } },
         {
           title: t('common.actions'),
@@ -1892,21 +1750,40 @@
     )
   }
 
-  function openTaskForm (row) {
+  /** 从当前任务表单 DOM 读出已填内容（新建蒸馏问题后重开表单时保留草稿）。 */
+  function readTaskFormDraft (formId) {
+    var readValue = function (name) {
+      var node = document.getElementById('field-' + String(name).replace(/[^A-Za-z0-9_-]/g, '_') + '-' + (formId || '0'))
+      if (!node) return undefined
+      if (node.type === 'checkbox') return node.checked
+      return node.value
+    }
+    var draft = {}
+    ;['name', 'questionId', 'enterpriseKnowledgeProject', 'productKnowledgeProject', 'auto', 'cron', 'status'].forEach(function (name) {
+      var value = readValue(name)
+      if (value !== undefined) draft[name] = value
+    })
+    // 多选平台：勾选框 id 为 field-platforms-<formId>-<index>，值取平台选项列表的同一索引。
+    var platformOptions = ((S.state && S.state.meta && S.state.meta.platforms) || []).map(String)
+    var platforms = []
+    platformOptions.forEach(function (platform, index) {
+      var box = document.getElementById('field-platforms-' + (formId || '0') + '-' + index)
+      if (box && box.checked) platforms.push(platform)
+    })
+    if (platforms.length) draft.platforms = platforms
+    return draft
+  }
+
+  function openTaskForm (row, draft) {
     var meta = S.state.meta || {}
     var data = S.projectData || {}
     var questions = (data.questions || []).filter(function (item) { return item.status === 'ACTIVE' || (row && item.id === row.questionId) })
-    var enterprise = data.enterpriseKbs || []
-    var products = data.productKbs || []
+    // 公共知识库（宿主「知识库 → 知识库」）里用户自建的项目：GEO 直接调用，不再另建企业 / 产品知识库。
     var knowledgeProjects = data.knowledgeProjects || []
-    var kbOptions = function (list) {
-      return list.map(function (item) {
-        var suffix = item.knowledgeProject ? ' · ' + t('geo.kbProjectBoundTag', { name: item.knowledgeProject }) : ''
-        return { value: item.id, label: item.name + suffix }
-      })
-    }
-    var value = row || {}
-    var kbHints = knowledgeProjects.length ? [t('geo.kbProjectSummaryHint')] : []
+    var projectOptions = knowledgeProjects.map(function (item) {
+      return { value: item.name, label: item.name + '（' + item.count + '）' }
+    })
+    var value = Object.assign({}, row || {}, draft || {})
     var noticeNode = function () {
       return {
         name: 'kbProjectNotice',
@@ -1922,19 +1799,45 @@
         getter: function () { return null }
       }
     }
+    // 蒸馏问题快捷新建：选不到合适的问题时，直接在这里输入并创建，创建后自动选中并保留表单其余内容。
+    var quickQuestionNode = function () {
+      var input = h('input', { type: 'text', placeholder: t('geo.quickQuestionPlaceholder'), 'aria-label': t('geo.quickQuestionPlaceholder') })
+      var button = h('button', { type: 'button', class: 'btn small' }, t('geo.quickQuestionCreate'))
+      button.addEventListener('click', async function () {
+        var text = String(input.value || '').trim()
+        if (!text) { toast(t('geo.quickQuestionEmpty'), 'error'); return }
+        button.disabled = true
+        try {
+          var detail = S.detail
+          var formId = detail && detail.formId
+          var draft = readTaskFormDraft(formId)
+          var created = await api('question/create', { projectId: S.projectId, text: text, type: '品类词', priority: 'P1' })
+          await loadProject()
+          draft.questionId = created && created.id ? created.id : draft.questionId
+          // 用新表单替换当前表单页，而不是压栈（返回时不会回到旧表单）。
+          if (S.detail && S.detail.parent !== undefined) S.detail = S.detail.parent
+          openTaskForm(row, draft)
+          toast(t('geo.quickQuestionCreated'), 'ok')
+        } catch (error) {
+          reportError(t('common.error'), error)
+        } finally {
+          button.disabled = false
+        }
+      })
+      return {
+        name: 'quickQuestion',
+        label: t('geo.quickQuestionLabel'),
+        type: 'custom',
+        full: true,
+        render: function () {
+          return h('div', { class: 'toolbar', style: 'margin:0;flex-wrap:wrap;gap:6px' }, input, button)
+        },
+        getter: function () { return null }
+      }
+    }
     // 字段按条件拼装：不能把 null 放进 fields（formFieldNodes 会读取 field.full 导致整页空白）。
     var fields = []
     if (knowledgeProjects.length === 0) fields.push(noticeNode())
-    if (enterprise.length === 0) {
-      fields.push({ name: 'enterpriseKbNotice', label: t('geo.enterpriseKb'), type: 'custom', full: true,
-        render: function () {
-          return h('div', { class: 'notice' },
-            h('div', { class: 'toolbar', style: 'margin:0' },
-              h('span', null, t('geo.noEnterpriseKbForTask')),
-              h('button', { class: 'btn small', type: 'button', onclick: function () { S.geoView = 'knowledge'; popDetail() } }, t('geo.goKbTab'))))
-        },
-        getter: function () { return null } })
-    }
     fields.push(
       { name: 'name', label: t('geo.taskName') + ' *', value: value.name || '', required: true, placeholder: t('geo.taskNamePlaceholder') },
       { name: 'platforms', label: t('geo.platforms') + ' *', type: 'multiselect', value: value.platforms || [], options: (meta.platforms || []).map(function (item) { return { value: item, label: item } }) },
@@ -1942,21 +1845,22 @@
       {
         name: 'questionId', label: t('geo.taskQuestion') + ' *', type: 'select', required: true,
         value: value.questionId || '',
-        options: questions.map(function (item) { return { value: item.id, label: item.type + '｜' + item.text } })
+        options: questions.length
+          ? questions.map(function (item) { return { value: item.id, label: item.type + '｜' + item.text } })
+          : [{ value: '', label: t('geo.noQuestionForTask') }]
+      },
+      quickQuestionNode(),
+      {
+        name: 'enterpriseKnowledgeProject', label: t('geo.enterpriseKb'), type: 'select',
+        value: value.enterpriseKnowledgeProject || '',
+        hint: knowledgeProjects.length ? t('geo.kbProjectSummaryHint') : '',
+        options: [{ value: '', label: t('geo.kbProjectNone') }].concat(projectOptions)
       },
       {
-        name: 'enterpriseKbId', label: t('geo.enterpriseKb') + ' *', type: 'select', required: true,
-        value: value.enterpriseKbId || '',
-        hint: kbHints.join('；'),
-        options: enterprise.length
-          ? kbOptions(enterprise)
-          : [{ value: '', label: t('geo.noEnterpriseKbForTask') }]
-      },
-      {
-        name: 'productKbId', label: t('geo.productKb'), type: 'select',
-        value: value.productKbId || '',
-        hint: kbHints.join('；'),
-        options: [{ value: '', label: t('common.none') }].concat(kbOptions(products))
+        name: 'productKnowledgeProject', label: t('geo.productKb'), type: 'select',
+        value: value.productKnowledgeProject || '',
+        hint: knowledgeProjects.length ? t('geo.kbProjectSummaryHint') : '',
+        options: [{ value: '', label: t('geo.kbProjectNone') }].concat(projectOptions)
       },
       { name: 'auto', label: t('geo.taskAuto'), type: 'checkbox', value: Boolean(value.auto), placeholder: t('geo.taskAutoHint') },
       { name: 'cron', label: t('geo.taskRepeat'), type: 'select', value: value.cron || 'daily', options: [{ value: 'daily', label: t('geo.autoDaily') }, { value: 'weekly', label: t('geo.autoWeekly') }] },
@@ -1977,8 +1881,8 @@
           channels: channelSelection.channels,
           accounts: channelSelection.accounts,
           questionId: Number(values.questionId || 0),
-          enterpriseKbId: Number(values.enterpriseKbId || 0),
-          productKbId: values.productKbId ? Number(values.productKbId) : 0,
+          enterpriseKnowledgeProject: values.enterpriseKnowledgeProject || '',
+          productKnowledgeProject: values.productKnowledgeProject || '',
           auto: Boolean(values.auto),
           cron: values.cron,
           status: values.status

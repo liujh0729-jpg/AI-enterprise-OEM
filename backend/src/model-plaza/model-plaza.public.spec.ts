@@ -94,7 +94,7 @@ function build(
     credentials: jest.fn(async () => ({
       upstreamId: 0,
       provider: 'AIPDD',
-      baseUrl: 'https://app.aipdd.work/v1',
+      baseUrl: 'https://api.aipdd.work/v1',
       apiKey: 'sk-upstream',
       protocol: 'openai',
       upstreamName: 'AIPDD',
@@ -105,7 +105,7 @@ function build(
       jest.fn(async () => ({
         upstreamId: 0,
         provider: 'AIPDD',
-        baseUrl: 'https://app.aipdd.work/v1',
+        baseUrl: 'https://api.aipdd.work/v1',
         apiKey: 'sk-upstream',
         protocol: 'openai',
         upstreamName: 'AIPDD',
@@ -522,5 +522,157 @@ describe('模型广场对外网关 · AIPDD 协议对齐', () => {
       'x-task-id': 't1',
       'x-request-id': 'r1',
     });
+  });
+
+  it('POST /v1/images/generations/{id}/cancel 与 /images/edits/{id}/cancel 透传上游取消结果且不重复计费', async () => {
+    for (const kind of ['generations', 'edits']) {
+      const { app, relay, usage } = build();
+      relay.forwardJson.mockResolvedValue({
+        status: 400,
+        ok: false,
+        text: JSON.stringify({
+          error: {
+            message: 'upstream cancel not supported',
+            type: 'invalid_request_error',
+            code: 'cancel_not_supported',
+          },
+        }),
+        headers: new Headers({ 'content-type': 'application/json' }),
+        contentType: 'application/json',
+      });
+      const res = await app.request(`/v1/images/${kind}/img_1/cancel`, {
+        method: 'POST',
+        headers: auth,
+      });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({
+        error: { code: 'cancel_not_supported' },
+      });
+      expect(relay.forwardJson).toHaveBeenCalledWith(
+        expect.objectContaining({ baseUrl: 'https://api.aipdd.work/v1' }),
+        `/images/${kind}/img_1/cancel`,
+        {},
+        expect.anything(),
+      );
+      expect(usage.charge).not.toHaveBeenCalled();
+    }
+  });
+
+  it('图片任务取消时非本账号任务返回 404', async () => {
+    const { app, relay } = build();
+    const res = await app.request('/v1/images/generations/img_404/cancel', {
+      method: 'POST',
+      headers: auth,
+    });
+    expect(res.status).toBe(404);
+    expect(relay.forwardJson).not.toHaveBeenCalled();
+  });
+
+  it('POST /v1/messages 把 Anthropic 请求翻译成 chat/completions 并回 Messages 对象', async () => {
+    const { app, relay } = build({
+      row: { endpoints: ['/chat/completions'] },
+    });
+    relay.forwardJson.mockResolvedValue({
+      status: 200,
+      ok: true,
+      text: JSON.stringify({
+        id: 'chatcmpl_1',
+        object: 'chat.completion',
+        model: 'demo-image',
+        choices: [
+          {
+            index: 0,
+            message: { role: 'assistant', content: '你好，我是助手' },
+            finish_reason: 'stop',
+          },
+        ],
+        usage: { prompt_tokens: 8, completion_tokens: 9, total_tokens: 17 },
+      }),
+      headers: new Headers({ 'content-type': 'application/json' }),
+      contentType: 'application/json',
+    });
+    const res = await app.request('/v1/messages', {
+      method: 'POST',
+      headers: { ...auth, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: 'demo-image',
+        system: '你是一个简洁的助手',
+        messages: [{ role: 'user', content: '你好' }],
+        max_tokens: 128,
+      }),
+    });
+    expect(res.status).toBe(200);
+    expect(relay.forwardJson).toHaveBeenCalledWith(
+      expect.objectContaining({ baseUrl: 'https://api.aipdd.work/v1' }),
+      '/chat/completions',
+      expect.objectContaining({
+        model: 'demo-image',
+        messages: [
+          { role: 'system', content: '你是一个简洁的助手' },
+          { role: 'user', content: '你好' },
+        ],
+        max_tokens: 128,
+        stream: false,
+      }),
+      expect.anything(),
+    );
+    expect(await res.json()).toMatchObject({
+      type: 'message',
+      role: 'assistant',
+      model: 'demo-image',
+      content: [{ type: 'text', text: '你好，我是助手' }],
+      stop_reason: 'end_turn',
+      usage: { input_tokens: 8, output_tokens: 9 },
+    });
+  });
+
+  it('POST /v1/messages 流式返回 Anthropic 事件序列', async () => {
+    const { app, relay } = build({
+      row: { endpoints: ['/chat/completions'] },
+    });
+    const encoder = new TextEncoder();
+    const upstreamChunk = (payload: Record<string, unknown>) =>
+      encoder.encode(`data: ${JSON.stringify(payload)}\n\n`);
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(
+          upstreamChunk({ choices: [{ delta: { content: '你' } }] }),
+        );
+        controller.enqueue(
+          upstreamChunk({ choices: [{ delta: { content: '好' } }] }),
+        );
+        controller.enqueue(
+          upstreamChunk({
+            choices: [{ delta: {}, finish_reason: 'stop' }],
+            usage: { prompt_tokens: 3, completion_tokens: 2 },
+          }),
+        );
+        controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+        controller.close();
+      },
+    });
+    relay.forwardStream.mockResolvedValue({
+      ok: true,
+      status: 200,
+      body,
+    });
+    const res = await app.request('/v1/messages', {
+      method: 'POST',
+      headers: { ...auth, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: 'demo-image',
+        messages: [{ role: 'user', content: '你好' }],
+        max_tokens: 32,
+        stream: true,
+      }),
+    });
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(text).toContain('event: message_start');
+    expect(text).toContain('event: content_block_delta');
+    expect(text).toContain('"text":"你"');
+    expect(text).toContain('"text":"好"');
+    expect(text).toContain('event: message_delta');
+    expect(text).toContain('event: message_stop');
   });
 });

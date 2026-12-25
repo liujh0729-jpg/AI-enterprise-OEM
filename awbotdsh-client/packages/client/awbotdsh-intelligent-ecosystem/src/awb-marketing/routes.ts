@@ -216,7 +216,7 @@ export function registerRoutes (ctx: Context, service: MarketingService, creator
           reply(405, { error: '不支持的方法' })
           return
         }
-        const body = (action.startsWith('geo/') || action.startsWith('enterprise-kb') || action.startsWith('product-kb'))
+        const body = action.startsWith('geo/')
           ? await readJsonBody(req, MAX_GEO_BODY)
           : await readBody(req)
         if (typeof body.model === 'string' && body.model.trim()) await service.assertPlatformModel(body.model)
@@ -273,14 +273,6 @@ export function registerRoutes (ctx: Context, service: MarketingService, creator
         }
         if (action === 'project/collect') return reply(200, await service.collectNow(Number(body.id || 0)))
         if (action === 'project/quick-check') return reply(200, await service.quickGeoCheck(body))
-        if (action === 'enterprise-kb/save') {
-          return reply(200, await service.saveEnterpriseKb(Number(body.projectId || 0), body, Number(body.id || 0)))
-        }
-        if (action === 'enterprise-kb/delete') return reply(200, await service.removeEnterpriseKb(Number(body.id || 0)))
-        if (action === 'product-kb/save') {
-          return reply(200, await service.saveProductKb(Number(body.projectId || 0), body, Number(body.id || 0)))
-        }
-        if (action === 'product-kb/delete') return reply(200, await service.removeProductKb(Number(body.id || 0)))
         if (action === 'library/save') {
           return reply(200, await service.saveQuestionLibrary(Number(body.projectId || 0), body, Number(body.id || 0)))
         }

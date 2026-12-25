@@ -21,7 +21,7 @@ import {
   type ParamSpec,
 } from './rpa-shared';
 
-/** AIPDD 文字模型服务地址：统一取 content-shared 的 aipddBaseUrl()（官方 https://app.aipdd.work/v1）。 */
+/** AIPDD 文字模型服务地址：统一取 content-shared 的 aipddBaseUrl()（官方 https://api.aipdd.work/v1）。 */
 /** 列模型 / 校验 Key 的超时。 */
 const MODELS_TIMEOUT_MS = 20000;
 /** 写脚本要给模型留足时间（生成长代码远比一次问答慢）。 */
@@ -38,7 +38,7 @@ type ModelCard = { id: string };
 
 /**
  * AIPDD 模型通道：用「API Key 管理」里 AIworkin 平台签发的 sk- Key（与机器通道的 ek_ Key 分开），
- * 这里只保留默认模型偏好。Base URL 取 aipddBaseUrl()（官方 `https://app.aipdd.work/v1`）。
+ * 这里只保留默认模型偏好。Base URL 取 aipddBaseUrl()（官方 `https://api.aipdd.work/v1`）。
  * 生成的内容先返回给界面预览，用户确认后才走脚本保存接口落库。
  */
 export class RpaLlmService {

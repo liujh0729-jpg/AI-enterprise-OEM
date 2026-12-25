@@ -4,7 +4,7 @@
  * 运行结果（含每步请求/响应/断言明细）保存在插件数据目录的 `apitest-runs.json`，最多保留 50 条。
  */
 import { mkdir, readFile, readdir, stat, unlink, writeFile } from 'node:fs/promises'
-import { dirname, join, relative, sep } from 'node:path'
+import { dirname, join, sep } from 'node:path'
 import { pluginRoot } from '../../../settings.ts'
 import { readJsonFile, writeJsonFile } from '../../../shared/json-store.ts'
 import type { CodeService } from '../service.ts'
@@ -343,10 +343,4 @@ export class ApiTestService {
   template(format: 'json' | 'yaml' = 'json'): { format: string; text: string } {
     return { format, text: templateSuiteText(format) }
   }
-}
-
-/** 把运行记录和用例目录的相对路径展示在进度提示里。 */
-export function displayPath(projectPath: string, file: string): string {
-  const rel = relative(projectPath, file).split(sep).join('/')
-  return rel === '' ? file : rel
 }

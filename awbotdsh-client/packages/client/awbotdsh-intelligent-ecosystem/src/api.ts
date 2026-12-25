@@ -356,11 +356,14 @@ export interface KnowledgePersona {
   prompt: string
 }
 
-/** 知识库能力：本机检索、项目、人设。 */
+/** 知识库能力：本机检索、项目、人设。知识库为公共能力，所有插件都通过 `awbotdshKnowledge` 调用。 */
 export interface EcosystemKnowledge {
   context (query: string, limit?: number): string
   knowledge (query: string, limit?: number): string
+  /** 宿主知识库里的全部项目（用户自建分类）；其它插件直接按项目名引用。 */
   projects (): Array<KnowledgeProject>
+  /** 取某个项目下未归档条目的全文（标题 + 正文），按更新时间倒序。 */
+  projectEntries (project: string, limit?: number): Array<{ id: string; title: string; body: string }>
   personas (): Promise<KnowledgePersona[]>
 }
 

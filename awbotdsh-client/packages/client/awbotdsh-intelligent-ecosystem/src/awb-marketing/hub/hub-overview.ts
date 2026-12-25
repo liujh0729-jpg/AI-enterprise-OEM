@@ -8,11 +8,15 @@ import { HUB_PLATFORMS } from './hub.ts'
 export const PLATFORM_LABELS: Record<string, string> = {
   douyin: '抖音', xhs: '小红书', rednote: '海外小红书', kuaishou: '快手', channels: '视频号', tiktok: 'TikTok',
   bilibili: '哔哩哔哩', instagram: 'Instagram', twitter: 'Twitter', facebook: 'Facebook', youtube: 'YouTube',
+  toutiao: '今日头条', wechat_mp: '微信公众号', zhihu: '知乎', baijiahao: '百家号', sohu: '搜狐号',
+  netease: '网易号', baidu_baike: '百度百科', wechat_channels: '微信视频号', xiaohongshu: '小红书',
 }
 
 export const PLATFORM_COLORS: Record<string, string> = {
   douyin: '#fe2c55', xhs: '#ff2442', rednote: '#e11d48', kuaishou: '#ff7902', channels: '#07c160', tiktok: '#00b8b2',
   bilibili: '#00aeec', instagram: '#e1306c', twitter: '#1d9bf0', facebook: '#1877f2', youtube: '#ff0000',
+  toutiao: '#f85959', wechat_mp: '#07c160', zhihu: '#0066ff', baijiahao: '#2932e1', sohu: '#f60',
+  netease: '#d92b2b', baidu_baike: '#2932e1', wechat_channels: '#fa9d3b', xiaohongshu: '#ff2442',
 }
 
 export function createOverviewModule (): HubModule {

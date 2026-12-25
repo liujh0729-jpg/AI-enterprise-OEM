@@ -46,8 +46,6 @@ const projectDetail = {
   project: state.projects[0],
   questions: [],
   questionLibraries: [],
-  enterpriseKbs: [],
-  productKbs: [],
   deliveryTasks: [],
   batches: [],
   topics: [],

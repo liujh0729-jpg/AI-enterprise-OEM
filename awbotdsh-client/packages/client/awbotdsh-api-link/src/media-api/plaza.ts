@@ -23,7 +23,7 @@ import type { PlazaState } from './types.ts'
  */
 export { AIPDD_KEY_REF, API_PLAZA_KEY_REF, PLATFORM_KEY_REF, dshHome }
 /** AIPDD 直连的上游网关根地址；私有部署可用环境变量覆盖，只接受 http(s)。 */
-export const AWCOIN_MEDIA_DEFAULT_BASE = 'https://app.aipdd.work/v1'
+export const AWCOIN_MEDIA_DEFAULT_BASE = 'https://api.aipdd.work/v1'
 const AWCOIN_MEDIA_BASE_ENV = 'AWBOTDSH_MEDIA_AWCOIN_BASE_URL'
 const PLAZA_SYNC_MS = 5 * 60_000
 const PLAZA_CALL_MS = 20_000

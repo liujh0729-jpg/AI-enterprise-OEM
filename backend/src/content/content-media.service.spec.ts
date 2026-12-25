@@ -82,7 +82,7 @@ describe('ContentMediaService 产物登记分流', () => {
 describe('ContentMediaService 视频请求与错误细节', () => {
   const mockHttp = httpRequest as unknown as jest.Mock;
   const slot = {
-    baseUrl: 'https://app.aipdd.work/v1',
+    baseUrl: 'https://api.aipdd.work/v1',
     apiKey: 'sk-test',
     model: 'kling-4.5-preview',
     protocol: 'openai' as const,
@@ -128,7 +128,7 @@ describe('ContentMediaService 视频请求与错误细节', () => {
       { source: 'studio' },
     );
     const [url, init] = mockHttp.mock.calls[0] as [string, { body: string }];
-    expect(url).toBe('https://app.aipdd.work/v1/videos');
+    expect(url).toBe('https://api.aipdd.work/v1/videos');
     expect(JSON.parse(init.body)).toMatchObject({
       model: 'kling-4.5-preview',
       prompt: '下雪',
@@ -371,10 +371,10 @@ describe('ContentMediaService 视频请求与错误细节', () => {
       string,
       { body: unknown },
     ];
-    expect(firstUrl).toBe('https://app.aipdd.work/v1/images/edits');
+    expect(firstUrl).toBe('https://api.aipdd.work/v1/images/edits');
     expect(firstInit.body).toBeInstanceOf(FormData);
     const [pollUrl] = mockHttp.mock.calls[1] as [string];
-    expect(pollUrl).toBe('https://app.aipdd.work/v1/images/edits/img_1');
+    expect(pollUrl).toBe('https://api.aipdd.work/v1/images/edits/img_1');
 
     mockHttp.mockReset();
     mockHttp.mockResolvedValueOnce({
@@ -446,7 +446,7 @@ describe('ContentMediaService 视频请求与错误细节', () => {
     expect(result).toEqual({ text: '识别完成' });
     const [pollUrl] = mockHttp.mock.calls[1] as [string];
     expect(pollUrl).toBe(
-      'https://app.aipdd.work/v1/audio/transcriptions/cmp_1',
+      'https://api.aipdd.work/v1/audio/transcriptions/cmp_1',
     );
   });
 
@@ -515,13 +515,13 @@ describe('ContentMediaService 视频请求与错误细节', () => {
       string,
       { body: string },
     ];
-    expect(submitUrl).toBe('https://app.aipdd.work/v1/3d/generations');
+    expect(submitUrl).toBe('https://api.aipdd.work/v1/3d/generations');
     expect(JSON.parse(submitInit.body)).toMatchObject({
       model: 'hy3d-2.1',
       prompt: '一只低多边形橘猫',
     });
     const [pollUrl] = mockHttp.mock.calls[1] as [string];
-    expect(pollUrl).toBe('https://app.aipdd.work/v1/3d/generations/3d-task-1');
+    expect(pollUrl).toBe('https://api.aipdd.work/v1/3d/generations/3d-task-1');
   });
 
   it('图片生成转存成功后返回本站存储地址而不是上游临时链接', async () => {

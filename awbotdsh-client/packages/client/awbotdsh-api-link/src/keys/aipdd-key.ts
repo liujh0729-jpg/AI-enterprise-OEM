@@ -16,7 +16,7 @@ export const AIWORKIN_DEFAULT_BASE_URL = 'https://api.aiworkin.com'
 /** 平台官网入口；接口主机不是用户认知里的「平台地址」，两个站点都在线。 */
 export const AIWORKIN_PLATFORM_SITES = 'https://www.aipdd.work / https://www.aiworkin.com'
 /** AIPDD 模型网关：Key 验真走这里的鉴权接口，公开市场列表不能证明 Key 有效。 */
-const AIPDD_MODEL_DEFAULT_BASE_URL = 'https://app.aipdd.work/v1'
+const AIPDD_MODEL_DEFAULT_BASE_URL = 'https://api.aipdd.work/v1'
 
 const VERIFY_TIMEOUT_MS = 20_000
 const MAX_BODY_BYTES = 200_000

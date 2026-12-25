@@ -218,7 +218,7 @@ export function geoDiagnosisSuggestions(
   const weak = platforms.filter(item => item.investmentCount === 0 || item.mentionRate < 0.3)
   if (weak.length) out.push(`优先补充 ${weak.map(item => item.platform).join('、')} 的投放内容与知识库依据，当前提及/收录仍偏低。`)
   if (competitorTopics.length) out.push(`围绕竞品覆盖话题「${competitorTopics[0]?.question ?? ''}」补对比内容，重点对标 ${competitorTopics[0]?.competitors.join('、') ?? ''}。`)
-  out.push('检查企业知识库与主推产品知识库字段是否完整，尤其是产区、工艺、检测报告与实拍图等可引用证据。')
+  out.push('检查公共知识库中企业与产品项目的资料是否完整，尤其是资质、检测报告、参数与实拍图等可引用证据。')
   out.push('对高价值问题追加投放任务，并保持 36 小时复核 AI 收录率与平台投放数量。')
   return out
 }

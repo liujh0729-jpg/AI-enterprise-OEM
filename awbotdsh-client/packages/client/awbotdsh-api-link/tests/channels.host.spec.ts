@@ -147,8 +147,8 @@ describe('channel resolution', () => {
     await seed({ paired: true, plaza: ENABLED_PLAZA })
     const ctx = contextWith({ AIPDD_API_KEY: SK })
     const plaza = new PlazaProbe(ctx)
-    expect(awcoinMediaBase()).toBe('https://app.aipdd.work/v1')
-    expect((await resolveChannel(ctx, { enabled: true, preference: 'awcoin', plaza })).baseUrl).toBe('https://app.aipdd.work/v1')
+    expect(awcoinMediaBase()).toBe('https://api.aipdd.work/v1')
+    expect((await resolveChannel(ctx, { enabled: true, preference: 'awcoin', plaza })).baseUrl).toBe('https://api.aipdd.work/v1')
     process.env.AWBOTDSH_MEDIA_AWCOIN_BASE_URL = 'https://gateway.internal.test/base/v1'
     expect((await resolveChannel(ctx, { enabled: true, preference: 'awcoin', plaza })).baseUrl).toBe('https://gateway.internal.test/base/v1')
     process.env.AWBOTDSH_MEDIA_AWCOIN_BASE_URL = 'ftp://nope.test'

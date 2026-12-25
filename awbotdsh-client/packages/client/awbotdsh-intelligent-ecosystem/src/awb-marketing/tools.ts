@@ -550,7 +550,7 @@ export function marketingTools (service: MarketingService): ReturnType<typeof de
     }),
     defineTool({
       name: 'marketing_geo_admin',
-      description: 'Administer GEO projects and their working data after marketing_geo(meta) shows the current project ids. Actions: project_create/update/remove; question/batch/observation/topic create/update/remove; kb_enterprise_save/remove; kb_product_save/remove; question_library_save/remove; questions_batch_create; task_save/remove/run/monitor; collect_now/collect_cancel; set_auto. Pass projectId (or id / batchId / runId where the action needs a record) and put the body fields in payloadJson, for example project_create with {"brand":"Acme","industry":"SaaS"} or task_run with id. Running a task or collecting calls the configured model channels and may consume points; other actions only change local data. 中文：在 marketing_geo(meta) 给出项目 id 后管理 GEO 项目数据。动作：项目/问题/批次/观测/主题增删改；企业/产品知识库、问题库保存与删除；批量建问题；任务保存/删除/运行/监控；开始/取消采集；自动采集开关。用 projectId（或动作需要的 id/batchId/runId），请求体放 payloadJson，例如 project_create 传 {"brand":"Acme","industry":"SaaS"}、task_run 传 id。运行任务或采集会调用模型渠道并可能消耗积分，其余只改本地数据。',
+      description: 'Administer GEO projects and their working data after marketing_geo(meta) shows the current project ids. Actions: project_create/update/remove; question/batch/observation/topic create/update/remove; question_library_save/remove; questions_batch_create; task_save/remove/run/monitor; collect_now/collect_cancel; set_auto. Pass projectId (or id / batchId / runId where the action needs a record) and put the body fields in payloadJson, for example project_create with {"brand":"Acme","industry":"SaaS"} or task_run with id. Running a task or collecting calls the configured model channels and may consume points; other actions only change local data. 中文：在 marketing_geo(meta) 给出项目 id 后管理 GEO 项目数据。知识库统一使用公共知识库的项目（Knowledge → Knowledge），任务通过 enterpriseKnowledgeProject / productKnowledgeProject 直接引用项目名，GEO 不再单独维护企业/产品知识库。动作：项目/问题/批次/观测/主题增删改；问题库保存与删除；批量建问题；任务保存/删除/运行/监控；开始/取消采集；自动采集开关。用 projectId（或动作需要的 id/batchId/runId），请求体放 payloadJson，例如 project_create 传 {"brand":"Acme","industry":"SaaS"}、task_run 传 id。运行任务或采集会调用模型渠道并可能消耗积分，其余只改本地数据。',
       parameters: {
         action: {
           type: 'string',
@@ -561,7 +561,6 @@ export function marketingTools (service: MarketingService): ReturnType<typeof de
             'batch_create', 'batch_update', 'batch_remove',
             'observation_create', 'observation_update', 'observation_remove',
             'topic_create', 'topic_update', 'topic_remove',
-            'kb_enterprise_save', 'kb_enterprise_remove', 'kb_product_save', 'kb_product_remove',
             'question_library_save', 'question_library_remove', 'questions_batch_create',
             'task_save', 'task_remove', 'task_run', 'task_monitor',
             'collect_now', 'collect_cancel', 'set_auto',
@@ -614,10 +613,6 @@ export function marketingTools (service: MarketingService): ReturnType<typeof de
           case 'topic_create': return json(await service.createTopic(needProject(), payload))
           case 'topic_update': return json(await service.updateTopic(needId(), payload))
           case 'topic_remove': return json(await service.removeTopic(needId()))
-          case 'kb_enterprise_save': return json(await service.saveEnterpriseKb(needProject(), payload, id))
-          case 'kb_enterprise_remove': return json(await service.removeEnterpriseKb(needId()))
-          case 'kb_product_save': return json(await service.saveProductKb(needProject(), payload, id))
-          case 'kb_product_remove': return json(await service.removeProductKb(needId()))
           case 'question_library_save': return json(await service.saveQuestionLibrary(needProject(), payload, id))
           case 'question_library_remove': return json(await service.removeQuestionLibrary(needId()))
           case 'questions_batch_create': return json(await service.createQuestionsBatch(needProject(), payload))

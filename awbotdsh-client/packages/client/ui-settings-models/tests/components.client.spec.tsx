@@ -409,7 +409,7 @@ async function mountAipddSection(platformComputeOnly?: boolean) {
     displayName: 'AIPDD',
     apiKeyEnv: 'AIPDD_API_KEY',
     api: 'openai-completions',
-    baseURL: 'https://app.aipdd.work/v1',
+    baseURL: 'https://api.aipdd.work/v1',
     models: [{ id: 'aipdd-chat', name: 'aipdd-chat' }],
   }
   const relay: JsonValue = {

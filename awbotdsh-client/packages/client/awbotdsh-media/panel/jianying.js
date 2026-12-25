@@ -2,8 +2,8 @@
  * 剪映风格首页（草稿管理）：参照剪映专业版 5.9.0 首页重绘。
  *
  * 布局与配色按参考截图取样：
- *   左侧栏 212px（底 #1b1b1c）：草稿箱·模板 / 底部活动 banner
- *   主区底 #121212：顶栏中部「返回创作首页」、右侧「剪映自动化设置」、「开始创作」渐变按钮（青 #0a8383 → 品红 #9b0533）、
+ *   左侧栏 212px（底 #1b1b1c）：草稿箱·模板
+ *   主区底 #121212：顶栏中部「返回创作首页」、右侧「AI Agent」「剪映自动化设置」、「开始创作」渐变按钮（青 #0a8383 → 品红 #9b0533）、
  *   草稿区（「草稿 (N)」+ 搜索/视图/最近删除 + 草稿卡片：封面 / 名称 / 大小 | 时长）。
  *   不再渲染剪映 logo、四张快捷卡片（视频翻译·图文成片·智能裁剪·创作脚本）、登录账户 / 我的云空间 / 热门活动、
  *   教程 / 反馈 / 窗口按钮。
@@ -34,6 +34,7 @@
     back: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14.5 5-7 7 7 7"/></svg>',
     play: '<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l12-7.5L7 4.5Z"/></svg>',
     more: '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>',
+    agent: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="7" width="16" height="11" rx="3"/><path d="M12 4v3M9 12.5h.01M15 12.5h.01M9.5 15.2c.7.6 1.5.9 2.5.9s1.8-.3 2.5-.9"/></svg>',
   }
 
   /** 首页状态放进 DP.state.automation.jy，避免和模板库的旧字段冲突。 */
@@ -94,20 +95,29 @@
       navItem('templates', 'template', t('jy.nav.templates')) +
       '</nav>' +
       '<div class="jy-sidebar-spacer"></div>' +
-      '<div class="jy-banner" role="img" aria-label="' + esc(t('jy.bannerTitle')) + '">' +
-      '<div class="jy-banner-title">' + esc(t('jy.bannerTitle')) + '</div>' +
-      '<div class="jy-banner-desc">' + esc(t('jy.bannerDesc')) + '</div>' +
-      '<div class="jy-banner-dots"><span class="is-on"></span><span></span><span></span></div>' +
-      '</div>' +
       (nav !== 'home' ? '<button type="button" class="jy-back-home" data-jy="nav" data-nav="home">' + ICONS.back + esc(t('jy.backHome')) + '</button>' : '') +
       '</aside>'
   }
 
-  /** 顶栏：中部「返回创作首页」，右侧「剪映自动化设置」。 */
+  /** 当前视图是否在 AI Agent 右栏里（由宿主以 ?aiSurface=side 打开）。 */
+  function aiSurfaceSide() {
+    try { return new URLSearchParams(location.search).get('aiSurface') === 'side' } catch (error) { return false }
+  }
+
+  /** 顶栏 AI Agent 按钮：所有剪映外壳页面（草稿箱 / 模板 / 预设 / 设置）共用，点击打开右侧 AI Agent 三栏。 */
+  function aiAgentButtonHtml() {
+    var side = aiSurfaceSide()
+    return '<button type="button" class="jy-topbar-btn jy-topbar-ai' + (side ? ' is-on' : '') + '" data-jy="ai-agent" aria-pressed="' + side + '"' +
+      (side ? ' title="' + esc(t('nav.aiAgentOpened')) + '"' : '') + '>' +
+      '<span class="jy-topbar-ico" aria-hidden="true">' + ICONS.agent + '</span>' + esc(t('jy.aiAgent')) + '</button>'
+  }
+
+  /** 顶栏：中部「返回创作首页」，右侧「AI Agent」「剪映自动化设置」。 */
   function topbarHtml() {
     return '<header class="jy-topbar">' +
       '<button type="button" class="jy-topbar-btn jy-topbar-backhome" data-jy="back-creation-home"><span class="jy-topbar-ico">' + ICONS.back + '</span>' + esc(t('jy.backToHome')) + '</button>' +
       '<div class="jy-topbar-actions">' +
+      aiAgentButtonHtml() +
       '<button type="button" class="jy-topbar-btn" data-jy="settings"><span class="jy-topbar-ico">' + ICONS.settings + '</span>' + esc(t('jy.settingEntry')) + '</button>' +
       '</div></header>'
   }
@@ -486,6 +496,11 @@
       if (nav === 'templates' || nav === 'presets') refreshLibrary()
     },
     start: function () { openEditorNew() },
+    /** 打开宿主右侧的 AI Agent 三栏；独立浏览器里没有宿主时给出提示而不是静默失败。 */
+    'ai-agent': function () {
+      if (typeof DP.openAiSide === 'function' && DP.openAiSide('media-aipddcut', t('jy.aiTitle'))) return
+      DP.notify('info', 'jy.aiNeedHost')
+    },
     /** 顶栏「返回创作首页」：退出剪映整屏工作区，回到创作插件的首页。 */
     'back-creation-home': function () {
       DP.state.view = 'home'

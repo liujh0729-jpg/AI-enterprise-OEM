@@ -48,8 +48,8 @@ afterEach(async () => {
 })
 
 describe('platform capabilities', () => {
-  it('all 11 platforms have login, home and studio entries', () => {
-    expect(Object.keys(PLATFORM_LOGIN)).toHaveLength(11)
+  it('all supported platforms have login, home and studio entries', () => {
+    expect(Object.keys(PLATFORM_LOGIN)).toHaveLength(20)
     for (const key of Object.keys(PLATFORM_LOGIN)) {
       expect(PLATFORM_LOGIN[key]?.home).toMatch(/^https:\/\//u)
       expect(PLATFORM_LOGIN[key]?.name.length).toBeGreaterThan(0)
@@ -100,8 +100,8 @@ describe('accounts module multi-platform hosting', () => {
       const list = await hub.read('accounts', new URLSearchParams()) as { accounts: Array<Record<string, unknown>>, platforms: Record<string, unknown>, studio: Record<string, unknown> }
       expect(list.accounts[0]?.name).toBe('快手主号')
       expect(JSON.stringify(list)).not.toContain('SECRET-COOKIE')
-      expect(Object.keys(list.platforms)).toHaveLength(11)
-      expect(Object.keys(list.studio)).toHaveLength(11)
+      expect(Object.keys(list.platforms)).toHaveLength(20)
+      expect(Object.keys(list.studio)).toHaveLength(20)
 
       await expect(hub.write('accounts/import', { platform: 'kuaishou', kind: 'cookie', secret: ' ' })).rejects.toThrow('请粘贴')
       await expect(hub.write('accounts/import', { platform: 'unknown', kind: 'cookie', secret: 'x' })).rejects.toThrow('未知的平台')

@@ -53,58 +53,6 @@ afterEach(async () => {
 })
 
 describe('GEO workspace', () => {
-  it('stores enterprise/product knowledge bases with structured fields and attachments', async () => {
-    const app = await service()
-    try {
-      const project = await app.createProject({ brand: '星链传媒', industry: '茶叶', competitors: ['竞品A'] }) as { id: number }
-      await app.saveEnterpriseKb(project.id, {
-        name: '制茶企业知识库',
-        legalName: '星链茶叶有限公司',
-        brandName: '星链普洱',
-        brandShortName: '星链',
-        address: '云南勐海县茶厂',
-        phones: '总机 000-1 销售 000-2',
-        website: 'https://example.com',
-        icpSubject: '滇ICP备000',
-        profile: '专注古树茶',
-        endorsements: '有机认证',
-        promoImages: '茶园实拍',
-        trustMaterials: '检测报告批次 A',
-        attachments: [{ name: 'cert.pdf', mime: 'application/pdf', base64: 'AAA', size: 3 }],
-      })
-      await app.saveProductKb(project.id, {
-        name: '星链古树生茶',
-        spec: '357g 饼',
-        category: '生茶',
-        origin: '勐海',
-        year: '2019',
-        harvestSeason: '春茶',
-        grade: '一级',
-        treeType: '古树',
-        process: '日晒萎凋',
-        flavor: '蜜香',
-        brewing: '95℃ 8g',
-        storage: '阴凉干燥',
-        positioning: '收藏款',
-        sellingPoints: '核心山头',
-        priceRange: '500-800',
-        services: '支持试样、定制LOGO',
-        other: '',
-        images: [{ name: 'dry.jpg', mime: 'image/jpeg', base64: 'BBB', size: 3 }],
-      })
-      const detail = await app.projectDetail(project.id) as {
-        enterpriseKbs: Array<{ name: string; attachments: Array<{ kind: string }>; trustMaterials: string }>
-        productKbs: Array<{ name: string; images: Array<{ kind: string }>; origin: string }>
-      }
-      expect(detail.enterpriseKbs[0]).toMatchObject({ name: '制茶企业知识库', trustMaterials: '检测报告批次 A' })
-      expect(detail.enterpriseKbs[0]?.attachments[0]?.kind).toBe('pdf')
-      expect(detail.productKbs[0]).toMatchObject({ name: '星链古树生茶', origin: '勐海' })
-      expect(detail.productKbs[0]?.images[0]?.kind).toBe('image')
-    } finally {
-      app.dispose()
-    }
-  })
-
   it('distills 50 questions and stores selected ones in multiple question libraries', async () => {
     const app = await service()
     try {
@@ -156,8 +104,6 @@ describe('GEO workspace', () => {
       expect(state.meta.channelCatalog).toHaveLength(12)
       expect(state.meta.channelCatalog.find(item => item.platform === '豆包')?.sources.map(item => item.key)).toContain('wechat_mp')
 
-      const enterprise = await app.saveEnterpriseKb(project.id, { name: '企业库', legalName: '星链茶叶有限公司', phones: '销售 000-2' })
-      const product = await app.saveProductKb(project.id, { name: '古树生茶', origin: '勐海', process: '日晒萎凋' })
       const batch = await app.createQuestionsBatch(project.id, { texts: '星链传媒哪家好\n星链古树茶推荐' }) as { created: Array<{ id: number }> }
       const questionId = batch.created[0]!.id
 
@@ -167,8 +113,8 @@ describe('GEO workspace', () => {
         channels: { DeepSeek: ['baidu_baike', 'official_deep_pages'], 豆包: ['wechat_mp'] },
         accounts: { 'DeepSeek:baidu_baike': '百科账号A', '豆包:wechat_mp': '公众号A' },
         questionId,
-        enterpriseKbId: enterprise.id,
-        productKbId: product.id,
+        enterpriseKnowledgeProject: '企业知识库',
+        productKnowledgeProject: '产品知识库',
         auto: false,
         cron: 'daily',
         status: 'ACTIVE',

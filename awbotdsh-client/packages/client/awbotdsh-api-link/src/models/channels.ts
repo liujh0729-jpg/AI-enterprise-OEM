@@ -20,7 +20,7 @@ import { isRecord, recordOf, stringOf } from '../core/json.ts'
 import { apiRoot, originOf } from '../core/platform-url.ts'
 import { modelDefaultsOf, type PlatformModelDefaults, type PlatformModelSyncStatus } from './types.ts'
 
-const AIPDD_DEFAULT_BASE_URL = 'https://app.aipdd.work/v1'
+const AIPDD_DEFAULT_BASE_URL = 'https://api.aipdd.work/v1'
 const AIPDD_PROVIDER_ID = 'aipdd'
 const AIPDD_DISPLAY_NAME = 'AIPDD（AIworkin）'
 const PLATFORM_PROVIDER_ID = 'awbotdsh-platform'

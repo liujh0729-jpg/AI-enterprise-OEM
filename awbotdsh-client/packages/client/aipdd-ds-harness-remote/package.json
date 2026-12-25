@@ -1,6 +1,6 @@
 {
   "name": "@aipdd/aipdd-ds-harness-remote",
-  "version": "0.2.13",
+  "version": "0.2.14",
   "type": "module",
   "description": "AIPDD 品牌化的 DSH Remote Host 插件（复用 ds-harness-remote）",
   "files": [
@@ -42,7 +42,7 @@
       ],
       "platform": "web"
     },
-    "version": "0.2.13",
+    "version": "0.2.14",
     "update": {
       "sources": [
         {

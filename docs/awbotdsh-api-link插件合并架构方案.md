@@ -85,7 +85,7 @@ export const name = 'awbotdsh-mcp'
 
 这四个包本来就是一件事的四个切面：*把 AWBot 平台接进 DSH*。它们今天已经出现三类真实成本：
 
-1. **同一事实多处重复**。AIPDD base 昨天就是三处各写一遍（`app.aipdd.work/api/v1`），
+1. **同一事实多处重复**。AIPDD base 昨天就是三处各写一遍（`api.aipdd.work/api/v1`），
    上游路由一改就三处同时错，而且没有任何测试断言它，所以是用户先撞上的。
    `AIPDD_API_KEY` 凭据名、平台站点文案、配对状态判断也都在多个包里各有一份。
 2. **id 不同轨**。`media-api` 的入口 id 与包名/其他插件不同前缀，settings 命名空间也因此特殊。

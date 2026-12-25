@@ -471,7 +471,10 @@ describe('剪辑界面预览 src 与顶栏入口', () => {
     booted.runtimeWindow.EditorBridge = { pending: { type: 'open', document: videoDocument('C:\\media\\a.mp4') } }
     dp.render()
     await flush()
-    expect(document.querySelector('.jy-ed-topbar-right [data-act="editor:openAiAgent"]')).not.toBeNull()
+    const aiButton = document.querySelector('.jy-ed-topbar-right [data-act="editor:openAiAgent"]')
+    expect(aiButton).not.toBeNull()
+    // 剪辑界面顶栏的 AI Agent 按钮同时显示图标与文字标签，与其他页面的入口一致
+    expect(aiButton?.textContent).toContain('AI Agent')
     click('.jy-ed-topbar-right [data-act="editor:openAiAgent"]')
     await flush()
     const messages = booted.posted.map(item => (item as { data: Record<string, unknown> }).data)

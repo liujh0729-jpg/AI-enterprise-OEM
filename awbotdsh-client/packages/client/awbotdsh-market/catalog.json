@@ -2,8 +2,8 @@
   "plugins": [
     {
       "name": "@aipdd/aipdd-ds-harness-remote",
-      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-aipdd-ds-harness-remote-0.2.13.tgz",
-      "version": "0.2.13",
+      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-aipdd-ds-harness-remote-0.2.14.tgz",
+      "version": "0.2.14",
       "description": "AIPDD 品牌化的 DSH Remote Host 插件（复用 ds-harness-remote）",
       "homepage": "https://github.com/liujh0729-jpg/AI-enterprise-OEM",
       "tags": [
@@ -19,8 +19,8 @@
     },
     {
       "name": "@aipdd/dsh-awbotdsh-media",
-      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-dsh-awbotdsh-media-0.6.10.tgz",
-      "version": "0.6.10",
+      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-dsh-awbotdsh-media-0.6.11.tgz",
+      "version": "0.6.11",
       "description": "AWBotDSH 创作：小说/剧集/画布、提示词预设、内置 ComfyUI 工作台与 AIPDDCut 本地剪辑草稿",
       "homepage": "https://github.com/liujh0729-jpg/AI-enterprise-OEM",
       "tags": [
@@ -37,8 +37,8 @@
     },
     {
       "name": "@aipdd/dsh-awbotdsh-intelligent-ecosystem",
-      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-dsh-awbotdsh-intelligent-ecosystem-0.2.11.tgz",
-      "version": "0.2.11",
+      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-dsh-awbotdsh-intelligent-ecosystem-0.2.12.tgz",
+      "version": "0.2.12",
       "description": "AWBotDSH 智慧生态：智慧分析（热点/趋势/电商情报/企业智能/资产与金融等功能集群）、日常工作、营销工具、小世界与社交直播、应用中心；本机为主 + P2P 共享网络",
       "homepage": "https://github.com/liujh0729-jpg/AI-enterprise-OEM",
       "tags": [
@@ -54,8 +54,8 @@
     },
     {
       "name": "@aipdd/dsh-awbotdsh-market",
-      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-dsh-awbotdsh-market-0.2.18.tgz",
-      "version": "0.2.18",
+      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-dsh-awbotdsh-market-0.2.19.tgz",
+      "version": "0.2.19",
       "description": "AIPDD 技能与插件市场：搜索、安装、管理 DSH 插件与 SkillHub 技能",
       "homepage": "https://github.com/liujh0729-jpg/AI-enterprise-OEM",
       "tags": [
@@ -94,8 +94,8 @@
     },
     {
       "name": "@aipdd/dsh-awbotdsh-api-link",
-      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-dsh-awbotdsh-api-link-0.3.11.tgz",
-      "version": "0.3.11",
+      "spec": "https://github.com/liujh0729-jpg/AI-enterprise-OEM/releases/download/plugins/aipdd-dsh-awbotdsh-api-link-0.3.12.tgz",
+      "version": "0.3.12",
       "description": "本地算力API 广场与多模态模型网关：平台接入、模型渠道同步、AIPDD 多模态、API 广场新媒体接口、MCP 网关与本地算力（随包 AIPDD CLI、Ollama / ComfyUI 托管与共享算力接单）",
       "homepage": "https://github.com/liujh0729-jpg/AI-enterprise-OEM",
       "tags": [

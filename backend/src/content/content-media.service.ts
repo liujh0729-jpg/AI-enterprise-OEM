@@ -1154,7 +1154,8 @@ export class ContentMediaService {
     const format = 'wav';
     if (
       !String(input.voice || '').trim() &&
-      (slot.provider === 'aipdd' || /app\.aipdd\.work/i.test(base))
+      (slot.provider === 'aipdd' ||
+        /(?:^|[./])aipdd\.work(?::\d+)?(?:\/|$)/i.test(base))
     ) {
       throw new BusinessException(
         ErrorCode.BAD_REQUEST,

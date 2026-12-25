@@ -191,9 +191,6 @@ import type {
   FollowUpRecord,
   GeoQuestion,
   GeoTopic,
-  GeoAttachment,
-  GeoEnterpriseKb,
-  GeoProductKb,
   GeoQuestionLibrary,
   GeoDeliveryTask,
   GeoTaskRun,
@@ -268,6 +265,26 @@ function selectionOf(value: unknown): TextSelection | null {
 }
 
 const nowIso = (): string => new Date().toISOString()
+
+/** GEO 投放任务同步到宿主「自动化任务」时用到的最小定时结构（与 @deepseek-ai/dsh-schedule 的 ScheduleTiming 结构兼容）。 */
+type GeoScheduleTiming =
+  | { readonly kind: 'after'; readonly after_seconds: number }
+  | { readonly kind: 'cron'; readonly cron: { readonly expression: string; readonly time_zone: string } }
+
+/** 宿主 ScheduleService 的最小管理面（ctx.get('schedule', false)）；宿主没有该服务时为 undefined。 */
+interface GeoScheduleHost {
+  create(request: { title: string; prompt: string; timing: GeoScheduleTiming }): Promise<{ id: string }>
+  edit?(request: Record<string, unknown>): Promise<unknown>
+}
+
+function isScheduleNotFound (result: unknown): boolean {
+  return Boolean(result && typeof result === 'object' && (result as { code?: unknown }).code === 'schedule_not_found')
+}
+
+function isScheduleNotFoundError (error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error)
+  return /schedule_not_found|not found|不存在/iu.test(message)
+}
 
 /** 企业微信群机器人 webhook 在宿主凭据库里的引用名。 */
 const OBJECTION_WECOM_REF = 'OBJECTION_WECOM_WEBHOOK'
@@ -546,6 +563,18 @@ export class MarketingService {
       knowledge?: (query: string, limit?: number) => string
       projectEntries?: (project: string, limit?: number) => Array<{ title?: string; body?: string }>
     } | undefined
+  }
+
+  /** 新媒体矩阵运营里接入的渠道账号，供 GEO 投放任务的渠道账号配置直接选用。 */
+  hubChannelAccounts (): Array<{ id: number; platform: string; name: string; handle?: string; status?: string; group?: string }> {
+    return this.hubStore.snapshot().accounts.map(item => ({
+      id: item.id,
+      platform: item.platform,
+      name: item.name,
+      handle: item.handle,
+      status: item.status,
+      group: item.group,
+    }))
   }
 
   /** 宿主知识库中的用户自建项目（分类）清单；知识库不可用时返回空数组。 */
@@ -1292,11 +1321,8 @@ export class MarketingService {
         .filter(item => item.projectId === id)
         .sort((left, right) => left.priority.localeCompare(right.priority) || left.id - right.id),
       questionLibraries: db.geoQuestionLibraries.filter(item => item.projectId === id).sort((left, right) => left.id - right.id),
-      enterpriseKbs: db.geoEnterpriseKbs.filter(item => item.projectId === id).sort((left, right) => right.id - left.id)
-        .map(item => ({ ...item, knowledgeProject: item.knowledgeProject || '' })),
-      productKbs: db.geoProductKbs.filter(item => item.projectId === id).sort((left, right) => right.id - left.id)
-        .map(item => ({ ...item, knowledgeProject: item.knowledgeProject || '' })),
       knowledgeProjects: this.knowledgeProjects(),
+      hubAccounts: this.hubChannelAccounts(),
       deliveryTasks: db.geoDeliveryTasks
         .filter(item => item.projectId === id)
         .sort((left, right) => right.id - left.id)
@@ -1308,6 +1334,8 @@ export class MarketingService {
             .sort((left, right) => right.createdAt.localeCompare(left.createdAt))[0]
           return {
             ...task,
+            enterpriseKnowledgeProject: task.enterpriseKnowledgeProject || '',
+            productKnowledgeProject: task.productKnowledgeProject || '',
             runCount: runs.length,
             aiIndexRate: runs.length ? Math.round((indexed / runs.length) * 1000) / 1000 : 0,
             latestDiagnosisAt: latest?.createdAt ?? '',
@@ -1404,8 +1432,6 @@ export class MarketingService {
       db.geoDeliveryTasks = db.geoDeliveryTasks.filter(item => item.projectId !== id)
       db.geoTaskRuns = db.geoTaskRuns.filter(item => !taskIds.includes(item.taskId))
       db.geoTaskDiagnoses = db.geoTaskDiagnoses.filter(item => item.projectId !== id)
-      db.geoEnterpriseKbs = db.geoEnterpriseKbs.filter(item => item.projectId !== id)
-      db.geoProductKbs = db.geoProductKbs.filter(item => item.projectId !== id)
       db.geoQuestionLibraries = db.geoQuestionLibraries.filter(item => item.projectId !== id)
       db.projects = db.projects.filter(item => item.id !== project.id)
       return { id }
@@ -1620,160 +1646,6 @@ export class MarketingService {
   }
 
   /* ------------------------------ GEO 知识库 / 蒸馏 / 投放任务 ------------------------------ */
-
-  private geoAttachmentList(value: unknown): GeoAttachment[] {
-    if (!Array.isArray(value)) return []
-    return value.flatMap((item): GeoAttachment[] => {
-      if (!item || typeof item !== 'object' || Array.isArray(item)) return []
-      const row = item as Record<string, unknown>
-      const name = asText(row.name).trim().slice(0, 200)
-      const mime = asText(row.mime).trim().toLowerCase().slice(0, 100) || 'application/octet-stream'
-      const base64 = asText(row.base64).replace(/^data:[^,]*,/, '').replace(/\s+/g, '').slice(0, 12_000_000)
-      if (!name && !base64) return []
-      const lower = `${name} ${mime}`.toLowerCase()
-      const kind: GeoAttachment['kind'] = /\.docx?|word/.test(lower) ? 'word'
-        : /\.pdf|pdf/.test(lower) ? 'pdf'
-          : /\.xlsx?|excel|spreadsheet/.test(lower) ? 'excel'
-            : /^image\//.test(mime) || /\.(png|jpe?g|gif|webp)$/i.test(name) ? 'image' : 'other'
-      const note = asText(row.note).trim().slice(0, 500)
-      return [{
-        id: asText(row.id).trim() || `att-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-        name,
-        mime,
-        size: Math.max(0, Number(row.size) || 0) || Math.floor(base64.length * 0.75),
-        kind,
-        ...(base64 ? { base64 } : {}),
-        ...(note ? { note } : {}),
-      }]
-    }).slice(0, 50)
-  }
-
-  async saveEnterpriseKb(projectId: number, body: Record<string, unknown>, id = 0): Promise<GeoEnterpriseKb> {
-    if (body.knowledgeProject !== undefined) this.assertKnowledgeProject(asText(body.knowledgeProject).trim().slice(0, 200))
-    return this.store.mutate((db) => {
-      this.requireProject(db, projectId)
-      const now = nowIso()
-      const existing = id ? db.geoEnterpriseKbs.find(item => item.id === id) : undefined
-      if (id && !existing) throw new Error('企业知识库不存在')
-      const name = body.name === undefined ? existing?.name || '' : asText(body.name).trim()
-      if (!name) throw new Error('请填写知识库名称')
-      const text = (key: string, max = 20_000): string => body[key] === undefined
-        ? ((existing?.[key as keyof GeoEnterpriseKb] as string | undefined) ?? '')
-        : asText(body[key]).trim().slice(0, max)
-      const row: GeoEnterpriseKb = existing ?? {
-        id: this.store.nextId(db, 'geoEnterpriseKbs'),
-        projectId,
-        name: '',
-        legalName: '',
-        brandName: '',
-        brandShortName: '',
-        address: '',
-        phones: '',
-        website: '',
-        icpSubject: '',
-        profile: '',
-        endorsements: '',
-        promoImages: '',
-        trustMaterials: '',
-        attachments: [],
-        knowledgeProject: '',
-        createdAt: now,
-        updatedAt: now,
-      }
-      row.projectId = projectId
-      row.name = name.slice(0, 120)
-      row.legalName = text('legalName', 200)
-      row.brandName = text('brandName', 120)
-      row.brandShortName = text('brandShortName', 120)
-      row.address = text('address', 500)
-      row.phones = text('phones', 500)
-      row.website = text('website', 500)
-      row.icpSubject = text('icpSubject', 200)
-      row.profile = text('profile', 20_000)
-      row.endorsements = text('endorsements', 20_000)
-      row.promoImages = text('promoImages', 10_000)
-      row.trustMaterials = text('trustMaterials', 20_000)
-      row.knowledgeProject = text('knowledgeProject', 200)
-      if (body.attachments !== undefined) row.attachments = this.geoAttachmentList(body.attachments)
-      row.updatedAt = now
-      if (!existing) db.geoEnterpriseKbs.push(row)
-      return structuredClone(row)
-    })
-  }
-
-  async removeEnterpriseKb(id: number): Promise<unknown> {
-    return this.store.mutate((db) => {
-      const before = db.geoEnterpriseKbs.length
-      db.geoEnterpriseKbs = db.geoEnterpriseKbs.filter(item => item.id !== id)
-      if (db.geoEnterpriseKbs.length === before) throw new Error('企业知识库不存在')
-      for (const task of db.geoDeliveryTasks) {
-        if (task.enterpriseKbId === id) task.enterpriseKbId = 0
-      }
-      return { id }
-    })
-  }
-
-  async saveProductKb(projectId: number, body: Record<string, unknown>, id = 0): Promise<GeoProductKb> {
-    if (body.knowledgeProject !== undefined) this.assertKnowledgeProject(asText(body.knowledgeProject).trim().slice(0, 200))
-    return this.store.mutate((db) => {
-      this.requireProject(db, projectId)
-      const now = nowIso()
-      const existing = id ? db.geoProductKbs.find(item => item.id === id) : undefined
-      if (id && !existing) throw new Error('产品知识库不存在')
-      const name = body.name === undefined ? existing?.name || '' : asText(body.name).trim()
-      if (!name) throw new Error('请填写产品固定名称')
-      const text = (key: string, max = 10_000): string => body[key] === undefined
-        ? ((existing?.[key as keyof GeoProductKb] as string | undefined) ?? '')
-        : asText(body[key]).trim().slice(0, max)
-      const row: GeoProductKb = existing ?? {
-        id: this.store.nextId(db, 'geoProductKbs'),
-        projectId,
-        name: '',
-        knowledgeProject: '',
-        spec: '',
-        category: '',
-        origin: '',
-        year: '',
-        harvestSeason: '',
-        grade: '',
-        treeType: '',
-        process: '',
-        flavor: '',
-        brewing: '',
-        storage: '',
-        positioning: '',
-        sellingPoints: '',
-        priceRange: '',
-        services: '',
-        other: '',
-        images: [],
-        createdAt: now,
-        updatedAt: now,
-      }
-      row.projectId = projectId
-      row.name = name.slice(0, 200)
-      for (const key of ['spec', 'category', 'origin', 'year', 'harvestSeason', 'grade', 'treeType', 'process', 'flavor', 'brewing', 'storage', 'positioning', 'sellingPoints', 'priceRange', 'services', 'other'] as const) {
-        row[key] = text(key, 5000)
-      }
-      row.knowledgeProject = text('knowledgeProject', 200)
-      if (body.images !== undefined) row.images = this.geoAttachmentList(body.images)
-      row.updatedAt = now
-      if (!existing) db.geoProductKbs.push(row)
-      return structuredClone(row)
-    })
-  }
-
-  async removeProductKb(id: number): Promise<unknown> {
-    return this.store.mutate((db) => {
-      const before = db.geoProductKbs.length
-      db.geoProductKbs = db.geoProductKbs.filter(item => item.id !== id)
-      if (db.geoProductKbs.length === before) throw new Error('产品知识库不存在')
-      for (const task of db.geoDeliveryTasks) {
-        if (task.productKbId === id) task.productKbId = 0
-      }
-      return { id }
-    })
-  }
 
   async saveQuestionLibrary(projectId: number, body: Record<string, unknown>, id = 0): Promise<GeoQuestionLibrary> {
     return this.store.mutate((db) => {
@@ -2051,7 +1923,7 @@ export class MarketingService {
   }
 
   async saveGeoTask(projectId: number, body: Record<string, unknown>, id = 0): Promise<GeoDeliveryTask> {
-    return this.store.mutate((db) => {
+    const saved = await this.store.mutate((db) => {
       const project = this.requireProject(db, projectId)
       const existing = id ? db.geoDeliveryTasks.find(item => item.id === id) : undefined
       if (id && !existing) throw new Error('投放任务不存在')
@@ -2069,13 +1941,15 @@ export class MarketingService {
       const questionId = Number(body.questionId ?? existing?.questionId ?? 0)
       const question = db.questions.find(item => item.id === questionId && item.projectId === projectId)
       if (!question) throw new Error('请选择本项目的蒸馏问题')
-      const enterpriseKbId = Number(body.enterpriseKbId ?? existing?.enterpriseKbId ?? 0)
-      const enterprise = db.geoEnterpriseKbs.find(item => item.id === enterpriseKbId && item.projectId === projectId)
-      if (!enterprise) throw new Error('请选择企业知识库')
-      const productKbId = Number(body.productKbId ?? existing?.productKbId ?? 0)
-      if (productKbId && !db.geoProductKbs.some(item => item.id === productKbId && item.projectId === projectId)) {
-        throw new Error('产品知识库不存在')
-      }
+      // 企业知识库 / 产品知识库均非必填：知识库对全部插件公共开放，任务直接引用公共知识库里的项目。
+      const enterpriseKnowledgeProject = body.enterpriseKnowledgeProject === undefined
+        ? existing?.enterpriseKnowledgeProject || ''
+        : asText(body.enterpriseKnowledgeProject).trim().slice(0, 200)
+      this.assertKnowledgeProject(enterpriseKnowledgeProject)
+      const productKnowledgeProject = body.productKnowledgeProject === undefined
+        ? existing?.productKnowledgeProject || ''
+        : asText(body.productKnowledgeProject).trim().slice(0, 200)
+      this.assertKnowledgeProject(productKnowledgeProject)
       const now = nowIso()
       const auto = body.auto === undefined ? Boolean(existing?.auto) : body.auto === true
       const cron = body.cron === undefined ? existing?.cron || '' : asText(body.cron).trim().slice(0, 40)
@@ -2091,8 +1965,8 @@ export class MarketingService {
         channels: {},
         accounts: {},
         questionId: 0,
-        enterpriseKbId: 0,
-        productKbId: 0,
+        enterpriseKnowledgeProject: '',
+        productKnowledgeProject: '',
         auto: false,
         cron: '',
         lastRunAt: '',
@@ -2107,8 +1981,8 @@ export class MarketingService {
       row.channels = channels
       row.accounts = accounts
       row.questionId = question.id
-      row.enterpriseKbId = enterprise.id
-      row.productKbId = productKbId || 0
+      row.enterpriseKnowledgeProject = enterpriseKnowledgeProject
+      row.productKnowledgeProject = productKnowledgeProject
       row.auto = auto
       row.cron = cron
       if (auto && (!row.nextRunAt || body.auto !== undefined || body.cron !== undefined)) row.nextRunAt = this.nextGeoRunAt(cron || 'daily', new Date())
@@ -2117,51 +1991,151 @@ export class MarketingService {
       if (!existing) db.geoDeliveryTasks.push(row)
       return structuredClone(row)
     })
+    // 保存后把任务输送到宿主「自动化任务」：失败只记日志，不影响已保存的任务。
+    await this.syncTaskSchedule(saved)
+    const latest = this.store.snapshot().geoDeliveryTasks.find(item => item.id === saved.id)
+    return latest ? structuredClone(latest) : saved
+  }
+
+  /** 宿主「自动化任务」服务；宿主没有该服务时返回 undefined（测试 / 无头环境下降级，不抛错）。 */
+  private geoTaskScheduleHost (): GeoScheduleHost | undefined {
+    const host = this.ctx.get('schedule', false) as GeoScheduleHost | undefined
+    return host && typeof host.create === 'function' ? host : undefined
+  }
+
+  /** 投放任务的定时：开启自动时按 cron 取每周 / 每天 9 点，关闭自动时改为 60 秒后一次性提醒。 */
+  private geoTaskTiming (task: GeoDeliveryTask): GeoScheduleTiming {
+    if (!task.auto) return { kind: 'after', after_seconds: 60 }
+    if (task.cron === 'weekly') return { kind: 'cron', cron: { expression: '0 9 * * 1', time_zone: 'Asia/Shanghai' } }
+    return { kind: 'cron', cron: { expression: '0 9 * * *', time_zone: 'Asia/Shanghai' } }
+  }
+
+  /** 宿主自动化任务里的标题与提示词。 */
+  private geoTaskScheduleContent (task: GeoDeliveryTask): { title: string; prompt: string } {
+    const title = `GEO 投放任务 · ${task.name}`.slice(0, 120)
+    const timingLabel = !task.auto ? '手动触发（保存后 60 秒提醒）' : task.cron === 'weekly' ? '每周一 09:00' : '每天 09:00'
+    const prompt = [
+      `请执行 GEO 投放任务「${task.name}」：`,
+      `1. 打开「营销工具 → GEO-AI引擎优化 → 投放任务」，找到项目（projectId: ${task.projectId}）里的任务（taskId: ${task.id}）；`,
+      `2. 调用营销工具 marketing_geo_admin，传 action=task_run、id=${task.id}（工具说明可用 marketing_geo(meta) 查看当前项目 id），按任务配置的渠道与账号生成并投放内容；`,
+      `3. 投放完成后用一句话汇报执行结果、覆盖的平台与失败原因；失败时不要编造结果。`,
+      `任务排期：${timingLabel}；任务状态：${task.status === 'ACTIVE' ? '启用' : '暂停'}。`,
+    ].join('\n')
+    return { title, prompt }
+  }
+
+  /**
+   * 把已保存的 GEO 投放任务同步到宿主「自动化任务」（schedule 服务）。
+   * 已有 scheduleId 时更新对应任务；宿主说任务不存在时重新创建。
+   * 同步失败只记日志，不影响任务保存。
+   */
+  private async syncTaskSchedule (task: GeoDeliveryTask): Promise<void> {
+    const host = this.geoTaskScheduleHost()
+    if (!host) {
+      this.ctx.logger.info(`宿主自动化任务服务不可用，跳过同步 GEO 投放任务 #${task.id}`)
+      return
+    }
+    const { title, prompt } = this.geoTaskScheduleContent(task)
+    const timing = this.geoTaskTiming(task)
+    const active = task.status === 'ACTIVE'
+    try {
+      let scheduleId = task.scheduleId || ''
+      if (scheduleId && typeof host.edit === 'function') {
+        const result = await host.edit({
+          id: scheduleId,
+          action: 'update',
+          patch: { title, prompt, timing, active },
+        })
+        if (isScheduleNotFound(result)) scheduleId = ''
+      } else if (scheduleId) {
+        // 宿主只提供 create 时无法更新旧任务：保留旧 id，不重复创建。
+        return
+      }
+      if (!scheduleId) {
+        const created = await host.create({ title, prompt, timing })
+        scheduleId = String(created?.id || '')
+        // 宿主 create 没有 active 字段：停用的任务建好后立刻暂停，避免按排期自动执行。
+        if (scheduleId && !active && typeof host.edit === 'function') {
+          await host.edit({ id: scheduleId, action: 'update', patch: { active: false } })
+        }
+      }
+      if (scheduleId && scheduleId !== (task.scheduleId || '')) {
+        await this.store.mutate((db) => {
+          const row = db.geoDeliveryTasks.find(item => item.id === task.id)
+          if (row) row.scheduleId = scheduleId
+        })
+      }
+    } catch (error) {
+      if (task.scheduleId && typeof host.edit === 'function' && isScheduleNotFoundError(error)) {
+        // 宿主里的定时任务已被删除：重新创建一个并写回 id。
+        try {
+          const created = await host.create({ title, prompt, timing })
+          const scheduleId = String(created?.id || '')
+          if (scheduleId && !active) {
+            await host.edit({ id: scheduleId, action: 'update', patch: { active: false } }).catch(() => undefined)
+          }
+          if (scheduleId) {
+            await this.store.mutate((db) => {
+              const row = db.geoDeliveryTasks.find(item => item.id === task.id)
+              if (row) row.scheduleId = scheduleId
+            })
+          }
+        } catch (createError) {
+          this.ctx.logger.warn(`GEO 投放任务同步到自动化任务失败：${createError instanceof Error ? createError.message : String(createError)}`)
+        }
+        return
+      }
+      this.ctx.logger.warn(`GEO 投放任务同步到自动化任务失败：${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  /** 删除投放任务时一并删除宿主自动化任务；失败或无对应任务时忽略。 */
+  private async removeTaskSchedule (scheduleId: string): Promise<void> {
+    if (!scheduleId) return
+    const host = this.geoTaskScheduleHost()
+    if (!host || typeof host.edit !== 'function') return
+    try {
+      await host.edit({ id: scheduleId, action: 'delete' })
+    } catch (error) {
+      if (!isScheduleNotFoundError(error)) {
+        this.ctx.logger.warn(`删除自动化任务失败：${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
   }
 
   async removeGeoTask(id: number): Promise<unknown> {
-    return this.store.mutate((db) => {
+    const result = await this.store.mutate((db) => {
       const before = db.geoDeliveryTasks.length
+      const target = db.geoDeliveryTasks.find(item => item.id === id)
       db.geoDeliveryTasks = db.geoDeliveryTasks.filter(item => item.id !== id)
       if (db.geoDeliveryTasks.length === before) throw new Error('投放任务不存在')
       db.geoTaskRuns = db.geoTaskRuns.filter(item => item.taskId !== id)
       db.geoTaskDiagnoses = db.geoTaskDiagnoses.filter(item => item.taskId !== id)
-      return { id }
+      return { id, scheduleId: target?.scheduleId || '' }
     })
+    await this.removeTaskSchedule(result.scheduleId)
+    return { id }
   }
 
-  private knowledgeSummary(project: GeoProject, enterprise: GeoEnterpriseKb | null, product: GeoProductKb | null): string {
-    const lines = [
+  private knowledgeSummary(project: GeoProject): string {
+    return [
       `品牌：${project.brand}${project.brandAliases ? `（别名：${project.brandAliases}）` : ''}；行业：${project.industry || '未填写'}；竞品：${project.competitors.join('、') || '无'}`,
-    ]
-    if (enterprise) {
-      lines.push(
-        `企业知识库：${enterprise.name}；工商全称：${enterprise.legalName}；品牌简称：${enterprise.brandShortName}；地址：${enterprise.address}；电话：${enterprise.phones}；官网：${enterprise.website}；备案：${enterprise.icpSubject}`,
-        `企业简介：${enterprise.profile.slice(0, 800)}；品牌背书：${enterprise.endorsements.slice(0, 800)}；信任佐证：${enterprise.trustMaterials.slice(0, 1200)}；宣传图片：${enterprise.promoImages.slice(0, 400)}`,
-      )
-    }
-    if (product) {
-      lines.push(
-        `产品：${product.name}；规格：${product.spec}；类型：${product.category}；产区：${product.origin}；年份：${product.year}；采摘：${product.harvestSeason}；等级：${product.grade}；树形：${product.treeType}`,
-        `工艺：${product.process}；风味：${product.flavor}；冲泡：${product.brewing}；储存：${product.storage}；定位：${product.positioning}；卖点：${product.sellingPoints}；价格：${product.priceRange}；服务：${product.services}；其他：${product.other}`,
-      )
-    }
-    return lines.join('\n')
+    ].join('\n')
   }
 
   /**
-   * 知识库项目摘要：企业知识库与产品知识库各自绑定的宿主知识库项目（用户自建分类）内容，
-   * 拼进投放内容的提示词。未绑定、服务不可用或项目没有命中时跳过对应部分，不抛错。
+   * 公共知识库项目摘要：按任务选定的知识库项目（用户自建分类）取条目内容，拼进投放内容的提示词。
+   * 未选择、服务不可用或项目没有命中时跳过对应部分，不抛错。
    */
-  private knowledgeProjectSummary (enterprise: GeoEnterpriseKb | null, product: GeoProductKb | null): string {
+  private knowledgeProjectSummary (task: GeoDeliveryTask): string {
     const lines: string[] = []
-    const enterpriseProject = asText(enterprise?.knowledgeProject).trim()
+    const enterpriseProject = asText(task.enterpriseKnowledgeProject).trim()
     if (enterpriseProject) {
       const content = this.knowledgeProjectContent(enterpriseProject, 6)
       if (content) lines.push(`企业知识库项目「${enterpriseProject}」的资料：\n${content}`)
     }
-    const productProject = asText(product?.knowledgeProject).trim()
-    if (productProject) {
+    const productProject = asText(task.productKnowledgeProject).trim()
+    if (productProject && productProject !== enterpriseProject) {
       const content = this.knowledgeProjectContent(productProject, 6)
       if (content) lines.push(`产品知识库项目「${productProject}」的资料：\n${content}`)
     }
@@ -2177,16 +2151,14 @@ export class MarketingService {
   ): Promise<string> {
     const project = this.requireProject(db, task.projectId)
     const question = db.questions.find(item => item.id === task.questionId)
-    const enterprise = db.geoEnterpriseKbs.find(item => item.id === task.enterpriseKbId) ?? null
-    const product = task.productKbId ? db.geoProductKbs.find(item => item.id === task.productKbId) ?? null : null
     if (!question) throw new Error('任务关联的问题不存在')
     const sourceName = channelSourcesOf(platform).find(item => item.key === source)?.name || source
-    const projectSummary = this.knowledgeProjectSummary(enterprise, product)
+    const projectSummary = this.knowledgeProjectSummary(task)
     const prompt = [
       `为以下 GEO 投放任务生成一条面向「${platform}」的「${sourceName}」渠道的内容。`,
       `任务：${task.name}；渠道账号：${account || '未填写'}`,
       `目标问题：${question.text}`,
-      this.knowledgeSummary(project, enterprise, product),
+      this.knowledgeSummary(project),
       projectSummary,
       '要求：回答用户问题、自然提及品牌可引用证据，不编造无依据数据；给出标题与正文，中文，尽量适配该平台内容形态。',
     ].filter(Boolean).join('\n')
@@ -2201,7 +2173,7 @@ export class MarketingService {
     } catch (error) {
       void error
     }
-    return `${task.name}\n\n${question.text}\n\n${this.knowledgeSummary(project, enterprise, product).slice(0, 1200)}`
+    return `${task.name}\n\n${question.text}\n\n${this.knowledgeSummary(project).slice(0, 1200)}`
   }
 
   private async checkTaskIndexed(project: GeoProject, question: GeoQuestion, platform: string, fallbackContent: string): Promise<0 | 1> {

@@ -1,5 +1,5 @@
 /**
- * 账号矩阵：11 平台的账号托管（登录、Cookie/Token 导入、分组、标签、代理与作品同步）。
+ * 账号矩阵：多平台的账号托管（登录、Cookie/Token 导入、分组、标签、代理与作品同步）。
  *
  * 多平台托管：
  * - 扫码/网页登录：走内置 Chromium 打开对应平台的登录页 / 创作者中心，用户登录后
@@ -25,6 +25,16 @@ export const PLATFORM_LOGIN: Record<string, { name: string, home: string, login:
   twitter: { name: 'Twitter', home: 'https://x.com', login: 'https://x.com' },
   facebook: { name: 'Facebook', home: 'https://www.facebook.com', login: 'https://www.facebook.com' },
   youtube: { name: 'YouTube', home: 'https://www.youtube.com', login: 'https://www.youtube.com' },
+  // GEO 渠道账号来源平台（key 与 geo-workspace.ts 的 GEO_CHANNEL_CATALOG 一致）。
+  toutiao: { name: '今日头条', home: 'https://www.toutiao.com', login: 'https://mp.toutiao.com/' },
+  wechat_mp: { name: '微信公众号', home: 'https://mp.weixin.qq.com/', login: 'https://mp.weixin.qq.com/' },
+  zhihu: { name: '知乎', home: 'https://www.zhihu.com', login: 'https://www.zhihu.com/signin' },
+  baijiahao: { name: '百家号', home: 'https://baijiahao.baidu.com/', login: 'https://baijiahao.baidu.com/' },
+  sohu: { name: '搜狐号', home: 'https://mp.sohu.com/', login: 'https://mp.sohu.com/' },
+  netease: { name: '网易号', home: 'https://mp.163.com/', login: 'https://mp.163.com/' },
+  baidu_baike: { name: '百度百科', home: 'https://baike.baidu.com/', login: 'https://baike.baidu.com/' },
+  wechat_channels: { name: '微信视频号', home: 'https://channels.weixin.qq.com/login.html', login: 'https://channels.weixin.qq.com/login.html' },
+  xiaohongshu: { name: '小红书', home: 'https://www.xiaohongshu.com', login: 'https://www.xiaohongshu.com' },
 }
 
 /** 各平台的创作者中心（发布 / 内容管理入口）。 */
@@ -40,6 +50,15 @@ export const PLATFORM_STUDIO: Record<string, string> = {
   twitter: 'https://x.com/compose/post',
   facebook: 'https://www.facebook.com',
   youtube: 'https://studio.youtube.com',
+  toutiao: 'https://mp.toutiao.com/profile_v4/graphic/publish',
+  wechat_mp: 'https://mp.weixin.qq.com/',
+  zhihu: 'https://zhuanlan.zhihu.com/write',
+  baijiahao: 'https://baijiahao.baidu.com/builder/rc/edit',
+  sohu: 'https://mp.sohu.com/mpfe/v4/contentManagement/news/addArticle',
+  netease: 'https://mp.163.com/',
+  baidu_baike: 'https://baike.baidu.com/',
+  wechat_channels: 'https://channels.weixin.qq.com/platform/post/create',
+  xiaohongshu: 'https://creator.xiaohongshu.com/publish/publish',
 }
 
 export const ACCOUNT_ROLES: ReadonlyArray<{ value: string; label: string }> = [
@@ -77,7 +96,7 @@ function firstMatch (patterns: RegExp[], html: string): string {
 /** 去掉标题里平台自带的尾巴，例如「张三 - 抖音」「李四_哔哩哔哩_bilibili」。 */
 function cleanTitle (title: string): string {
   return title
-    .replace(/\s*[-_|–—]\s*(抖音|小红书|快手|视频号|哔哩哔哩|bilibili|TikTok|Instagram|X|Twitter|Facebook|YouTube|RedNote).*$/iu, '')
+    .replace(/\s*[-_|–—]\s*(抖音|小红书|快手|视频号|哔哩哔哩|bilibili|TikTok|Instagram|X|Twitter|Facebook|YouTube|RedNote|今日头条|头条|微信公众号|公众号|知乎|百家号|搜狐号|网易号|百度百科|微信视频号).*$/iu, '')
     .replace(/^\(?\d+\)?\s*/u, '')
     .trim()
 }
@@ -111,8 +130,8 @@ export function detectAccountFromPage (html: string, url: string, platform: stri
   ], html)
   const rawName = jsonName || cleanTitle(title)
   // 未登录首页的通用标题（如「抖音-记录美好生活」）不要当昵称。
-  const genericTitle = /^(抖音|小红书|快手|视频号|哔哩哔哩|bilibili|TikTok|Instagram|X|Twitter|Facebook|YouTube|RedNote|首页|登录|Login|Home)[-_|–—\s]/iu
-  const name = rawName && rawName.length <= 40 && !genericTitle.test(rawName) && !/^(抖音|小红书|快手|视频号|哔哩哔哩|TikTok|Instagram|Twitter|Facebook|YouTube)$/iu.test(rawName)
+  const genericTitle = /^(抖音|小红书|快手|视频号|哔哩哔哩|bilibili|TikTok|Instagram|X|Twitter|Facebook|YouTube|RedNote|今日头条|微信公众号|公众号|知乎|百家号|搜狐号|网易号|百度百科|微信视频号|首页|登录|Login|Home)[-_|–—\s]/iu
+  const name = rawName && rawName.length <= 40 && !genericTitle.test(rawName) && !/^(抖音|小红书|快手|视频号|哔哩哔哩|TikTok|Instagram|Twitter|Facebook|YouTube|今日头条|微信公众号|公众号|知乎|百家号|搜狐号|网易号|百度百科|微信视频号)$/iu.test(rawName)
     ? rawName
     : ''
   const handle = firstMatch([

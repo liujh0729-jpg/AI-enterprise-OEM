@@ -88,67 +88,6 @@ export interface GeoQuestion {
   updatedAt: string
 }
 
-export interface GeoAttachment {
-  id: string
-  name: string
-  mime: string
-  size: number
-  kind: 'word' | 'pdf' | 'excel' | 'image' | 'other'
-  base64?: string
-  note?: string
-}
-
-/** 企业通用知识库：字段对齐需求文档图2。 */
-export interface GeoEnterpriseKb {
-  id: number
-  projectId: number
-  name: string
-  legalName: string
-  brandName: string
-  brandShortName: string
-  address: string
-  phones: string
-  website: string
-  icpSubject: string
-  profile: string
-  endorsements: string
-  promoImages: string
-  trustMaterials: string
-  attachments: GeoAttachment[]
-  /** 绑定的宿主知识库项目（分类）名；为空表示不绑定。由用户自建，可任意选择。 */
-  knowledgeProject: string
-  createdAt: string
-  updatedAt: string
-}
-
-/** 产品知识库（SKS 单品）：字段对齐需求文档产品知识库要求。 */
-export interface GeoProductKb {
-  id: number
-  projectId: number
-  name: string
-  /** 绑定的宿主知识库项目（分类）名；为空表示不绑定。由用户自建，可任意选择。 */
-  knowledgeProject: string
-  spec: string
-  category: string
-  origin: string
-  year: string
-  harvestSeason: string
-  grade: string
-  treeType: string
-  process: string
-  flavor: string
-  brewing: string
-  storage: string
-  positioning: string
-  sellingPoints: string
-  priceRange: string
-  services: string
-  other: string
-  images: GeoAttachment[]
-  createdAt: string
-  updatedAt: string
-}
-
 /** 问题词库：同一项目可建多个，用于承接关键词蒸馏与人工批量问题。 */
 export interface GeoQuestionLibrary {
   id: number
@@ -178,7 +117,7 @@ export interface GeoChannelCatalogItem {
   sources: GeoChannelSource[]
 }
 
-/** GEO 投放任务：问题 + 企业知识库 + 产品知识库 -> 多平台渠道账号投放。 */
+/** GEO 投放任务：问题 + 公共知识库项目（企业 / 产品各可选一个）-> 多平台渠道账号投放。 */
 export interface GeoDeliveryTask {
   id: number
   projectId: number
@@ -190,10 +129,14 @@ export interface GeoDeliveryTask {
   /** `${platform}:${source}` -> 账号信息 */
   accounts: Record<string, string>
   questionId: number
-  enterpriseKbId: number
-  productKbId: number
+  /** 直接引用的公共知识库项目（分类）名；空串表示未绑定。知识库对所有插件公共开放。 */
+  enterpriseKnowledgeProject: string
+  /** 直接引用的公共知识库项目（分类）名；空串表示未绑定。 */
+  productKnowledgeProject: string
   auto: boolean
   cron: string
+  /** 宿主「自动化任务」里的对应任务 id；未同步或宿主不可用时为空。 */
+  scheduleId?: string
   lastRunAt: string
   nextRunAt: string
   createdAt: string
@@ -666,7 +609,7 @@ export interface ObjectionPreset {
 }
 
 export type CounterKey = 'projects' | 'questions' | 'batches' | 'observations' | 'topics' | 'runs' | 'items'
-  | 'geoEnterpriseKbs' | 'geoProductKbs' | 'geoQuestionLibraries' | 'geoDeliveryTasks' | 'geoTaskRuns' | 'geoTaskDiagnoses'
+  | 'geoQuestionLibraries' | 'geoDeliveryTasks' | 'geoTaskRuns' | 'geoTaskDiagnoses'
   | 'skills' | 'skillRuns' | 'artifacts' | 'navCategories' | 'navItems'
   | 'distributionContents' | 'distributionLogs'
   | 'articles' | 'articlePublishLogs' | 'loops'
@@ -692,8 +635,6 @@ export interface MarketingDatabase {
   observations: GeoObservation[]
   topics: GeoTopic[]
   runs: GeoCollectRun[]
-  geoEnterpriseKbs: GeoEnterpriseKb[]
-  geoProductKbs: GeoProductKb[]
   geoQuestionLibraries: GeoQuestionLibrary[]
   geoDeliveryTasks: GeoDeliveryTask[]
   geoTaskRuns: GeoTaskRun[]

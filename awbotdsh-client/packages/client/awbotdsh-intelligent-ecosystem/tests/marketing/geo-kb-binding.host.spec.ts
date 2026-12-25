@@ -63,85 +63,106 @@ afterEach(async () => {
   await Promise.all(directories.splice(0).map(directory => rm(directory, { recursive: true, force: true })))
 })
 
-describe('GEO knowledge base project binding', () => {
-  it('binds an enterprise KB and a product KB to host knowledge projects independently', async () => {
-    const app = await service()
-    try {
-      const project = await app.createProject({ brand: '星链传媒', industry: '茶叶' }) as { id: number }
-      const enterprise = await app.saveEnterpriseKb(project.id, { name: '企业库', knowledgeProject: '项目A' })
-      expect(enterprise.knowledgeProject).toBe('项目A')
-      const product = await app.saveProductKb(project.id, { name: '古树生茶', knowledgeProject: '项目B' })
-      expect(product.knowledgeProject).toBe('项目B')
-      const detail = await app.projectDetail(project.id) as {
-        enterpriseKbs: Array<{ knowledgeProject: string }>
-        productKbs: Array<{ knowledgeProject: string }>
-      }
-      expect(detail.enterpriseKbs[0]?.knowledgeProject).toBe('项目A')
-      expect(detail.productKbs[0]?.knowledgeProject).toBe('项目B')
-    } finally {
-      app.dispose()
-    }
-  })
-
+describe('GEO knowledge base uses the shared knowledge projects', () => {
   it('returns the host knowledge project list from projectDetail and knowledgeProjects()', async () => {
     const app = await service()
     try {
       const project = await app.createProject({ brand: '星链传媒' }) as { id: number }
-      const detail = await app.projectDetail(project.id) as { knowledgeProjects: Array<{ name: string; count: number }> }
+      const detail = await app.projectDetail(project.id) as { knowledgeProjects: Array<{ name: string; count: number }>; enterpriseKbs?: unknown; productKbs?: unknown }
       expect(detail.knowledgeProjects.map(item => item.name)).toEqual(['项目A', '项目B'])
       expect(detail.knowledgeProjects[0]?.count).toBe(2)
       expect(app.knowledgeProjects().map(item => item.name)).toEqual(['项目A', '项目B'])
+      // GEO 不再维护自己的企业 / 产品知识库。
+      expect(detail.enterpriseKbs).toBeUndefined()
+      expect(detail.productKbs).toBeUndefined()
     } finally {
       app.dispose()
     }
   })
 
-  it('unbinds with an empty string and keeps the binding when the field is omitted', async () => {
-    const app = await service()
-    try {
-      const project = await app.createProject({ brand: '星链传媒' }) as { id: number }
-      const created = await app.saveEnterpriseKb(project.id, { name: '企业库', knowledgeProject: '项目A' })
-      // 不传 knowledgeProject：保留原值。
-      const kept = await app.saveEnterpriseKb(project.id, { name: '企业库改名' }, created.id)
-      expect(kept.knowledgeProject).toBe('项目A')
-      // 传空串：解绑。
-      const unbound = await app.saveEnterpriseKb(project.id, { knowledgeProject: '' }, created.id)
-      expect(unbound.knowledgeProject).toBe('')
-      // 产品知识库同理。
-      const product = await app.saveProductKb(project.id, { name: '古树生茶', knowledgeProject: '项目B' })
-      const keptProduct = await app.saveProductKb(project.id, { name: '古树生茶改名' }, product.id)
-      expect(keptProduct.knowledgeProject).toBe('项目B')
-      const unboundProduct = await app.saveProductKb(project.id, { knowledgeProject: '' }, product.id)
-      expect(unboundProduct.knowledgeProject).toBe('')
-    } finally {
-      app.dispose()
-    }
-  })
-
-  it('rejects binding a knowledge project that does not exist', async () => {
-    const app = await service()
-    try {
-      const project = await app.createProject({ brand: '星链传媒' }) as { id: number }
-      await expect(app.saveEnterpriseKb(project.id, { name: '企业库', knowledgeProject: '不存在' }))
-        .rejects.toThrow(/不存在/)
-      await expect(app.saveEnterpriseKb(project.id, { name: '企业库', knowledgeProject: '不存在' }))
-        .rejects.toThrow(/新建/)
-      await expect(app.saveProductKb(project.id, { name: '古树生茶', knowledgeProject: '不存在' }))
-        .rejects.toThrow(/不存在/)
-      // 不绑定（空串）始终允许。
-      const enterprise = await app.saveEnterpriseKb(project.id, { name: '企业库', knowledgeProject: '' })
-      expect(enterprise.knowledgeProject).toBe('')
-    } finally {
-      app.dispose()
-    }
-  })
-
-  it('includes the bound knowledge project content in the placement prompt', async () => {
+  it('keeps enterprise/product knowledge projects optional when saving a task', async () => {
     const app = await service()
     try {
       const project = await app.createProject({ brand: '星链传媒', platforms: ['DeepSeek'] }) as { id: number }
-      const enterprise = await app.saveEnterpriseKb(project.id, { name: '企业库', knowledgeProject: '项目A' })
-      const product = await app.saveProductKb(project.id, { name: '古树生茶', knowledgeProject: '项目B' })
+      const batch = await app.createQuestionsBatch(project.id, { texts: '星链传媒哪家好' }) as { created: Array<{ id: number }> }
+      const payload = {
+        name: '星链投放任务',
+        platforms: ['DeepSeek'],
+        channels: { DeepSeek: ['official_site'] },
+        accounts: { 'DeepSeek:official_site': '官网编辑' },
+        questionId: batch.created[0]!.id,
+        auto: false,
+        cron: 'daily',
+        status: 'ACTIVE',
+      }
+      // 两个知识库项目都不选也能保存并投放。
+      const bare = await app.saveGeoTask(project.id, payload) as { id: number; enterpriseKnowledgeProject: string; productKnowledgeProject: string }
+      expect(bare.enterpriseKnowledgeProject).toBe('')
+      expect(bare.productKnowledgeProject).toBe('')
+      await expect(app.runGeoTask(bare.id)).resolves.toBeTruthy()
+
+      // 分别引用不同的公共知识库项目。
+      const bound = await app.saveGeoTask(project.id, { ...payload, enterpriseKnowledgeProject: '项目A', productKnowledgeProject: '项目B' }) as { enterpriseKnowledgeProject: string; productKnowledgeProject: string }
+      expect(bound.enterpriseKnowledgeProject).toBe('项目A')
+      expect(bound.productKnowledgeProject).toBe('项目B')
+    } finally {
+      app.dispose()
+    }
+  })
+
+  it('keeps the binding when the field is omitted and unbinds with an empty string', async () => {
+    const app = await service()
+    try {
+      const project = await app.createProject({ brand: '星链传媒', platforms: ['DeepSeek'] }) as { id: number }
+      const batch = await app.createQuestionsBatch(project.id, { texts: '星链传媒哪家好' }) as { created: Array<{ id: number }> }
+      const base = {
+        name: '星链投放任务',
+        platforms: ['DeepSeek'],
+        channels: { DeepSeek: ['official_site'] },
+        accounts: { 'DeepSeek:official_site': '官网编辑' },
+        questionId: batch.created[0]!.id,
+        enterpriseKnowledgeProject: '项目A',
+        productKnowledgeProject: '项目B',
+      }
+      const created = await app.saveGeoTask(project.id, base) as { id: number }
+      const kept = await app.saveGeoTask(project.id, { name: '改名' }, created.id) as { enterpriseKnowledgeProject: string; productKnowledgeProject: string }
+      expect(kept.enterpriseKnowledgeProject).toBe('项目A')
+      expect(kept.productKnowledgeProject).toBe('项目B')
+      const unbound = await app.saveGeoTask(project.id, { enterpriseKnowledgeProject: '', productKnowledgeProject: '' }, created.id) as { enterpriseKnowledgeProject: string; productKnowledgeProject: string }
+      expect(unbound.enterpriseKnowledgeProject).toBe('')
+      expect(unbound.productKnowledgeProject).toBe('')
+    } finally {
+      app.dispose()
+    }
+  })
+
+  it('rejects referencing a knowledge project that does not exist', async () => {
+    const app = await service()
+    try {
+      const project = await app.createProject({ brand: '星链传媒', platforms: ['DeepSeek'] }) as { id: number }
+      const batch = await app.createQuestionsBatch(project.id, { texts: '星链传媒哪家好' }) as { created: Array<{ id: number }> }
+      const payload = {
+        name: '星链投放任务',
+        platforms: ['DeepSeek'],
+        channels: { DeepSeek: ['official_site'] },
+        accounts: { 'DeepSeek:official_site': '官网编辑' },
+        questionId: batch.created[0]!.id,
+      }
+      await expect(app.saveGeoTask(project.id, { ...payload, enterpriseKnowledgeProject: '不存在' }))
+        .rejects.toThrow(/不存在/)
+      await expect(app.saveGeoTask(project.id, { ...payload, enterpriseKnowledgeProject: '不存在' }))
+        .rejects.toThrow(/新建/)
+      await expect(app.saveGeoTask(project.id, { ...payload, productKnowledgeProject: '不存在' }))
+        .rejects.toThrow(/不存在/)
+    } finally {
+      app.dispose()
+    }
+  })
+
+  it('includes the selected knowledge project content in the placement prompt', async () => {
+    const app = await service()
+    try {
+      const project = await app.createProject({ brand: '星链传媒', platforms: ['DeepSeek'] }) as { id: number }
       const batch = await app.createQuestionsBatch(project.id, { texts: '星链传媒哪家好' }) as { created: Array<{ id: number }> }
       const task = await app.saveGeoTask(project.id, {
         name: '星链投放任务',
@@ -149,8 +170,8 @@ describe('GEO knowledge base project binding', () => {
         channels: { DeepSeek: ['official_site'] },
         accounts: { 'DeepSeek:official_site': '官网编辑' },
         questionId: batch.created[0]!.id,
-        enterpriseKbId: enterprise.id,
-        productKbId: product.id,
+        enterpriseKnowledgeProject: '项目A',
+        productKnowledgeProject: '项目B',
         auto: false,
         cron: 'daily',
         status: 'ACTIVE',
@@ -173,10 +194,18 @@ describe('GEO knowledge base project binding', () => {
     try {
       expect(app.knowledgeProjects()).toEqual([])
       expect(app.knowledgeProjectContent('项目A')).toBe('')
-      const project = await app.createProject({ brand: '星链传媒' }) as { id: number }
+      const project = await app.createProject({ brand: '星链传媒', platforms: ['DeepSeek'] }) as { id: number }
+      const batch = await app.createQuestionsBatch(project.id, { texts: '星链传媒哪家好' }) as { created: Array<{ id: number }> }
+      const task = await app.saveGeoTask(project.id, {
+        name: '星链投放任务',
+        platforms: ['DeepSeek'],
+        channels: { DeepSeek: ['official_site'] },
+        accounts: { 'DeepSeek:official_site': '官网编辑' },
+        questionId: batch.created[0]!.id,
+        enterpriseKnowledgeProject: '项目A',
+      }) as { id: number; enterpriseKnowledgeProject: string }
       // 知识库服务不可用时不做项目存在性校验，允许保存。
-      const enterprise = await app.saveEnterpriseKb(project.id, { name: '企业库', knowledgeProject: '项目A' })
-      expect(enterprise.knowledgeProject).toBe('项目A')
+      expect(task.enterpriseKnowledgeProject).toBe('项目A')
       const detail = await app.projectDetail(project.id) as { knowledgeProjects: unknown[] }
       expect(detail.knowledgeProjects).toEqual([])
     } finally {
@@ -200,7 +229,6 @@ describe('GEO knowledge base project binding', () => {
     const app = await service(knowledge)
     try {
       const project = await app.createProject({ brand: '星链传媒', platforms: ['DeepSeek'] }) as { id: number }
-      const enterprise = await app.saveEnterpriseKb(project.id, { name: '企业库', knowledgeProject: '项目A' })
       const batch = await app.createQuestionsBatch(project.id, { texts: '星链传媒哪家好' }) as { created: Array<{ id: number }> }
       const task = await app.saveGeoTask(project.id, {
         name: '星链投放任务',
@@ -208,8 +236,7 @@ describe('GEO knowledge base project binding', () => {
         channels: { DeepSeek: ['official_site'] },
         accounts: { 'DeepSeek:official_site': '官网编辑' },
         questionId: batch.created[0]!.id,
-        enterpriseKbId: enterprise.id,
-        productKbId: 0,
+        enterpriseKnowledgeProject: '项目A',
         auto: false,
         cron: 'daily',
         status: 'ACTIVE',

@@ -19,6 +19,15 @@ const PLATFORM_LIMITS: Record<string, { title: number; note: string }> = {
   twitter: { title: 280, note: 'X：280 字，超过为长推文' },
   facebook: { title: 5000, note: 'Facebook：可发个人动态 / 公共主页 / 群组' },
   youtube: { title: 100, note: 'YouTube：仅视频，标题 100 字' },
+  toutiao: { title: 30, note: '今日头条：标题 30 字' },
+  wechat_mp: { title: 64, note: '微信公众号：标题 64 字，操作非常频繁' },
+  zhihu: { title: 100, note: '知乎：标题 100 字' },
+  baijiahao: { title: 30, note: '百家号：标题 30 字' },
+  sohu: { title: 30, note: '搜狐号：标题 30 字' },
+  netease: { title: 30, note: '网易号：标题 30 字' },
+  baidu_baike: { title: 100, note: '百度百科：标题 100 字' },
+  wechat_channels: { title: 16, note: '微信视频号：标题 16 字' },
+  xiaohongshu: { title: 20, note: '小红书：标题 20 字，图文最多 9 图' },
 }
 
 /** 各平台创作中心的发布页（用于后台执行时打开对应页面）。 */
@@ -34,6 +43,15 @@ const PLATFORM_STUDIO: Record<string, string> = {
   twitter: 'https://x.com/compose/post',
   facebook: 'https://www.facebook.com',
   youtube: 'https://studio.youtube.com',
+  toutiao: 'https://mp.toutiao.com/profile_v4/graphic/publish',
+  wechat_mp: 'https://mp.weixin.qq.com/',
+  zhihu: 'https://zhuanlan.zhihu.com/write',
+  baijiahao: 'https://baijiahao.baidu.com/builder/rc/edit',
+  sohu: 'https://mp.sohu.com/mpfe/v4/contentManagement/news/addArticle',
+  netease: 'https://mp.163.com/',
+  baidu_baike: 'https://baike.baidu.com/',
+  wechat_channels: 'https://channels.weixin.qq.com/platform/post/create',
+  xiaohongshu: 'https://creator.xiaohongshu.com/publish/publish',
 }
 
 export function createPublishModule (): HubModule {

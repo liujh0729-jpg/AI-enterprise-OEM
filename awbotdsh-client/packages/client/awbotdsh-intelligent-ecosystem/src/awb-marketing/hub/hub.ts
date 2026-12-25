@@ -18,10 +18,12 @@ import type { MarketingSettings, TextSelection } from '../types.ts'
 import type { HubStore } from './hub-store.ts'
 import type { HubBrowser } from './hub-browser.ts'
 
-/** 11 个平台（与 CreatorHub 一致），key 是内部标识。 */
+/** 新媒体矩阵支持的平台（原 CreatorHub 平台 + GEO 渠道账号来源平台），key 是内部标识。 */
 export const HUB_PLATFORMS = [
   'douyin', 'xhs', 'rednote', 'kuaishou', 'channels', 'tiktok',
   'bilibili', 'instagram', 'twitter', 'facebook', 'youtube',
+  'toutiao', 'wechat_mp', 'zhihu', 'baijiahao', 'sohu', 'netease',
+  'baidu_baike', 'wechat_channels', 'xiaohongshu',
 ] as const
 export type HubPlatform = typeof HUB_PLATFORMS[number]
 
