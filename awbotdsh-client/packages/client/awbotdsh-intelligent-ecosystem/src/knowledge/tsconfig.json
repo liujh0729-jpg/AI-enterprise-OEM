@@ -26,6 +26,6 @@
     // 知识中心页面是浏览器脚本（非模块），匿名回调参数不强制标注；严格模式的其余检查保持开启。
     "noImplicitAny": false
   },
-  "include": ["**/*.ts", "../shared/device-binding.ts", "../shared/narrow.ts", "../shared/url-policy.ts"],
+  "include": ["**/*.ts", "../shared/device-binding.ts", "../shared/media-api.ts", "../shared/narrow.ts", "../shared/url-policy.ts"],
   "exclude": ["panel"]
 }

@@ -292,8 +292,11 @@ function currentSessionId(ctx: Context): string {
 /**
  * 把提示词写进当前会话的对话输入框（不发送，用户可修改后再提交）。
  * 当前会话不可写时退回到 uiWorkspace.startSession，在新会话里预填。
+ * @param ctx - 客户端上下文。
+ * @param prompt - 要预填的提示词。
+ * @param mode - 输入框已有草稿时的处理方式：`replace` 覆盖（默认），`append` 追加。
  */
-function fillConversationDraft(ctx: Context, prompt: string): void {
+function fillConversationDraft(ctx: Context, prompt: string, mode: 'replace' | 'append' = 'replace'): void {
   const sessionId = currentSessionId(ctx)
   const sessions = ctx.get('sessions') as { binding?: (id: string) => unknown } | undefined
   const binding = sessionId ? sessions?.binding?.(sessionId) : undefined
@@ -302,7 +305,7 @@ function fillConversationDraft(ctx: Context, prompt: string): void {
   } | undefined
   if (binding !== undefined && conversation?.input?.requestDraftInitialization !== undefined) {
     try {
-      if (conversation.input.requestDraftInitialization(binding, { prompt, whenDraftExists: 'replace' }) !== 'blocked') return
+      if (conversation.input.requestDraftInitialization(binding, { prompt, whenDraftExists: mode }) !== 'blocked') return
     } catch {
       // 当前会话不可写：退回新建会话预填。
     }
@@ -311,7 +314,7 @@ function fillConversationDraft(ctx: Context, prompt: string): void {
     | { startSession?: (workspaceId?: undefined, options?: { prompt?: string; whenDraftExists?: 'replace' | 'append' | 'keep' }) => void }
     | undefined
   try {
-    workspace?.startSession?.(undefined, { prompt, whenDraftExists: 'replace' })
+    workspace?.startSession?.(undefined, { prompt, whenDraftExists: mode })
   } catch {
     // 没有可用工作区或会话时静默，不影响面板。
   }
@@ -319,8 +322,8 @@ function fillConversationDraft(ctx: Context, prompt: string): void {
 
 /** 右栏「AI 处理」页面里待打开的文档（面板点击 AI 时登记，页面 ready 后投递）。 */
 interface AiSideDocument {
-  what: 'word' | 'excel' | 'ppt'
-  id: number
+  what: string
+  id: string | number
 }
 
 /** 右栏功能页 iframe 与待打开文档的登记表。 */
@@ -453,8 +456,10 @@ function DocumentHandoff(props: {
   createElement('strong', null, name),
   props.what
     ? createElement('span', { style: { opacity: 0.75 } }, props.t('handoff.openingIn', { kind: kindLabel }))
-    : createElement('span', { style: { opacity: 0.75, color: 'var(--dsw-alias-state-warning-primary, #b45309)' } }, props.t('handoff.unsupported')),
-  createElement('span', { style: { opacity: 0.55, maxWidth: 420 } }, props.t('handoff.hint')),
+    : createElement('span', { style: { opacity: 0.75, color: 'var(--dsw-alias-state-warning-primary, #b45309)' } }, props.t('artifact.handoffUnsupported')),
+  props.what
+    ? createElement('span', { style: { opacity: 0.55, maxWidth: 420 } }, props.t('artifact.handoffHint'))
+    : null,
   props.what
     ? createElement('button', {
       type: 'button',
@@ -463,15 +468,16 @@ function DocumentHandoff(props: {
         padding: '6px 14px', borderRadius: 8, border: '1px solid var(--dsw-alias-border-l2, #d1d5db)',
         background: 'transparent', color: 'inherit', cursor: 'pointer', font: 'inherit',
       },
-    }, props.t('handoff.reopen'))
+    }, props.t('artifact.handoffReopen'))
     : null)
 }
 
 /**
  * 把 Agent 生成的文件交给本插件自己的编辑器打开。
  *
- * 注册比内置预览优先级更高的实现（priority: extension），挂载时切到日常工作主面板，
- * 面板就绪后由 connectFrame 把 { what, path, sessionId } 转发过去。
+ * 注册与内置预览同级（priority: builtin）的备用实现，挂载时切到日常工作主面板，
+ * 面板就绪后由 connectFrame 把 { what, path, sessionId } 转发过去；
+ * 文档预览工具栏的「在 AI 编辑器中打开」按钮走同一个交付队列。
  */
 function registerDocumentHandoff(ctx: Context, handoff: DocumentHandoffQueue): void {
   const previews = ctx.get('documentPreviews') as {
@@ -485,8 +491,8 @@ function registerDocumentHandoff(ctx: Context, handoff: DocumentHandoffQueue): v
     id: HANDOFF_PREVIEW_ID,
     extensions,
     binaryExtensions: ['docx', 'pptx', 'ppt', 'xlsx', 'xls'],
-    priority: 'extension',
-    title: () => 'AI Word/Markdown/HTML/社媒',
+    priority: 'builtin',
+    title: () => ctx.locale.bind(NS)('handoff.kindWord'),
     loading: 'bytes-complete',
     wrap: false,
   }), 'awbotdsh-intelligent-ecosystem: document handoff metadata')
@@ -521,6 +527,37 @@ function registerDocumentHandoff(ctx: Context, handoff: DocumentHandoffQueue): v
       onReopen: request,
       t: (key: string, vars?: Record<string, unknown>) => ctx.locale.bind(NS)(key as never, vars),
     })
+  }))
+  // 文档预览工具栏按钮：把当前预览的文件交给「日常工作」里的 AI 编辑器。
+  const t = ctx.locale.bind(NS)
+  handoffSlots.inject('sidebar.right.tab.document.actions', () => handoffSlots.register({
+    name: 'sidebar.right.tab.document.actions',
+    id: SLOT_ID + '-artifact-edit',
+    locale: NS,
+  }, (props: { absolutePath?: string; sessionId?: string }) => {
+    const absolutePath = typeof props.absolutePath === 'string' ? props.absolutePath : ''
+    const what = documentKindOf(absolutePath)
+    // 槽位是会话作用域：优先用当前预览文件所属会话，缺省再退回宿主当前会话。
+    const sessionId = typeof props.sessionId === 'string' && props.sessionId ? props.sessionId : currentSessionId(ctx)
+    // 不支持的类型（pdf、图片等）不显示按钮，避免点了没反应。
+    if (!what) return null
+    const openInEditor = (): void => {
+      if (!sessionId) {
+        ctx.logger.warn('open-in-editor ignored: no session id')
+        return
+      }
+      handoff.queueDocument({ what, path: absolutePath, sessionId })
+      handoff.drainPendingDocuments()
+      ctx.layout.selectPanel(DAILY_PANEL_ID)
+    }
+    return createElement('button', {
+      type: 'button',
+      onClick: openInEditor,
+      style: {
+        padding: '4px 10px', borderRadius: 8, border: '1px solid currentColor',
+        background: 'transparent', color: 'inherit', cursor: 'pointer', font: 'inherit',
+      },
+    }, t('artifact.handoffReopen'))
   }))
 }
 
@@ -651,6 +688,71 @@ function connectFrame(
           flushAiSideDocuments(options.aiSide)
         }
         if (prompt !== '') fillConversationDraft(ctx, prompt)
+      }
+    }
+    // 产物工作台「加到对话」：把产物引用（或预览文本）追加到当前对话草稿，不覆盖用户已写的内容。
+    if ('type' in event.data && event.data.type === 'awbotdsh-intelligent-work:add-artifact-to-chat') {
+      const payload = event.data as { kind?: unknown; id?: unknown; title?: unknown; text?: unknown }
+      const kind = typeof payload.kind === 'string' ? payload.kind : ''
+      const id = typeof payload.id === 'number' || typeof payload.id === 'string' ? String(payload.id) : ''
+      const title = typeof payload.title === 'string' ? payload.title : ''
+      const text = typeof payload.text === 'string' ? payload.text : ''
+      const reference = text !== ''
+        ? '```text\n' + text + '\n```\n'
+        : `@artifact:${kind}:${id} 《${title}》\n`
+      fillConversationDraft(ctx, reference, 'append')
+    }
+    // 产物工作台「预览」：先把产物导出到会话工作区的 ai-docs，再交给侧栏原生预览打开。
+    if ('type' in event.data && event.data.type === 'awbotdsh-intelligent-work:open-preview') {
+      const payload = event.data as { path?: unknown; sessionId?: unknown }
+      const path = typeof payload.path === 'string' ? payload.path : ''
+      // 面板可能带着导出时所在的会话 id；缺省才回退到宿主当前会话。
+      const sessionId = typeof payload.sessionId === 'string' && payload.sessionId ? payload.sessionId : currentSessionId(ctx)
+      const sidebarRight = ctx.get('sidebarRight') as NativeSidebarRight | undefined
+      if (sidebarRight === undefined) {
+        ctx.logger.warn('sidebarRight service is unavailable; cannot open preview')
+      } else if (path === '' || sessionId === '') {
+        ctx.logger.warn('open-preview ignored: missing path or sessionId')
+      } else {
+        sidebarRight.openResource(sessionFileAddress(sessionId, path))
+      }
+    }
+    // 编辑器里的「带选区/指令的 AI 编辑」：打开对应功能页、把文档带到右栏，并把修改指令追加进对话草稿。
+    if ('type' in event.data && event.data.type === 'awbotdsh-intelligent-work:ask-ai-edit') {
+      const payload = event.data as {
+        kind?: unknown
+        title?: unknown
+        what?: unknown
+        id?: unknown
+        instruction?: unknown
+        selection?: unknown
+      }
+      const kind = typeof payload.kind === 'string' ? payload.kind : ''
+      const title = typeof payload.title === 'string' ? payload.title : ''
+      const what = payload.what === 'word' || payload.what === 'excel' || payload.what === 'ppt' ? payload.what : ''
+      const id = Math.floor(Number(payload.id) || 0)
+      const instruction = typeof payload.instruction === 'string' ? payload.instruction : ''
+      const selection = typeof payload.selection === 'string' ? payload.selection : ''
+      const prompt = what === 'word'
+        ? `请帮我修改 AI Word「${title}」。\n【选中的内容】${selection}\n【修改要求】${instruction}\n【文档 id】${id}（可用 daily_word_project_create / daily_word_apply 读写）`
+        : what === 'excel'
+          ? `请帮我修改 AI Excel「${title}」。\n【选中的内容】${selection}\n【修改要求】${instruction}\n【文档 id】${id}（可用 daily_excel_list / daily_excel_apply 读写）`
+          : `请帮我修改 AI PPT「${title}」。\n【选中的内容】${selection}\n【修改要求】${instruction}\n【文档 id】${id}（可用 daily_ppt_project_create / daily_ppt_apply 改写）`
+      if (kind !== '') ctx.aiSurface.openPage(kind)
+      if (what !== '' && id > 0 && options.aiSide !== undefined) {
+        options.aiSide.pending.push({ what, id })
+        flushAiSideDocuments(options.aiSide)
+      }
+      fillConversationDraft(ctx, prompt, 'append')
+    }
+    // Agent 改完文档后：通知所有已就绪的右栏功能页 iframe 立即刷新当前文档。
+    // 只发给 aiSurface=side 的功能页帧，避免误刷新主面板里的日常工作页。
+    if ('type' in event.data && event.data.type === 'awbotdsh-intelligent-work:refresh-document') {
+      for (const target of options.aiSide?.targets ?? []) {
+        if (!target.ready) continue
+        const src = target.frame.getAttribute('src') ?? ''
+        if (src.indexOf('aiSurface=side') < 0) continue
+        target.frame.contentWindow?.postMessage({ type: 'awbotdsh-intelligent-work:refresh-document' }, window.location.origin)
       }
     }
     if ('type' in event.data && event.data.type === NEED_SESSION_MESSAGE) sendSession()
@@ -943,6 +1045,8 @@ export function apply(ctx: Context): void {
     { id: 'settings', titleKey: 'aiPage.marketing.settings' },
   ]
   const dailyPages: ReadonlyArray<{ readonly kind: string; readonly titleKey: InsightKey; readonly view: string }> = [
+    { kind: 'daily-artifacts', titleKey: 'aiPage.daily.artifacts', view: 'artifacts' },
+    { kind: 'daily-creation', titleKey: 'aiPage.daily.creation', view: 'creation' },
     { kind: 'daily-word', titleKey: 'aiPage.daily.word', view: 'word' },
     { kind: 'daily-ppt', titleKey: 'aiPage.daily.ppt', view: 'ppt' },
     { kind: 'daily-excel', titleKey: 'aiPage.daily.excel', view: 'excel' },

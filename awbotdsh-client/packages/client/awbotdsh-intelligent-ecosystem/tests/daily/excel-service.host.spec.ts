@@ -348,4 +348,16 @@ describe('excel defined names', () => {
     const project = await service.importXlsx({ bytes: withNames, filename: '带名称.xlsx' })
     expect(project.definedNames).toEqual({ 明细: '订单!$A$1:$D$3' })
   })
+
+  it('marks only the top-of-stack AI revision as revertable after a manual edit', async () => {
+    const id = await imported()
+    queue(JSON.stringify({ operations: [{ op: 'setCell', sheet: '订单', cell: 'B2', value: 60 }] }))
+    await service.applyInstruction(id, { instruction: '把笔记本单价改成 60' })
+    expect(service.revisions(id).map(item => item.canRevert)).toEqual([true])
+    await service.setCell(id, { sheet: '订单', cell: 'B2', value: 55 })
+    expect(service.revisions(id).map(item => item.canRevert)).toEqual([false])
+    await expect(service.undoAi(id)).rejects.toThrow('最近一步不是 AI 修改')
+    await service.undo(id)
+    expect(service.revisions(id).map(item => item.canRevert)).toEqual([true])
+  })
 })

@@ -79,6 +79,7 @@ import { getTenderEnabled, listTenderSources, pickTenderSources, removeTenderSou
 import { TenderReviewService } from './tender-review-service.ts'
 import { TenderSubscriptionService } from './tender-subscription-service.ts'
 import type { TenderRow } from './types.ts'
+import { CreationService } from '../creations/public.ts'
 
 export interface DailyDeps {
   llm: LlmRunner
@@ -98,6 +99,8 @@ export interface DailyDeps {
   wechatCredentials?: WechatCredentialStore
   /** 媒体接口桥（awbotdsh-api-link）：原型卡片按提示词生成图片时使用；缺省时该入口报可行动错误。 */
   media?: PrototypeMediaBridge | null
+  /** 创作域服务：设置与数据根（`$DSH_HOME/awbotdsh-ecosystem/creations`）。 */
+  creation?: CreationService
 }
 
 export interface SaveRowsInput {
@@ -128,10 +131,12 @@ export class DailyService {
   readonly convert: ConvertService
   readonly pdf: PdfService
   readonly wechatPublisher: WechatPublishService
+  readonly creation: CreationService
   private readonly deps: DailyDeps
 
   constructor(deps: DailyDeps) {
     this.deps = deps
+    this.creation = deps.creation ?? CreationService.empty()
     this.wechatPublisher = new WechatPublishService(deps.wechatCredentials)
     this.local = new LocalTableStore()
     this.code = new CodeService(deps.code ?? {})

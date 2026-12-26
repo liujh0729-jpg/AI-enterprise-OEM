@@ -7,17 +7,8 @@ import type { KnowledgeService } from './service.js'
  * 只读公开内容；按次计费，空结果同样计费；不绕过登录、不执行页面内容。
  */
 
-/** awbotdsh-api-link 暴露的最小调用面。 */
-export interface MediaApiBridge {
-  call(
-    tool: string,
-    platform: unknown,
-    operation: unknown,
-    args: Record<string, unknown>,
-    billing: unknown,
-    signal: AbortSignal,
-  ): Promise<unknown>
-}
+import type { MediaApiCallBridge as MediaApiBridge } from '../shared/media-api.ts'
+export type { MediaApiBridge }
 
 type MediaCode = 'xhs' | 'dy' | 'wx'
 

@@ -108,4 +108,20 @@ describe('ppt service v2', () => {
     await service.updateSlide(deck.id, slideId, { speakerNotes: '新分支' })
     expect(service.history(deck.id).redo).toBe(0)
   })
+
+  it('marks only the top-of-stack AI revision as revertable after a manual edit', async () => {
+    const deck = await service.create({ title: '回退标记' })
+    const slideId = deck.slides[0]?.id ?? ''
+    const aiReply = JSON.stringify({
+      operations: [{ op: 'addText', slideId, text: 'AI 补充', x: 60, y: 300, w: 400, h: 60 }],
+    })
+    completeMock.mockImplementationOnce(async () => aiReply)
+    await service.applyInstruction(deck.id, { slideId, instruction: '加一条结论' })
+    expect(service.revisions(deck.id).map(item => item.canRevert)).toEqual([true])
+    await service.updateSlide(deck.id, slideId, { speakerNotes: '手动备注' })
+    expect(service.revisions(deck.id).map(item => item.canRevert)).toEqual([false])
+    await expect(service.undoAi(deck.id)).rejects.toThrow('最近一步不是 AI 修改')
+    await service.undo(deck.id)
+    expect(service.revisions(deck.id).map(item => item.canRevert)).toEqual([true])
+  })
 })

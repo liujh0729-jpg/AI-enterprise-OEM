@@ -76,6 +76,13 @@ export interface PptSlide {
   elements: PptSlideElement[]
 }
 
+/** `parsePptxInput` 的解析结果：原始字节、幻灯片与标题。 */
+interface ParsedPptxInput {
+  bytes: Uint8Array
+  slides: PptSlide[]
+  title: string
+}
+
 /** 一份演示文稿（v2 模型：画布元素，不迁移旧版大纲内容）。 */
 export interface PptDeck {
   id: number
@@ -1021,19 +1028,35 @@ export class PptService {
     return this.travel(id, 'redo')
   }
 
+  /**
+   * 只撤销最近一步 AI 修改：撤销栈顶不是 AI 修改时拒绝，避免产物历史「回退」误撤手动编辑。
+   */
+  async undoAi(id: number): Promise<PptDeck> {
+    const entry = this.db.get().history[String(id)]
+    const label = entry?.labels?.[(entry?.undo?.length ?? 0) - 1] ?? ''
+    if (!entry?.undo?.length) throw new Error('没有可回退的 AI 修改历史')
+    if (!label.startsWith('AI')) throw new Error('最近一步不是 AI 修改，无法按 AI 历史回退')
+    return this.undo(id)
+  }
+
   /** 可撤销 / 可重做的步数（界面用来决定按钮可用性）。 */
   history(id: number): { undo: number; redo: number } {
     const entry = this.db.get().history[String(id)]
     return { undo: entry?.undo.length ?? 0, redo: entry?.redo.length ?? 0 }
   }
 
-  /** AI 修订历史：最近可撤销的 AI 修改（最新在前），供面板展示并逐条回退。 */
-  revisions(id: number): Array<{ label: string; index: number }> {
+  /**
+   * AI 修订历史（最新在前），供面板展示并逐条回退；`canRevert` 只在撤销栈顶为 AI 修改时为 true，
+   * 与 {@link undoAi} 的判断一致，避免面板显示可回退但点击后被拒绝。
+   */
+  revisions(id: number): Array<{ label: string; index: number; canRevert: boolean }> {
     const entry = this.db.get().history[String(id)]
     const labels = entry?.labels ?? []
-    return (entry?.undo ?? [])
+    const undo = entry?.undo ?? []
+    return undo
       .map((_snapshot, index) => ({ label: labels[index] ?? '', index }))
       .filter(item => item.label.startsWith('AI'))
+      .map(item => ({ ...item, canRevert: item.index === undo.length - 1 }))
       .reverse()
   }
 
@@ -1247,17 +1270,23 @@ export class PptService {
     }
   }
 
-  /**
-   * 从导出的 v2 JSON 导入为新项目（旧版文件内容为空模型，等于新建空白演示）。
-   * @param raw 文件文本或已解析的 JSON。
-   */
-  importJson(raw: unknown): Promise<PptDeck> {
+  /** 解析 v2 JSON：返回标题、风格与页面，供新建与覆盖导入复用。 */
+  private parseJsonDeck(raw: unknown): { source: PptDeck } {
     let parsed: unknown = raw
     if (typeof raw === 'string') {
       try { parsed = JSON.parse(raw) } catch { throw new Error('不是合法的 JSON 文件') }
     }
     const source = deckOf({ ...(parsed && typeof parsed === 'object' ? parsed : {}), id: 1 }, this.customStyles())
     if (!source) throw new Error('不是演示文稿 v2 文件')
+    return { source }
+  }
+
+  /**
+   * 从导出的 v2 JSON 导入为新项目（旧版文件内容为空模型，等于新建空白演示）。
+   * @param raw 文件文本或已解析的 JSON。
+   */
+  importJson(raw: unknown): Promise<PptDeck> {
+    const { source } = this.parseJsonDeck(raw)
     return this.db.mutate((db) => {
       const now = new Date().toISOString()
       const id = db.nextId++
@@ -1269,10 +1298,25 @@ export class PptService {
   }
 
   /**
-   * 导入真实 .pptx：解析幻灯片、文本、形状、图片、背景与备注为画布模型。
-   * 不支持的高级特性（SmartArt、图表、动画等）不会导入，但文字与基础版式会保留。
+   * 用 v2 JSON 覆盖已有演示的内容（保留 id，记一步撤销）。
+   * @param id - 已有演示 id。
+   * @param raw - 文件文本或已解析的 JSON。
+   * @returns 更新后的演示。
    */
-  async importPptx(input: { bytes: Uint8Array; title?: unknown; filename?: unknown }): Promise<PptDeck> {
+  replaceJson(id: number, raw: unknown): Promise<PptDeck> {
+    const { source } = this.parseJsonDeck(raw)
+    return this.mutateDeck(id, (deck) => {
+      deck.title = source.title
+      deck.styleId = source.styleId
+      deck.audience = source.audience
+      deck.slides = source.slides
+      if (source.master) deck.master = source.master
+      else delete deck.master
+    }, '重新导入文件')
+  }
+
+  /** 解析 .pptx 字节：转换旧版格式、解析幻灯片并校验。 */
+  private async parsePptxInput(input: { bytes: Uint8Array; title?: unknown; filename?: unknown }): Promise<ParsedPptxInput> {
     let bytes = input.bytes
     if (!bytes.length) throw new Error('请选择要打开的演示文件')
     const filename = typeof input.filename === 'string' ? input.filename.trim() : ''
@@ -1288,19 +1332,44 @@ export class PptService {
       .slice(0, MAX_SLIDES)
     if (!slides.length) throw new Error('PPTX 里没有可导入的页面')
     const title = textOf(input.title, 200).trim() || parsed.title || '导入的演示文稿'
+    return { bytes, slides, title }
+  }
+
+  /**
+   * 导入真实 .pptx：解析幻灯片、文本、形状、图片、背景与备注为画布模型。
+   * 不支持的高级特性（SmartArt、图表、动画等）不会导入，但文字与基础版式会保留。
+   */
+  async importPptx(input: { bytes: Uint8Array; title?: unknown; filename?: unknown }): Promise<PptDeck> {
+    const parsed = await this.parsePptxInput(input)
     const style = pptStyleOf(undefined)
     const deck = await this.db.mutate((db) => {
       const now = new Date().toISOString()
       const id = db.nextId++
       const created: PptDeck = {
-        id, title, styleId: style.id, audience: '', slides, width: CANVAS_WIDTH, height: CANVAS_HEIGHT,
-        createdAt: now, updatedAt: now,
+        id, title: parsed.title, styleId: style.id, audience: '', slides: parsed.slides,
+        width: CANVAS_WIDTH, height: CANVAS_HEIGHT, createdAt: now, updatedAt: now,
       }
       db.decks.push(created)
       db.history[String(id)] = { undo: [], redo: [] }
       return structuredClone(created)
     })
-    await this.saveSource(deck.id, bytes)
+    await this.saveSource(deck.id, parsed.bytes)
+    return deck
+  }
+
+  /**
+   * 用新的 .pptx 字节覆盖已有演示的内容（保留 id，记一步撤销）。
+   * @param id - 已有演示 id。
+   * @param input - 文件字节、可选标题与来源文件名。
+   * @returns 更新后的演示。
+   */
+  async replacePptx(id: number, input: { bytes: Uint8Array; title?: unknown; filename?: unknown }): Promise<PptDeck> {
+    const parsed = await this.parsePptxInput(input)
+    const deck = await this.mutateDeck(id, (draft) => {
+      draft.title = parsed.title
+      draft.slides = parsed.slides
+    }, '重新导入文件')
+    await this.saveSource(deck.id, parsed.bytes)
     return deck
   }
 

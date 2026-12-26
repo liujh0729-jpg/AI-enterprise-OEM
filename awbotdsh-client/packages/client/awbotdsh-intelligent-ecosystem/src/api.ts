@@ -14,6 +14,7 @@ import type { SignedRecord } from './p2p/record-store.ts'
 import type { AssetRecordInput, AssetSearchHit, P2PNodeInfo, WorldRecordInput, WorldRecordView, WorldSearchHit } from './p2p/service.ts'
 import type { AppRegistration } from './apps/registry.ts'
 import type { RoomView } from './apps/rooms.ts'
+import type { CreateProjectInput, CreationProject, CreationProjectSummary, CreationSettings } from './creations/public.ts'
 
 export type { WorldHome } from './world/session.ts'
 export type { TicketClaims, TicketErrorCode, TicketScope, TicketVerdict } from './core/tickets.ts'
@@ -23,6 +24,7 @@ export type { RecordKind, SignedRecord } from './p2p/record-store.ts'
 export type { AssetRecordInput, AssetSearchHit, P2PNodeInfo, WorldRecordInput, WorldRecordView, WorldSearchHit } from './p2p/service.ts'
 export type { AppManifest, AppRegistration, AppRegistryErrorCode, AppRuntime } from './apps/registry.ts'
 export type { JoinRoomResult, RoomErrorCode, RoomMemberView, RoomView } from './apps/rooms.ts'
+export type { CreateProjectInput, CreationProject, CreationProjectSummary, CreationSettings } from './creations/public.ts'
 
 /** 契约版本：不兼容的字段变更才递增，新增可选能力不递增。 */
 export const ECOSYSTEM_API_VERSION = 2
@@ -40,7 +42,9 @@ export const ECOSYSTEM_API_VERSION = 2
  * - `apps.registry`：`awbotdshApps.applications` / `application` / `activeVersion` 与
  *   `/api/awbotdsh/ecosystem/apps` 的注册表快照与登记；
  * - `apps.rooms`：`awbotdshApps.rooms` / `room` 与 `/api/awbotdsh/ecosystem/rooms` 的房间状态与创建；
- * - `apps.tickets`：`awbotdshApps.issueRoomTicket` 房间票据签发服务面。
+ * - `apps.tickets`：`awbotdshApps.issueRoomTicket` 房间票据签发服务面；
+ * - `creation.settings`：`awbotdshCreation.status` / `settings` / `saveSettings` 创作域设置；
+ * - `creation.projects`：`awbotdshCreation.projects` / `project` / `createProject` / `removeProject` 创作项目。
  */
 export const ECOSYSTEM_CAPABILITIES = [
   'p2p.records',
@@ -80,6 +84,8 @@ export const ECOSYSTEM_CAPABILITIES = [
   'mail.sync',
   'mail.read',
   'appcenter.catalog',
+  'creation.settings',
+  'creation.projects',
 ] as const
 
 /** 能力名联合类型，消费方按它做编译期核对。 */
@@ -125,6 +131,7 @@ export const ECOSYSTEM_SERVICE_NAMES = {
   runner: 'awbotdshRunner',
   mail: 'awbotdshMail',
   appCenter: 'awbotdshAppCenter',
+  creation: 'awbotdshCreation',
 } as const
 
 /** 网络资产命中后的完整记录（含发布者与有效期）。 */
@@ -411,4 +418,25 @@ export interface EcosystemIdentity {
   requireNetwork (ipv4Available?: boolean): Promise<void>
   requireReciprocity (scope: ReciprocityScope): Promise<ReciprocityStatus>
   ledger (): LedgerSummary
+}
+
+/** 创作项目摘要：外部插件只拿摘要字段，不触碰项目目录与内部文档。 */
+export type CreationProjectRef = CreationProjectSummary
+
+/** 创作域能力：设置读写与创作项目的列表 / 详情 / 新建 / 删除。 */
+export interface EcosystemCreation {
+  /** 数据根、设置文件与项目目录，加上当前设置。 */
+  status (): Promise<{ root: string; settingsFile: string; projectsDir: string; settings: CreationSettings }>
+  /** 当前创作设置（内存中的最新值）。 */
+  settings (): CreationSettings
+  /** 合并补丁并保存；未知字段忽略，越界值钳到合法范围。 */
+  saveSettings (patch: Partial<CreationSettings>): Promise<CreationSettings>
+  /** 列出全部创作项目摘要（按更新时间倒序）。 */
+  projects (): Promise<{ projects: CreationProjectRef[]; warnings: string[] }>
+  /** 读取一个创作项目的摘要、详情与原文。 */
+  project (id: string): Promise<{ project: CreationProjectRef; detail: CreationProject; source: string }>
+  /** 新建创作项目；未指定的风格字段取自创作设置。 */
+  createProject (input: CreateProjectInput): Promise<CreationProject>
+  /** 删除一个创作项目（整个项目目录）。 */
+  removeProject (id: string): Promise<{ removed: true; id: string }>
 }

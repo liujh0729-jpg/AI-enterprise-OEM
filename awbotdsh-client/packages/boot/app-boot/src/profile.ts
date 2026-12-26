@@ -228,7 +228,7 @@ autoInstallPeers: false
  */
 export const DEFAULT_PROFILE_PLUGINS: Readonly<Record<string, string>> = {
   '@aipdd/dsh-awbotdsh-media': '0.6.11',
-  '@aipdd/dsh-awbotdsh-intelligent-ecosystem': '0.2.12',
+  '@aipdd/dsh-awbotdsh-intelligent-ecosystem': '0.2.13',
   '@aipdd/dsh-awbotdsh-market': '0.2.19',
   '@aipdd/dsh-awbotdsh-api-link': '0.3.12',
   // Computer Use 属于默认桌面自动化面；权限仍按应用单独授予。

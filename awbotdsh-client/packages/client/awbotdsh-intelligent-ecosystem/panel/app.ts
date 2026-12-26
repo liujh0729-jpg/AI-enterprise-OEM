@@ -551,6 +551,8 @@
       if (!dailyViews || dailyViews.atHome()) return null
       var page = dailyViews.currentPage ? dailyViews.currentPage() : ''
       var map: Record<string, any> = {
+        artifacts: ['daily-artifacts', 'daily.artifactsTitle'],
+        creation: ['daily-creation', 'daily.creationTitle'],
         word: ['daily-word', 'daily.wordTitle'], 'word-project': ['daily-word', 'daily.wordTitle'],
         ppt: ['daily-ppt', 'daily.pptTitle'], 'ppt-project': ['daily-ppt', 'daily.pptTitle'],
         excel: ['daily-excel', 'daily.excelTitle'], 'excel-project': ['daily-excel', 'daily.excelTitle'],
@@ -615,6 +617,30 @@
         prompt: String(input.prompt || ''),
         what: input.what ? String(input.what) : '',
         id: Number(input.id) || 0,
+      }, window.location.origin)
+      return true
+    } catch (error) {
+      return false
+    }
+  }
+
+  /**
+   * 带选区/指令的 AI 编辑：宿主打开当前功能页的 AI 处理面，并把指令与选中内容预填进对话输入框。
+   * 本身已经在右栏 AI 处理面里（aiSurface=side）或没有父窗口时返回 false，调用方退回页内 AI 侧栏。
+   * @returns 是否成功投递给宿主。
+   */
+  function askAiAgentEdit (input: import('./types/kit.ts').AiAgentEditInput): boolean {
+    if (AI_SURFACE_SIDE) return false
+    try {
+      if (!window.parent || window.parent === window) return false
+      window.parent.postMessage({
+        type: 'awbotdsh-intelligent-work:ask-ai-edit',
+        kind: String(input.kind || ''),
+        title: String(input.title || ''),
+        what: input.what ? String(input.what) : '',
+        id: input.id === undefined ? 0 : input.id,
+        instruction: String(input.instruction || ''),
+        selection: String(input.selection || ''),
       }, window.location.origin)
       return true
     } catch (error) {
@@ -689,9 +715,12 @@
     }
     var openHit = function (hit: any): void {
       Q.open = false
-      var dailyTool = hit.kind === 'word' ? 'word' : hit.kind === 'excel' ? 'excel' : hit.kind === 'ppt' ? 'ppt' : 'pdf'
-      openTool(dailyTool)
+      // 搜索结果直接交给日常工作域的 openDocument：word/excel/ppt/pdf 并不是独立的工具页，
+      // 走 openTool 会落不到对应页面，所以这里固定切到 daily 工具再由它分发。
+      S.view = 'tool'
+      S.tool = 'daily'
       if (dailyViews && dailyViews.openDocument) dailyViews.openDocument(hit.kind, hit.id)
+      else if (dailyViews) dailyViews.go('home')
     }
     /** 命中摘要里把查询词包成 mark，避免长片段里找不到重点。 */
     var highlight = function (value: any): any {
@@ -1044,6 +1073,7 @@
   var DAILY_SETTING_SECTIONS = function () {
     var sections = [
       { id: 'bid-suite', title: t('daily.bidSuiteTitle') },
+      { id: 'creation', title: t('daily.creationTitle') },
       { id: 'ppt', title: t('daily.pptTitle') },
       { id: 'tables', title: t('daily.tableTitle') },
       { id: 'code', title: t('daily.codeTitle') },
@@ -1077,6 +1107,22 @@
   }
 
   function dailySectionPage () {
+    // 创作设置由日常工作面板渲染（表单字段与创作域 CreationSettings 一一对应）。
+    if (dailyViews && dailyViews.creation && typeof dailyViews.creation.reset === 'function' && S.dailySection !== 'creation') {
+      // 切出「创作」分区时清掉停留在旧项目详情的状态，下次进来回到项目列表。
+      dailyViews.creation.reset()
+    }
+    if (S.dailySection === 'creation') {
+      if (dailyViews && dailyViews.creation && typeof dailyViews.creation.settingsPage === 'function') {
+        if (!dailyViews.creation.loaded || !dailyViews.creation.loaded()) {
+          // 加载中或上次加载失败时不重复发起请求（失败时由页面内的重试按钮触发）。
+          var creationState = typeof dailyViews.creation.state === 'function' ? dailyViews.creation.state() : null
+          if (!creationState || (!creationState.loading && !creationState.error)) void dailyViews.creation.load()
+        }
+        return h('div', { class: 'panel-embed' }, dailyViews.creation.settingsPage())
+      }
+      return h('div', { class: 'panel' }, h('h3', null, t('daily.creationTitle')), h('div', { class: 'muted' }, t('daily.creationNextHint')))
+    }
     if (S.dailySection === 'bid-suite') {
       void loadDailySources()
       return h('div', { class: 'panel' },
@@ -1485,7 +1531,7 @@
           h('button', { class: 'btn', disabled: !(result && result.hasMore), onclick: function () { S.intel.creatorPage = (S.intel.creatorPage || 1) + 1; S.intel.creators = null; void loadIntelCreators() } }, t('intel.next')))))
   }
 
-  var DAILY_VIEWS = ['word', 'ppt', 'excel', 'tables', 'code', 'prototype', 'mindmap', 'flowchart', 'meeting', 'bid-suite', 'tender', 'bid', 'research']
+  var DAILY_VIEWS = ['artifacts', 'creation', 'word', 'ppt', 'excel', 'tables', 'code', 'prototype', 'mindmap', 'flowchart', 'meeting', 'bid-suite', 'tender', 'bid', 'research']
   var INSIGHT_VIEWS = ['collect', 'hotspot', 'trend', 'intel', 'fde', 'consulting', 'prospect', 'asset', 'settings']
 
   function boot () {
@@ -3533,8 +3579,21 @@
     currentPage?: () => string
     loadMeta: () => Promise<void>
     afterRender?: () => void
-    /** 全局搜索命中后按类型打开文档（pdf / word / excel / ppt）。 */
-    openDocument?: (kind: string, id: number) => void
+    /** 全局搜索命中后按类型打开文档（pdf / word / excel / ppt / mindmap / flowchart / prototype / artifacts）。 */
+    openDocument?: (kind: string, id: any) => void
+    /** 创作域（panel/creation-views.ts）的入口：load 读取状态、page 渲染工作台、settingsPage 只渲染设置表单、reset 回到项目列表。 */
+    creation?: {
+      load: (options?: { keepProject?: boolean; keepScroll?: boolean }) => Promise<void>
+      page: () => HTMLElement
+      settingsPage?: () => HTMLElement
+      reset?: () => void
+      loaded: () => boolean
+      state?: () => { loading?: boolean; error?: string }
+    }
+    /** 产物工作台（panel/artifact-preview.ts）的公共入口；脚本缺失时为 undefined。 */
+    artifact?: {
+      openArtifact?: (kind: string, rawId: any, options?: { reveal?: boolean }) => void
+    } | null
   } | null = null
   function loadDailyMeta () {
     apiGet('daily/skills').then(function (rows) { dailyMeta.skills = rows || [] }).catch(function () {})
@@ -3556,6 +3615,7 @@
         }
       },
       askAiAgent: askAiAgent,
+      askAiAgentEdit: askAiAgentEdit,
     })
     : null
 

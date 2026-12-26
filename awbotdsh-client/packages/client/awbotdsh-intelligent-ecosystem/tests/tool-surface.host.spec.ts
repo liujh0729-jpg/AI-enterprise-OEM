@@ -133,12 +133,20 @@ const DEFERRED = new Set([
   'daily_presentation_create', 'daily_presentation_frame_add', 'daily_presentation_check',
   'daily_presentation_frame_move', 'daily_presentation_frame_remove', 'daily_presentation_frame_update',
   'daily_presentation_remove', 'daily_presentation_update',
+  // 产物聚合与图片库：跨全部文档域聚合，结果体量大，按需加载。
+  'daily_artifact_list', 'daily_artifact_get', 'daily_artifact_history', 'daily_image_save', 'daily_image_ocr',
+  // 创作域：设置读写、项目列表 / 详情 / 新建、提示词预设与故事提示词，按需加载。
+  'daily_creation_settings', 'daily_creation_projects', 'daily_creation_project', 'daily_creation_create',
+  'daily_creation_episodes', 'daily_creation_episode_save', 'daily_creation_episode_remove',
+  'daily_creation_prompts', 'daily_creation_story_prompt',
+  'daily_creation_toolbox_catalog', 'daily_creation_toolbox_run',
+  'daily_creation_image_generate', 'daily_creation_image_list',
 ])
 
 describe('registered tool surface', () => {
   it('registers uniquely named tools', () => {
     const names = registeredSurface().map(tool => tool.name)
-    expect(names).toHaveLength(241)
+    expect(names).toHaveLength(259)
     expect(new Set(names).size).toBe(names.length)
   })
 

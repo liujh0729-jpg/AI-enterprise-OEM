@@ -77,14 +77,27 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       }
       // 宿主把指定 id 的文档打开到右栏「AI 处理」页面（在编辑器里点 AI 后自动打开当前文档）。
       if (data.type === 'awbotdsh-intelligent-work:open-document-in-side') {
-        var sideWhat = data.what === 'ppt' ? 'ppt' : data.what === 'excel' ? 'excel' : 'word'
-        var sideId = Number(data.id) || 0
+        var sideWhat = data.what === 'ppt' ? 'ppt' : data.what === 'excel' ? 'excel' : data.what === 'word' ? 'word' : String(data.what || '')
+        var sideRawId = data.id
+        var sideId = Number(sideRawId) || 0
+        if (!sideId && typeof sideRawId !== 'string') return
+        if (sideWhat !== 'word' && sideWhat !== 'excel' && sideWhat !== 'ppt') {
+          // 其它类型（pdf / 思维导图 / 流程图 / 原型 / 图片）：走统一 openDocument 路由。
+          if (artifactPreview && typeof artifactPreview.openArtifact === 'function') artifactPreview.openArtifact(sideWhat, sideRawId)
+          return
+        }
         var sideEditor = sideWhat === 'ppt' ? pptEditor : sideWhat === 'excel' ? excelEditor : wordEditor
         if (!sideId || !sideEditor) return
         D.error = ''
         D.page = sideWhat === 'ppt' ? 'ppt-project' : sideWhat === 'excel' ? 'excel-project' : 'word-project'
         render()
         if (typeof sideEditor.openById === 'function') sideEditor.openById(sideId)
+      }
+      // 宿主通知：Agent 改完文档后让编辑器立刻重新取数（3 秒轮询仍作为兜底）。
+      if (data.type === 'awbotdsh-intelligent-work:refresh-document') {
+        if (D.page === 'word-project' && D.doc && wordEditor && typeof wordEditor.openById === 'function') wordEditor.openById(D.doc.id)
+        else if (D.page === 'excel-project' && D.book && excelEditor && typeof excelEditor.openById === 'function') excelEditor.openById(D.book.id)
+        else if (D.page === 'ppt-project' && D.deck && pptEditor && typeof pptEditor.openById === 'function') pptEditor.openById(D.deck.id)
       }
     })
 
@@ -292,6 +305,14 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       : null
     var pptEditor = (window as any).AwbotdshInsightPptEditor
       ? (window as any).AwbotdshInsightPptEditor.install(kit)
+      : null
+    // 产物工作台 / 统一预览器：独立脚本，缺失时页面给出提示，其余工具照常。
+    var artifactPreview = (window as any).AwbotdshInsightArtifactPreview
+      ? (window as any).AwbotdshInsightArtifactPreview.install(kit)
+      : null
+    // 创作域（设置与项目）：独立脚本，缺失时页面给出提示。
+    var creationViews = (window as any).AwbotdshInsightCreationViews
+      ? (window as any).AwbotdshInsightCreationViews.install(kit)
       : null
 
     var D: any = {
@@ -586,6 +607,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         else if (D.suiteTab === 'overview') { void loadTenderReviews(); void loadProjects(); void loadTender() }
         else void loadTender()
       }
+      if (page === 'creation' && creationViews) void creationViews.load()
       if (page === 'research') void loadResearchProjects()
       if (page === 'memos') void loadMemos()
       if (page === 'presentations') void loadPresentations()
@@ -667,6 +689,8 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       // 按用途分组：专业类 / 文档表格 / 开发 / 图示 / 沟通，卡片顺序与分组标题保持一致。
       var groups = [
         { title: t('daily.groupDocuments'), cards: [
+          { tag: 'ART', title: t('daily.artifactsTitle'), desc: t('daily.artifactsDesc'), id: 'artifacts' },
+          { tag: 'CREATE', title: t('daily.creationTitle'), desc: t('daily.creationDesc'), id: 'creation' },
           { tag: 'WORD', title: t('daily.wordTitle'), desc: t('daily.wordDesc'), id: 'word' },
           { tag: 'PPT', title: t('daily.pptTitle'), desc: t('daily.pptDesc'), id: 'ppt' },
           { tag: 'XLS', title: t('daily.excelTitle'), desc: t('daily.excelDesc'), id: 'excel' },
@@ -9887,6 +9911,12 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       var view = viewParam()
       if (view === 'workspace') return h('div', { class: 'page code-page code-embed' }, workspaceOnly())
       if (view === 'project') return h('div', { class: 'page code-page code-embed' }, projectOnly())
+      if (D.page === 'artifacts') return artifactPreview ? artifactPreview.page() : h('div', { class: 'page' }, h('div', { class: 'notice error' }, t('art.scriptMissing')))
+      if (D.page === 'creation') {
+        return creationViews
+          ? creationViews.page()
+          : h('div', { class: 'page' }, h('div', { class: 'notice error' }, t('daily.creationScriptMissing')))
+      }
       if (D.page === 'meeting' && meetingViews) return meetingViews.page()
       // 文档 / 表格 / 演示三件套只由独立编辑器脚本渲染；旧表单页已移除。
       if (D.page === 'word' || D.page === 'word-project') return wordEditor ? wordEditor.page() : editorMissing('word')
@@ -10081,7 +10111,7 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
       })
     }
 
-    return {
+    var dailyApi: any = {
       page: page, go: go, back: back, atHome: function () { return D.page === 'home' },
       currentPage: function () { return D.page }, loadMeta: loadMeta, afterRender: afterRender,
       /**
@@ -10090,6 +10120,51 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
        */
       openDocument: function (kind, id) {
         if (kind === 'pdf') { openPdfDoc(id); return }
+        if (kind === 'mindmap') { go('mindmap'); void openMap(id); return }
+        if (kind === 'flowchart') { go('flowchart'); void openFlowchart(id); return }
+        if (kind === 'prototype') {
+          go('prototype')
+          if (prototypeViews && typeof prototypeViews.open === 'function' && id) {
+            void prototypeViews.open(String(id))
+          }
+          return
+        }
+        if (kind === 'creation') {
+          go('creation')
+          // go('creation') 会触发 creationViews.load()（默认回到项目列表）；等它完成后
+          // 再打开目标项目，避免 load 的 reset 把刚打开的项目清掉。
+          if (creationViews && typeof creationViews.openProject === 'function') {
+            Promise.resolve(creationViews.load({ keepProject: true })).then(function () {
+              return creationViews.openProject(id)
+            }).catch(function () { /* 加载失败时页面已显示错误，不重复提示。 */ })
+          }
+          return
+        }
+        if (kind === 'artifacts' || kind === 'image') {
+          D.page = 'artifacts'
+          render()
+          if (artifactPreview && typeof artifactPreview.openArtifact === 'function') artifactPreview.openArtifact(kind, id)
+          return
+        }
+        if (kind === 'table') { go('tables'); openTable(id); return }
+        if (kind === 'presentation') { go('presentations'); openPresentation(id); return }
+        if (kind === 'memo') {
+          go('memos')
+          apiGet('memos/state').then(function (state) {
+            D.memoState = state || { memos: [], tags: [], total: 0, archived: 0 }
+            var memo = Array.isArray(D.memoState.memos)
+              ? D.memoState.memos.find(function (entry: any) { return String(entry.id) === String(id) })
+              : null
+            if (memo) startMemo(memo)
+            else render()
+          }).catch(function (error) { D.error = error && error.message ? error.message : String(error); render() })
+          return
+        }
+        if (kind !== 'word' && kind !== 'excel' && kind !== 'ppt') {
+          // 未知类型不能静默回退到 Word 编辑器（会拿数字 id 去查不存在的 Word 文档）。
+          toast(t('daily.artifactsKindUnsupported'), 'error')
+          return
+        }
         var target = kind === 'excel' ? 'excel' : kind === 'ppt' ? 'ppt' : 'word'
         var editor = target === 'word' ? wordEditor : target === 'excel' ? excelEditor : pptEditor
         D.error = ''
@@ -10097,7 +10172,17 @@ if (!(window as any).AwbotdshInsightDailyViews) (function () {
         if (editor && typeof editor.openById === 'function') editor.openById(id)
         else { D.error = t('daily.editorMissing', { editor: target }); render() }
       },
+      artifact: artifactPreview,
+      creation: creationViews,
+      /** 打开产物工作台并定位到指定产物（创作图片列表等入口复用）。 */
+      openArtifact: function (kind: string, rawId: any) {
+        go('artifacts')
+        if (artifactPreview && typeof artifactPreview.openArtifact === 'function') artifactPreview.openArtifact(kind, rawId)
+      },
     }
+    // 产物工作台 / 预览器需要按 kind 跳到对应编辑器：通过这个全局只读引用协作，避免脚本间循环依赖。
+    ;(window as any).__awbotdshDailyViews = dailyApi
+    return dailyApi
   }
 
   ;(window as any).AwbotdshInsightDailyViews = { install: install }

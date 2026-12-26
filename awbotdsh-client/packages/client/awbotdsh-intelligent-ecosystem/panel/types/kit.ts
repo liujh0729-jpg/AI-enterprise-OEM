@@ -86,8 +86,23 @@ export interface PanelKit {
    * 独立打开面板（没有宿主）时返回 false，调用方可退回页内 AI 侧栏。
    */
   askAiAgent?: (input: { kind: string; title?: string; prompt: string; what?: string; id?: number }) => boolean
+  /**
+   * 带选区/指令的 AI 编辑：打开对应 AI 处理面并把指令与选中内容预填进对话。
+   * 返回 false 表示没有宿主（独立打开面板时退回页内 AI 助手）。
+   */
+  askAiAgentEdit?: (input: AiAgentEditInput) => boolean
   /** 数据采集页：视图内部请求切换页签（如监控页的「配置本地微信通道」跳到采集设置）。 */
   onTabChange?: (key: string) => void
+}
+
+/** 带选区/指令的 AI 编辑输入：功能页 id、标题、文档类型与 id、修改要求与选中内容。 */
+export interface AiAgentEditInput {
+  kind: string
+  title?: string
+  what?: string
+  id?: number | string
+  instruction: string
+  selection?: string
 }
 
 /** 子视图模块：挂到 window 命名空间上的安装函数。 */

@@ -9,17 +9,8 @@ import { normalizeContentRow, parseCount, type CollectedContent } from './collec
 
 export type MediaPlatformCode = 'xhs' | 'dy' | 'wx'
 
-/** awbotdsh-api-link 通过 Cordis 服务暴露的调用面（只列本插件使用的部分）。 */
-export interface MediaApiBridge {
-  call(
-    tool: string,
-    platform: unknown,
-    operation: unknown,
-    args: Record<string, unknown>,
-    billing: unknown,
-    signal: AbortSignal,
-  ): Promise<unknown>
-}
+import type { MediaApiCallBridge as MediaApiBridge } from './shared/media-api.ts'
+export type { MediaApiBridge }
 
 /** `media_search` 返回里本插件读取的字段。 */
 export interface MediaSearchReply {

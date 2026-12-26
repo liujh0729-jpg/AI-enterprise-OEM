@@ -47,6 +47,18 @@ function fakes (): Parameters<typeof provideCapabilities>[1] {
       stopRun: async () => ({ id: 9, projectId: 7, kind: 'dev', command: 'npm run dev', status: 'stopped', exitCode: 0, startedAt: '2026-01-17', endedAt: '2026-01-18' }),
       artifacts: async () => [{ path: '/a', name: 'a', size: 1, updatedAt: '2026-01-19' }],
     },
+    creation: {
+      status: () => ({ root: '/data/creations', settingsFile: '/data/creations/settings.json', projectsDir: '/data/creations/projects' }),
+      settings: () => ({ aspectRatio: '9:16' }),
+      saveSettings: async (patch: Record<string, unknown>) => ({ aspectRatio: '9:16', ...patch }),
+      listProjects: async () => ({
+        projects: [{ id: 'p1', title: '项目', sourceChars: 10, createdAt: '2026-01-01', updatedAt: '2026-01-02', aspectRatio: '9:16', targetEpisodes: 12, targetBeats: 18, chapters: 1, episodes: 0, characters: 0, scenes: 0 }],
+        warnings: [],
+      }),
+      getProject: async (id: string) => ({ project: { id, title: '项目', sourceChars: 10, createdAt: '2026-01-01', updatedAt: '2026-01-02', aspectRatio: '9:16', targetEpisodes: 12, targetBeats: 18, chapters: 1, episodes: 0, characters: 0, scenes: 0 }, detail: { id }, source: '正文' }),
+      createProject: async (input: { title?: string }) => ({ id: input.title ?? 'p', title: input.title ?? '项目' }),
+      removeProject: async (id: string) => ({ removed: true, id }),
+    },
   } as never
   const knowledge = { context: () => 'ctx', projects: () => [{ name: 'kb', count: 1 }] } as never
   const mail = {
@@ -114,12 +126,31 @@ describe('capability registry', () => {
     expect(await assembly.identity.verifyTicket('ticket', 'download', 'target')).toEqual({ ok: true })
   })
 
+  it('exposes creation settings and projects through the creation capability', async () => {
+    ctx = new Context()
+    const assembly = provideCapabilities(ctx, fakes())
+    expect(assembly.creation.settings()).toEqual({ aspectRatio: '9:16' })
+    expect((await assembly.creation.status()).root).toBe('/data/creations')
+    expect((await assembly.creation.saveSettings({ aspectRatio: '16:9' })).aspectRatio).toBe('16:9')
+    const listed = await assembly.creation.projects()
+    expect(listed.projects.map(item => item.id)).toEqual(['p1'])
+    expect(listed.warnings).toEqual([])
+    const project = await assembly.creation.project('p1')
+    expect(project.project).toMatchObject({ id: 'p1', title: '项目' })
+    expect(project.source).toBe('正文')
+    expect(await assembly.creation.createProject({ title: '新项目' })).toMatchObject({ id: '新项目' })
+    expect(await assembly.creation.removeProject('p1')).toEqual({ removed: true, id: 'p1' })
+    const service = ctx.get('awbotdshCreation') as typeof assembly.creation | undefined
+    expect(service).toBeDefined()
+    expect(service?.settings()).toEqual({ aspectRatio: '9:16' })
+  })
+
   it('registers every advertised capability service', () => {
     ctx = new Context()
     provideCapabilities(ctx, fakes())
     for (const name of [
       'awbotdshDocuments', 'awbotdshDiagrams', 'awbotdshRunner',
-      'awbotdshContent', 'awbotdshMail', 'awbotdshAppCenter', 'awbotdshIdentity',
+      'awbotdshContent', 'awbotdshMail', 'awbotdshAppCenter', 'awbotdshIdentity', 'awbotdshCreation',
     ]) {
       expect(ctx.get(name)).toBeDefined()
     }

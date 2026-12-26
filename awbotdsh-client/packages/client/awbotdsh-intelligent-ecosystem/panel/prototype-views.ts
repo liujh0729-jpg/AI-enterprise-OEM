@@ -1696,7 +1696,7 @@ if (!(window as any).AwbotdshInsightPrototypeViews) (function () {
   ;(window as any).AwbotdshInsightPrototypeViews = {
     install: function (kit: import('./types/kit.ts').PanelKit) {
       K = kit
-      return { page: page, go: go, back: back, atHome: atHome }
+      return { page: page, go: go, back: back, atHome: atHome, open: open }
     },
   }
 })()

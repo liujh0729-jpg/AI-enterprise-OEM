@@ -2118,8 +2118,9 @@ export class WordService {
     if (!blocks.length) blocks = blankBlocks()
     const importedPage = importDocxPageSettings(parts)
     const updated = await this.withHistory(id, (doc) => {
-      if (doc.blocks.length + blocks.length > MAX_BLOCKS) throw new Error(`导入后超过 ${MAX_BLOCKS} 块上限`)
-      doc.blocks = input.mode === 'append' ? [...doc.blocks, ...blocks] : blocks
+      const append = input.mode === 'append'
+      if ((append ? doc.blocks.length : 0) + blocks.length > MAX_BLOCKS) throw new Error(`导入后超过 ${MAX_BLOCKS} 块上限`)
+      doc.blocks = append ? [...doc.blocks, ...blocks] : blocks
       const importedFootnotes = normalizeFootnotes(importDocxFootnotes(parts))
       if (importedFootnotes.length) doc.footnotes = [...(input.mode === 'append' ? doc.footnotes ?? [] : []), ...importedFootnotes]
       if (importedPage && input.mode !== 'append') doc.page = normalizePage({ ...doc.page, ...importedPage })
@@ -2220,8 +2221,9 @@ export class WordService {
       throw new Error('PDF 没有可读取的文字层（可能是扫描件或纯图片 PDF），请先 OCR 后再导入')
     }
     return this.withHistory(id, (doc) => {
-      if (doc.blocks.length + blocks.length > MAX_BLOCKS) throw new Error(`导入后超过 ${MAX_BLOCKS} 块上限`)
-      doc.blocks = input.mode === 'append' ? [...doc.blocks, ...blocks] : blocks
+      const append = input.mode === 'append'
+      if ((append ? doc.blocks.length : 0) + blocks.length > MAX_BLOCKS) throw new Error(`导入后超过 ${MAX_BLOCKS} 块上限`)
+      doc.blocks = append ? [...doc.blocks, ...blocks] : blocks
       return doc
     })
   }
@@ -2234,8 +2236,9 @@ export class WordService {
       : input.format === 'html' ? blocksFromHtml(text) : blocksFromMarkdown(text)
     if (!blocks.length) throw new Error('导入内容里没有可识别的段落')
     return this.withHistory(id, (doc) => {
-      if (doc.blocks.length + blocks.length > MAX_BLOCKS) throw new Error(`导入后超过 ${MAX_BLOCKS} 块上限`)
-      doc.blocks = input.mode === 'append' ? [...doc.blocks, ...blocks] : blocks
+      const append = input.mode === 'append'
+      if ((append ? doc.blocks.length : 0) + blocks.length > MAX_BLOCKS) throw new Error(`导入后超过 ${MAX_BLOCKS} 块上限`)
+      doc.blocks = append ? [...doc.blocks, ...blocks] : blocks
       return doc
     })
   }
@@ -2405,13 +2408,20 @@ export class WordService {
     }
   }
 
-  /** AI 修订历史：最近可撤销的 AI 修改（最新在前），供面板展示并逐条回退。 */
-  revisions(id: number): Array<{ label: string; instruction: string; at: string }> {
+  /**
+   * AI 修订历史（最新在前），供面板展示并逐条回退；`canRevert` 只在撤销栈顶为 AI 修改时为 true，
+   * 与 {@link undoAi} 的判断一致，避免面板显示可回退但点击后被拒绝。
+   */
+  revisions(id: number): Array<{ label: string; instruction: string; at: string; canRevert: boolean }> {
     const history = this.history.get(id)
     if (!history) return []
+    const top = history.undo[history.undo.length - 1]
     return history.undo
       .filter(entry => Boolean(entry.instruction))
-      .map(entry => ({ label: entry.label ?? 'AI 修改', instruction: entry.instruction ?? '', at: entry.at ?? '' }))
+      .map(entry => ({
+        label: entry.label ?? 'AI 修改', instruction: entry.instruction ?? '', at: entry.at ?? '',
+        canRevert: entry === top,
+      }))
       .reverse()
   }
 
@@ -2428,6 +2438,18 @@ export class WordService {
       restore(doc, entry)
       return structuredClone(doc)
     })
+  }
+
+  /**
+   * 只撤销最近一步 AI 修改：撤销栈顶不是 AI 修改时拒绝，避免产物历史「回退」误撤手动编辑。
+   * @returns 撤销后的文档。
+   */
+  async undoAi(id: number): Promise<WordDoc> {
+    const history = this.history.get(id)
+    const top = history?.undo[history.undo.length - 1]
+    if (!top) throw new Error('没有可回退的 AI 修改历史')
+    if (!top.instruction) throw new Error('最近一步不是 AI 修改，无法按 AI 历史回退；请先在编辑器里处理手动修改')
+    return this.undo(id)
   }
 
   /** 重做一步；没有可重做的历史时返回当前文档。 */

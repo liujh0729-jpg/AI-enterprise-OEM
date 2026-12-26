@@ -3947,6 +3947,77 @@ if (!(window as any).AwbotdshInsightWordEditor) (function () {
       return false
     }
 
+    /**
+     * 把当前选中内容与修改要求交给宿主 AI 做编辑。
+     * @param instruction - 用户的修改要求。
+     * @param selection - 当前选中的文本（可为空）。
+     * @returns 是否成功交给宿主（没有宿主时返回 false，调用方退回页内 AI 助手）。
+     */
+    function askHostAiEdit (instruction: string, selection: string): boolean {
+      if (!D.doc) return false
+      if (!kit.askAiAgentEdit) return false
+      return kit.askAiAgentEdit({ kind: 'daily-word', title: t('daily.wordTitle'), what: 'word', id: D.doc.id, instruction: instruction, selection: selection })
+    }
+
+    /** 当前选中的文本：优先浏览器选区，没有选区时退回选中块的正文。 */
+    function currentSelectionText (): string {
+      try {
+        var selected = window.getSelection() ? window.getSelection()!.toString() : ''
+        if (selected) return selected
+        return blockText(selectedBlock())
+      } catch (error) {
+        return ''
+      }
+    }
+
+    /** 打开「AI 编辑」弹窗：收集修改要求后交给宿主 AI；没有宿主时退回页内 AI 助手。 */
+    function openAiEditDialog (): void {
+      if (!D.doc) { toast(t('wrd.needDoc'), 'error'); return }
+      var selection = currentSelectionText()
+      var children: any[] = []
+      if (selection) {
+        children.push(h('p', { class: 'muted' }, t('wrd.aiEditHint')))
+        children.push(h('pre', { class: 'art-ocr-text' }, selection))
+      }
+      var closeDialog: () => void = function () {}
+      var submit = function (): void {
+        var node = document.getElementById('wrd-ai-edit-input') as any
+        var value = String(node && node.value !== undefined ? node.value : '').trim()
+        if (!value) { toast(t('wrd.aiEditNeedInstruction'), 'error'); return }
+        closeDialog()
+        if (!askHostAiEdit(value, selection)) { toast(t('wrd.aiEditLocalFallback')); toggleLocalAi() }
+      }
+      children.push(h('label', { class: 'field-label', 'for': 'wrd-ai-edit-input' }, t('wrd.aiEditInstruction')))
+      children.push(h('input', {
+        type: 'text',
+        class: 'grow-input',
+        id: 'wrd-ai-edit-input',
+        value: '',
+        placeholder: t('wrd.aiEditPlaceholder'),
+        onkeydown: function (event: any) {
+          if (!event || event.key !== 'Enter') return
+          event.preventDefault()
+          if (event.isComposing) return
+          submit()
+        },
+      }))
+      var modal = showModal(t('wrd.aiEdit'), h('div', { class: 'art-modal-form' }, children), [
+        {
+          label: t('common.ok'),
+          kind: 'primary',
+          onClick: function (close: () => void) {
+            closeDialog = close
+            submit()
+          },
+        },
+      ])
+      if (modal && typeof modal.close === 'function') closeDialog = modal.close
+      setTimeout(function () {
+        var node = document.getElementById('wrd-ai-edit-input')
+        if (node && typeof node.focus === 'function') node.focus()
+      }, 0)
+    }
+
     /** 切换页内 AI 助手侧栏（写作工具箱、小说、属性也在这个侧栏里）。 */
     function toggleLocalAi (): void {
       D.aiOpen = !D.aiOpen
@@ -3962,6 +4033,7 @@ if (!(window as any).AwbotdshInsightWordEditor) (function () {
           ribbonButton(t('wrd.aiButton'), t('wrd.aiAgentHint'), function () {
             if (!askHostAi()) toggleLocalAi()
           }, { icon: 'spark', iconFallback: '' }),
+          ribbonButton(t('wrd.aiEdit'), t('wrd.aiEditHint'), openAiEditDialog, { disabled: !D.doc, icon: 'spark', iconFallback: '✦' }),
           ribbonButton(t('wrd.ai'), t('wrd.ai'), toggleLocalAi, { active: D.aiOpen, icon: 'spark', iconFallback: '' }),
           ribbonButton(t('wrd.checkDoc'), t('wrd.checkDoc'), function () { runDocCheck() }, { icon: 'search', iconFallback: '' }),
           ribbonButton(t('wrd.formatDocument'), t('wrd.formatDocument'), openFormatDialog, { icon: 'spark', iconFallback: '' }),

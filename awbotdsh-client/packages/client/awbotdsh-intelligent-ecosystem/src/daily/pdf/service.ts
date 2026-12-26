@@ -7,6 +7,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { pluginRoot } from '../../settings.ts'
+import { saveSnapshot, listSnapshots, readSnapshot, type SnapshotEntry } from '../snapshot-store.ts'
 import { JsonDatabase } from '../../shared/json-database.ts'
 import { assemblePdf, composePages, pdfFromImages, pdfFromTable, pickPages, rewriteCompact, type DrawCell, type PagePick } from './writer.ts'
 import {
@@ -199,6 +200,44 @@ export class PdfService {
     const paper = PAGE_SIZES.A4 ?? { width: 595.28, height: 841.89 }
     const bytes = composePages([{ width: paper.width, height: paper.height, cells: [] }], { title: name })
     return this.import({ name, bytes })
+  }
+
+  /** 重命名文档：只改索引里的名称与更新时间，正文文件不动。 */
+  async rename (id: number, name: string): Promise<PdfSummary> {
+    const title = name.trim()
+    if (!title) throw new Error('PDF 名称不能为空')
+    const updated = await this.db.mutate(db => {
+      const item = db.items.find(entry => entry.id === id)
+      if (!item) throw new Error(`PDF 文档不存在：${id}`)
+      item.name = title.slice(0, 200)
+      item.updatedAt = new Date().toISOString()
+      return { ...item }
+    })
+    return toRecord(updated)
+  }
+
+  /** 历史快照目录：每次内容被覆盖前把旧正文另存一份，供产物历史回退。 */
+  private historyDir (id: number): string {
+    return join(pdfDir(), 'history', String(id))
+  }
+
+  /** 把当前正文存为一份快照，返回快照描述。 */
+  async snapshot (id: number, label = ''): Promise<SnapshotEntry> {
+    const { bytes } = await this.bytes(id)
+    return saveSnapshot(this.historyDir(id), '.pdf', bytes, label)
+  }
+
+  /** 列出某个文档的历史快照（最新在前）。 */
+  async snapshots (id: number): Promise<SnapshotEntry[]> {
+    return listSnapshots(this.historyDir(id), '.pdf')
+  }
+
+  /** 回退到指定快照：先把当前正文另存为快照，再用快照内容覆盖原文档。 */
+  async restoreSnapshot (id: number, snapshotId: string): Promise<PdfSummary> {
+    const bytes = await readSnapshot(this.historyDir(id), '.pdf', snapshotId)
+    if (!bytes) throw new Error(`快照不存在：${snapshotId}`)
+    await this.snapshot(id, '回退前自动备份')
+    return this.replace(id, new Uint8Array(bytes), { snapshot: false })
   }
 
   /** 删除文档与正文文件。 */
@@ -492,9 +531,14 @@ export class PdfService {
     return { jsonl: rows.join('\n') }
   }
 
-  /** 用新字节覆盖一个文档，页数 / 大小 / 加密标记随之刷新。 */
-  private async replace (id: number, bytes: Uint8Array): Promise<PdfSummary> {
+  /** 用新字节覆盖一个文档，页数 / 大小 / 加密标记随之刷新；覆盖前默认先把旧正文存一份快照。 */
+  private async replace (id: number, bytes: Uint8Array, options: { snapshot?: boolean } = {}): Promise<PdfSummary> {
     const document = openPdf(bytes)
+    if (options.snapshot !== false) {
+      // 文档不存在时让后续 mutate 报错；存在时先备份旧正文，供产物历史回退。
+      const existed = this.db.get().items.some(entry => entry.id === id)
+      if (existed) await this.snapshot(id, '修改前自动备份').catch(() => undefined)
+    }
     const updated = await this.db.mutate(db => {
       const item = db.items.find(entry => entry.id === id)
       if (!item) throw new Error(`PDF 文档不存在：${id}`)

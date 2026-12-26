@@ -86,6 +86,7 @@ describe('plugin entry', () => {
     expect(ctx.get('awbotdshMail')).toBeDefined()
     expect(ctx.get('awbotdshAppCenter')).toBeDefined()
     expect(ctx.get('awbotdshIdentity')).toBeDefined()
+    expect(ctx.get('awbotdshCreation')).toBeDefined()
     const knowledge = ctx.get('awbotdshKnowledge') as { context?: unknown; projects?: unknown; personas?: unknown; projectEntries?: unknown; createEntry?: unknown; importEntries?: unknown } | undefined
     expect(typeof knowledge?.context).toBe('function')
     expect(typeof knowledge?.projects).toBe('function')

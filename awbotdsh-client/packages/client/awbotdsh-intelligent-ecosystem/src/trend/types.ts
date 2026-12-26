@@ -1,4 +1,5 @@
 /** 时尚趋势分析 AI 研判的类型定义（融合 StyleWork 的时尚情报 / 趋势企划 / 内容生成模块）。 */
+import type { MediaApiBridge } from '../shared/media-api.ts'
 
 /** 网页搜索/抓取通道；与 `src/collect.ts` 的 `CollectDeps['web']` 同形。 */
 export interface TrendWebBridge {
@@ -37,18 +38,8 @@ export interface TrendAipddMediaGateway {
   }
 }
 
-/** 接口能力插件 `awbotdshMediaApi` 里本功能用到的调用面。 */
-export interface TrendMediaApiBridge {
-  status?: (refresh?: boolean) => Promise<{ enabled?: boolean; resolved?: string | null; channels?: Array<{ available?: boolean }> }>
-  imageGenerate?: (
-    input: { prompt: string; model?: string; size?: string; count?: number },
-    signal: AbortSignal,
-  ) => Promise<{ model: string; images: Array<{ url?: string; path?: string }>; taskId?: string }>
-  imageEdit?: (
-    input: { images: string[]; prompt: string; maskPath?: string; model?: string; size?: string; count?: number },
-    signal: AbortSignal,
-  ) => Promise<{ model: string; images: Array<{ url?: string; path?: string }>; taskId?: string }>
-}
+/** 接口能力插件 `awbotdshMediaApi` 里本功能用到的调用面（状态 + 图片生成 / 编辑桥）。 */
+export type TrendMediaApiBridge = Pick<MediaApiBridge, 'status' | 'imageGenerate' | 'imageEdit'>
 
 export interface TrendServiceDeps {
   store: {

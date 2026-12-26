@@ -1111,6 +1111,76 @@ if (!(window as any).AwbotdshInsightExcelEditor) (function () {
       return false
     }
 
+    /**
+     * 把当前选区与修改要求交给宿主 AI 做编辑。
+     * @param instruction - 用户的修改要求。
+     * @param selection - 当前选区（可为空）。
+     * @returns 是否成功交给宿主（没有宿主时返回 false，调用方退回页内 AI 助手）。
+     */
+    function askHostAiEdit (instruction: string, selection: string): boolean {
+      if (!D.book) return false
+      if (!kit.askAiAgentEdit) return false
+      return kit.askAiAgentEdit({ kind: 'daily-excel', title: t('daily.excelTitle'), what: 'excel', id: D.book.id, instruction: instruction, selection: selection })
+    }
+
+    /** 当前选区文本（如 A1 或 A1:B2）。 */
+    function currentSelectionText (): string {
+      try {
+        var range = selectionRange()
+        return range ? rangeText(range) : ''
+      } catch (error) {
+        return ''
+      }
+    }
+
+    /** 打开「AI 编辑」弹窗：收集修改要求后交给宿主 AI；没有宿主时退回页内 AI 助手。 */
+    function openAiEditDialog (): void {
+      if (!D.book) { toast(t('xls2.noBook'), 'error'); return }
+      var selection = currentSelectionText()
+      var children: any[] = []
+      if (selection) {
+        children.push(h('p', { class: 'muted' }, t('xls2.aiEditHint')))
+        children.push(h('pre', { class: 'art-ocr-text' }, selection))
+      }
+      var closeDialog: () => void = function () {}
+      var submit = function (): void {
+        var node = document.getElementById('xls2-ai-edit-input') as any
+        var value = String(node && node.value !== undefined ? node.value : '').trim()
+        if (!value) { toast(t('xls2.aiEditNeedInstruction'), 'error'); return }
+        closeDialog()
+        if (!askHostAiEdit(value, selection)) { toast(t('xls2.aiEditLocalFallback')); toggleLocalAi() }
+      }
+      children.push(h('label', { class: 'field-label', 'for': 'xls2-ai-edit-input' }, t('xls2.aiEditInstruction')))
+      children.push(h('input', {
+        type: 'text',
+        class: 'grow-input',
+        id: 'xls2-ai-edit-input',
+        value: '',
+        placeholder: t('xls2.aiEditPlaceholder'),
+        onkeydown: function (event: any) {
+          if (!event || event.key !== 'Enter') return
+          event.preventDefault()
+          if (event.isComposing) return
+          submit()
+        },
+      }))
+      var modal = showModal(t('xls2.aiEdit'), h('div', { class: 'art-modal-form' }, children), [
+        {
+          label: t('common.ok'),
+          kind: 'primary',
+          onClick: function (close: () => void) {
+            closeDialog = close
+            submit()
+          },
+        },
+      ])
+      if (modal && typeof modal.close === 'function') closeDialog = modal.close
+      setTimeout(function () {
+        var node = document.getElementById('xls2-ai-edit-input')
+        if (node && typeof node.focus === 'function') node.focus()
+      }, 0)
+    }
+
     /** 切换页内 AI 助手侧栏。 */
     function toggleLocalAi (): void {
       D.aiOpen = !D.aiOpen
@@ -1253,6 +1323,7 @@ if (!(window as any).AwbotdshInsightExcelEditor) (function () {
         ribbonButton(t('xls2.aiButton'), t('xls2.aiAgentHint'), function () {
           if (!askHostAi()) toggleLocalAi()
         }, { icon: 'spark', iconFallback: '' }),
+        ribbonButton(t('xls2.aiEdit'), t('xls2.aiEditHint'), openAiEditDialog, { disabled: !D.book, icon: 'spark', iconFallback: '✦' }),
         ribbonButton(t('xls2.ai'), t('xls2.ai'), toggleLocalAi, { active: D.aiOpen, icon: 'spark', iconFallback: '' }),
         ribbonButton(t('xls2.checkBook'), t('xls2.checkBook'), function () { runExcelCheck() }, { icon: 'calculate', iconFallback: '' }),
       ]))

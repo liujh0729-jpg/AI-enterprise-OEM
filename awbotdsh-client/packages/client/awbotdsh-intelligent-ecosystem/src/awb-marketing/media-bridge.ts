@@ -6,27 +6,7 @@
 
 export type MarketingMediaCode = 'xhs' | 'dy' | 'wx'
 
-/** awbotdsh-api-link 通过 Cordis 服务暴露的调用面（只列本插件使用的部分）。 */
-export interface MediaApiBridge {
-  call(
-    tool: string,
-    platform: unknown,
-    operation: unknown,
-    args: Record<string, unknown>,
-    billing: unknown,
-    signal: AbortSignal,
-  ): Promise<unknown>
-  /** 文生图；接口能力插件未提供时可能缺失。 */
-  imageGenerate?(
-    input: { prompt: string; model?: string; size?: string; count?: number },
-    signal: AbortSignal,
-  ): Promise<{ model: string; images: Array<{ url?: string; path?: string }>; taskId?: string }>
-  /** 图生图 / 局部重绘；接口能力插件未提供时可能缺失。 */
-  imageEdit?(
-    input: { images: string[]; prompt: string; maskPath?: string; model?: string; size?: string; count?: number },
-    signal: AbortSignal,
-  ): Promise<{ model: string; images: Array<{ url?: string; path?: string }>; taskId?: string }>
-}
+export type { MediaApiBridge } from '../shared/media-api.ts'
 
 /** 媒体接口返回里本插件读取的字段。 */
 export interface MediaReply {

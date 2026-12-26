@@ -85,6 +85,7 @@ export interface TextStyle {
   lineHeight?: number
 }
 
+import type { MediaApiBridge } from '../../shared/media-api.ts'
 import type { PrototypeAction, PrototypeIxCase, PrototypeInteraction } from './ix.ts'
 
 export type { PrototypeAction, PrototypeIxCase, PrototypeInteraction }
@@ -214,14 +215,9 @@ export interface PrototypeExportResult {
 
 /**
  * 原型卡片用到的媒体生成能力（由 awbotdsh-api-link 的 awbotdshMediaApi 提供）。
- * 只声明本卡片实际调用的部分；插件未提供时字段缺失，调用方给出可行动错误。
+ * 只取本卡片实际调用的部分；插件未提供时字段缺失，调用方给出可行动错误。
  */
-export interface PrototypeMediaBridge {
-  imageGenerate?(
-    input: { prompt: string; model?: string; size?: string; count?: number },
-    signal: AbortSignal,
-  ): Promise<{ model: string; images: Array<{ url?: string; path?: string }>; taskId?: string }>
-}
+export type PrototypeMediaBridge = Pick<MediaApiBridge, 'imageGenerate'>
 
 export type PrototypeOp =
   | { op: 'addPage'; page: { id?: string; name: string; width?: number; height?: number } }

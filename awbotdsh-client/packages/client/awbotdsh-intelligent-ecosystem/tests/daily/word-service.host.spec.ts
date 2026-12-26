@@ -524,4 +524,22 @@ describe('word service', () => {
     expect(documentXml).toContain('>官网</w:t>')
     expect(documentXml).toContain('<w:rStyle w:val="Hyperlink"/>')
   })
+
+  it('marks only the top-of-stack AI revision as revertable after a manual edit', async () => {
+    const doc = await service.create({ title: '回退标记' })
+    await service.importText(doc.id, { text: '第一段内容', format: 'markdown' })
+    const blockId = service.get(doc.id).blocks[0]?.id ?? ''
+    completeMock.mockImplementationOnce(async () => JSON.stringify({
+      operations: [{ op: 'replaceBlock', blockId, block: { id: blockId, type: 'paragraph', style: 'normal', runs: [{ text: 'AI 改过' }] } }],
+    }))
+    await service.applyInstruction(doc.id, { instruction: '改写第一段' })
+    expect(service.revisions(doc.id).map(item => item.canRevert)).toEqual([true])
+    // 手动编辑压在 AI 修改之上：栈顶不再是 AI 修改，不能再按 AI 历史回退。
+    await service.updateBlock(doc.id, blockId, { runs: [{ text: '手动改过' }] })
+    const history = service.revisions(doc.id)
+    expect(history.map(item => item.canRevert)).toEqual([false])
+    await expect(service.undoAi(doc.id)).rejects.toThrow('最近一步不是 AI 修改')
+    await service.undo(doc.id)
+    expect(service.revisions(doc.id).map(item => item.canRevert)).toEqual([true])
+  })
 })

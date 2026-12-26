@@ -15,6 +15,9 @@ import { describeRuleSet, parseRuleSet } from './collection-rules.ts'
 import { journalDate, mergeDaily, streakOf } from './journal.ts'
 import { mermaidBlocks, mermaidKind, mermaidToFlow, mermaidToOutline } from './mermaid.ts'
 import { messageOf } from '../shared/narrow.ts'
+import { getArtifact, historyOf, imageRecordSummary, imageStore, listArtifacts } from './artifacts.ts'
+import { createTesseractEngine, DEFAULT_OCR_LANGUAGE } from './pdf/ocr.ts'
+import { creationTools } from '../creations/public.ts'
 
 function json(value: unknown): string {
   const raw = JSON.stringify(value)
@@ -1741,6 +1744,80 @@ function researchTools(
       output,
       deferLoading: true,
       execute: async (args: Record<string, unknown>) => jsonValue(await service.research.archive(idOf(args.id))),
+    }),
+    defineTool({
+      name: 'daily_artifact_list',
+      description: '列出智慧生态的全部产物（Word / Excel / PPT / PDF / 思维导图 / 流程图 / 原型 / 演示画布 / 多维表格 / 备忘录 / 图片 / 创作项目），支持按类型筛选与关键字搜索。英文：List all ecosystem artifacts with optional kind filter and keyword search.',
+      parameters: {
+        kind: { type: 'string' as const, description: '产物类型：word / excel / ppt / pdf / mindmap / flowchart / prototype / presentation / table / memo / image / creation；省略或 all 表示全部。' },
+        q: { type: 'string' as const, description: '标题或副标题关键字。' },
+        limit: { type: 'number' as const, description: '最多返回条数，默认 100，最大 500。' },
+        offset: { type: 'number' as const, description: '起始偏移，默认 0。' },
+      },
+      output,
+      deferLoading: true,
+      execute: async (args: Record<string, unknown>) => jsonValue(await listArtifacts(service, {
+        ...(text(args.kind) ? { kind: text(args.kind) } : {}),
+        ...(text(args.q) ? { q: text(args.q) } : {}),
+        ...(idOf(args.limit) ? { limit: idOf(args.limit) } : {}),
+        ...(idOf(args.offset) ? { offset: idOf(args.offset) } : {}),
+      })),
+    }),
+    defineTool({
+      name: 'daily_artifact_get',
+      description: '读取一个产物的摘要信息。英文：Get one artifact summary by kind and id.',
+      parameters: {
+        kind: { type: 'string' as const, required: true, description: '产物类型，如 word / ppt / excel / pdf / image。' },
+        id: { type: 'string' as const, required: true, description: '产物在该类型下的 id（数字或字符串）。' },
+      },
+      output,
+      deferLoading: true,
+      execute: async (args: Record<string, unknown>) => jsonValue(await getArtifact(service, text(args.kind), text(args.id))),
+    }),
+    defineTool({
+      name: 'daily_artifact_history',
+      description: '查看一个产物的历史版本（Word 修订与 AI 历史、PPT / Excel 的 AI 历史、PDF / 思维导图 / 流程图 / 原型的历史快照）。只有 canRevert 为 true 的条目可以回退。英文：List history entries of one artifact.',
+      parameters: {
+        kind: { type: 'string' as const, required: true, description: '产物类型，如 word / ppt / excel / pdf / mindmap / flowchart / prototype。' },
+        id: { type: 'string' as const, required: true, description: '产物在该类型下的 id（数字或字符串）。' },
+      },
+      output,
+      deferLoading: true,
+      execute: async (args: Record<string, unknown>) => jsonValue(await historyOf(service, text(args.kind), text(args.id))),
+    }),
+    defineTool({
+      name: 'daily_image_save',
+      description: '把一张图片保存为本地图片产物（base64）。英文：Save an image artifact from base64 content.',
+      parameters: {
+        name: { type: 'string' as const, required: true, description: '图片文件名，含扩展名（png/jpg/jpeg/webp/gif/bmp/svg）。' },
+        base64: { type: 'string' as const, required: true, description: '图片内容的 base64（可带 data: 前缀）。' },
+        source: { type: 'string' as const, description: '来源标记，如 upload / annotate。' },
+      },
+      output,
+      deferLoading: true,
+      execute: async (args: Record<string, unknown>) => {
+        const store = await imageStore()
+        const record = await store.save({ name: text(args.name), base64: text(args.base64), source: text(args.source) })
+        return jsonValue(imageRecordSummary(record))
+      },
+    }),
+    ...creationTools(service.creation),
+    defineTool({
+      name: 'daily_image_ocr',
+      description: '用本机 Tesseract 对一张图片产物做 OCR 识别，返回文字与置信度。英文：OCR an image artifact with local Tesseract and return text and confidence.',
+      parameters: {
+        id: { type: 'string' as const, required: true, description: '图片产物 id（如 img-xxxx）。' },
+        language: { type: 'string' as const, description: 'Tesseract 语言代码，默认 chi_sim+eng。' },
+      },
+      output,
+      deferLoading: true,
+      execute: async (args: Record<string, unknown>) => {
+        const store = await imageStore()
+        const { bytes } = await store.bytes(text(args.id))
+        const language = text(args.language) || DEFAULT_OCR_LANGUAGE
+        const recognized = await createTesseractEngine().recognize(bytes, { language })
+        return jsonValue({ text: recognized.lines.join('\n'), lines: recognized.lines, confidence: recognized.confidence, language })
+      },
     }),
   ]
 }

@@ -300,6 +300,16 @@ export const OFFICE_MCP_TOOLS: OfficeMcpTool[] = ([
     testCommand: { type: 'string' }, description: { type: 'string' }, acceptance: { type: 'string' },
     notes: { type: 'string' }, files: { type: 'array', items: { type: 'string' } },
   }, ['action']],
+  ['office_artifact_list', 'List all artifacts (Word / Excel / PPT / PDF / mind map / flowchart / prototype / presentation / table / memo / image / creation project). 中文：列出智慧生态全部产物，可按类型与关键字过滤。', {
+    kind: { type: 'string', description: '产物类型：word / excel / ppt / pdf / mindmap / flowchart / prototype / presentation / table / memo / image / creation；省略或 all 表示全部。' },
+    q: { type: 'string', description: '按标题、副标题或 id 过滤的关键字。' },
+    limit: { type: 'number', description: '返回条数上限（默认 100，最大 500）。' },
+    offset: { type: 'number', description: '偏移量。' },
+  }],
+  ['office_artifact_get', 'Get one artifact summary by kind and id. 中文：按类型与 id 读取产物摘要。', {
+    kind: { type: 'string', description: '产物类型：word / excel / ppt / pdf / mindmap / flowchart / prototype / presentation / table / memo / image / creation。' },
+    id: { type: 'string', description: '产物原始 id（rawId）。' },
+  }, ['kind', 'id']],
 ] satisfies Row[]).map(([name, description, properties, required = []]) => ({
   name,
   description,

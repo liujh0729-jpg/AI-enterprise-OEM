@@ -14,6 +14,7 @@ import type { DailyService } from './daily/service.ts'
 import { parseMergeSource } from './daily/office/merge-source.ts'
 import { getCraftRule, getDesignSkill, getDesignSystem, getDesignTemplate, getPromptTemplate, listCraftRules, listDesignSkills, listDesignSystems, listDesignTemplates, listPromptTemplates } from './daily/prototype/library.ts'
 import { walkNodes } from './daily/prototype/validate.ts'
+import { getArtifact, listArtifacts } from './daily/artifacts.ts'
 import { OFFICE_MCP_BRIDGE_PATH, OFFICE_MCP_TOOLS } from './office-mcp-tools.ts'
 
 export { OFFICE_MCP_BRIDGE_PATH, OFFICE_MCP_TOOLS, callOfficeMcpBridge } from './office-mcp-tools.ts'
@@ -340,6 +341,14 @@ export async function callOfficeMcpTool (daily: DailyService, name: string, args
       return await daily.word.addBookmark(num(args.id), { name: args.name, target: args.target, text: args.text, index: args.index })
     /* 编程 Superpowers */
     case 'office_code_superpowers': return await callCodeSuperpowers(daily, args)
+    /* 产物 */
+    case 'office_artifact_list': return await listArtifacts(daily, {
+      ...(typeof args.kind === 'string' && args.kind ? { kind: args.kind } : {}),
+      ...(typeof args.q === 'string' && args.q ? { q: args.q } : {}),
+      ...(typeof args.limit === 'number' ? { limit: args.limit } : {}),
+      ...(typeof args.offset === 'number' ? { offset: args.offset } : {}),
+    })
+    case 'office_artifact_get': return await getArtifact(daily, args.kind, args.id)
     default:
       throw new Error(`未知 MCP 工具：${name}`)
   }

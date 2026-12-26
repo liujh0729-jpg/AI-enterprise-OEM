@@ -17,6 +17,7 @@
     // Owned by the referenced knowledge project (src/knowledge/tsconfig.json lists them);
     // compiling them here too gives one file two projects and no single output owner.
     "src/shared/device-binding.ts",
+    "src/shared/media-api.ts",
     "src/shared/narrow.ts",
     "src/shared/url-policy.ts"
   ],

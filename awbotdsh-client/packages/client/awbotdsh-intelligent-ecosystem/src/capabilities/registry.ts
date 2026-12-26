@@ -17,8 +17,10 @@ import {
   type DiagramKind,
   type DocumentKind,
   type EcosystemAppCenter,
+  type CreationProjectRef,
   type EcosystemCapability,
   type EcosystemContent,
+  type EcosystemCreation,
   type EcosystemDiagrams,
   type EcosystemDocuments,
   type EcosystemIdentity,
@@ -55,6 +57,7 @@ export interface CapabilityAssembly {
   mail: EcosystemMail
   appCenter: EcosystemAppCenter
   identity: EcosystemIdentity
+  creation: EcosystemCreation
 }
 
 function failure (code: string, message: string): Error {
@@ -262,6 +265,48 @@ function createAppCenter (store: AppCenterStore): EcosystemAppCenter {
   }
 }
 
+function creationProjectRef (row: CreationProjectRef): CreationProjectRef {
+  // 契约直接复用创作项目摘要 DTO：复制一层，调用方改动不会写回服务内部状态。
+  return { ...row, stages: { ...row.stages } }
+}
+
+/** 创作域能力：设置与项目委托给 `DailyService.creation`（`src/creations/`）。 */
+function createCreation (daily: DailyService): EcosystemCreation {
+  const domain = (): DailyService['creation'] => daily.creation
+  return {
+    status () {
+      const service = domain()
+      const status = service.status()
+      return Promise.resolve({
+        root: status.root,
+        settingsFile: status.settingsFile,
+        projectsDir: status.projectsDir,
+        settings: service.settings(),
+      })
+    },
+    settings () {
+      return domain().settings()
+    },
+    saveSettings (patch) {
+      return domain().saveSettings(patch)
+    },
+    async projects () {
+      const result = await domain().listProjects()
+      return { projects: result.projects.map(row => creationProjectRef(row)), warnings: result.warnings }
+    },
+    async project (id: string) {
+      const result = await domain().getProject(id)
+      return { project: creationProjectRef(result.project), detail: result.detail, source: result.source }
+    },
+    createProject (input) {
+      return domain().createProject(input)
+    },
+    removeProject (id: string) {
+      return domain().removeProject(id)
+    },
+  }
+}
+
 function createIdentity (deps: CapabilityDeps): EcosystemIdentity {
   return {
     node: () => deps.p2p.node(),
@@ -287,6 +332,7 @@ export function provideCapabilities (ctx: Context, deps: CapabilityDeps): Capabi
   const mail = createMail(deps.mail)
   const appCenter = createAppCenter(deps.appCenter)
   const identity = createIdentity(deps)
+  const creation = createCreation(deps.daily)
 
   ctx.effect(() => ctx.provide('awbotdshDocuments', documents))
   ctx.effect(() => ctx.provide('awbotdshDiagrams', diagrams))
@@ -295,6 +341,7 @@ export function provideCapabilities (ctx: Context, deps: CapabilityDeps): Capabi
   ctx.effect(() => ctx.provide('awbotdshMail', mail))
   ctx.effect(() => ctx.provide('awbotdshAppCenter', appCenter))
   ctx.effect(() => ctx.provide('awbotdshIdentity', identity))
+  ctx.effect(() => ctx.provide('awbotdshCreation', creation))
 
   return {
     capabilities: ECOSYSTEM_CAPABILITIES,
@@ -305,5 +352,6 @@ export function provideCapabilities (ctx: Context, deps: CapabilityDeps): Capabi
     mail,
     appCenter,
     identity,
+    creation,
   }
 }

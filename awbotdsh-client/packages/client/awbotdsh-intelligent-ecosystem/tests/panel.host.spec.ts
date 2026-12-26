@@ -228,7 +228,7 @@ describe('insight panel', () => {
     await flush()
 
     expect(document.body.textContent).toContain('日常工作')
-    expect(toolTitles()).toEqual(['AI Word/Markdown/HTML/社媒', 'AI PPT', 'AI Excel', 'AI PDF', '多维表格', '全能格式转换', '编程', '原型设计', '思维导图', '流程图', 'AI 邮箱', '随手记', '演示画布', 'AI 招投标', 'AI 科研'])
+    expect(toolTitles()).toEqual(['产物与文件', '创作', 'AI Word/Markdown/HTML/社媒', 'AI PPT', 'AI Excel', 'AI PDF', '多维表格', '全能格式转换', '编程', '原型设计', '思维导图', '流程图', 'AI 邮箱', '随手记', '演示画布', 'AI 招投标', 'AI 科研'])
     // 工作台即本页根节点，不给「返回工具」按钮。
     expect([...document.querySelectorAll('button')].some(node => node.textContent === '← 返回首页')).toBe(false)
     // 日常工作自带加载节奏，顶部不提供刷新按钮。
@@ -240,7 +240,7 @@ describe('insight panel', () => {
     settingsButton.click()
     await flush()
     expect([...document.querySelectorAll<HTMLElement>('.settings-nav-item')].map(node => node.textContent))
-      .toEqual(['AI 招投标', 'AI PPT', '多维表格', '编程', 'AI 邮箱'])
+      .toEqual(['AI 招投标', '创作', 'AI PPT', '多维表格', '编程', 'AI 邮箱'])
     expect(document.body.textContent).toContain('招投标数据源（可多选）')
     const bidNav = [...document.querySelectorAll<HTMLElement>('.settings-nav-item')].find(node => node.textContent === 'AI 招投标')
     if (!bidNav) throw new Error('daily settings nav missing AI bidding section')
@@ -251,7 +251,7 @@ describe('insight panel', () => {
     if (!settingsBack) throw new Error('daily settings back button missing')
     settingsBack.click()
     await flush()
-    expect(toolTitles()).toEqual(['AI Word/Markdown/HTML/社媒', 'AI PPT', 'AI Excel', 'AI PDF', '多维表格', '全能格式转换', '编程', '原型设计', '思维导图', '流程图', 'AI 邮箱', '随手记', '演示画布', 'AI 招投标', 'AI 科研'])
+    expect(toolTitles()).toEqual(['产物与文件', '创作', 'AI Word/Markdown/HTML/社媒', 'AI PPT', 'AI Excel', 'AI PDF', '多维表格', '全能格式转换', '编程', '原型设计', '思维导图', '流程图', 'AI 邮箱', '随手记', '演示画布', 'AI 招投标', 'AI 科研'])
 
     openTool('AI 招投标')
     await flush()

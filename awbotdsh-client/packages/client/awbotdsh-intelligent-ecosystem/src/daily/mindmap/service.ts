@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
 import { pluginRoot } from '../../settings.ts'
+import { listSnapshots, parseSnapshotDocument, readSnapshot, saveSnapshot, type SnapshotEntry } from '../snapshot-store.ts'
 import { toMarkdown } from './markdown.ts'
 import { applyOutline, serializeOutline } from './outline.ts'
 import { pdfFromJpeg } from './pdf.ts'
@@ -556,6 +557,8 @@ export class MindMapService {
       next.id = current.id
       next.revision = current.revision + 1
       next.updatedAt = new Date().toISOString()
+      // 覆盖前先把旧正文存一份快照，供产物历史回退；快照失败不阻断保存。
+      await this.snapshot(current.id, '修改前自动备份').catch(() => undefined)
       await this.writeDoc(next)
       return next
     })
@@ -591,6 +594,37 @@ export class MindMapService {
       ...this.index.filter(item => item.id !== normalized.id),
     ]
     await this.persistIndex()
+  }
+
+  /** 快照目录：保存旧正文供产物历史回退，最多保留 10 份。 */
+  private historyDir(id: string): string {
+    return join(this.root, 'history', ensureId(id))
+  }
+
+  /** 把当前正文存为一份快照，返回快照描述。 */
+  async snapshot(id: string, label = ''): Promise<SnapshotEntry> {
+    const raw = await readFile(this.docFile(id))
+    return saveSnapshot(this.historyDir(id), '.json', raw, label)
+  }
+
+  /** 列出某个文档的历史快照（最新在前）。 */
+  async snapshots(id: string): Promise<SnapshotEntry[]> {
+    return listSnapshots(this.historyDir(id), '.json')
+  }
+
+  /** 回退到指定快照：先备份当前正文，再用快照内容覆盖并刷新索引。 */
+  async restoreSnapshot(id: string, snapshotId: string): Promise<MindMapDoc> {
+    const bytes = await readSnapshot(this.historyDir(id), '.json', snapshotId)
+    if (!bytes) throw new MindMapError('not_found', `快照不存在：${snapshotId}`, 'path')
+    const parsed = parseSnapshotDocument(bytes, `思维导图 ${id}`)
+    if (!Array.isArray(parsed.sheets)) {
+      throw new MindMapError('bad_request', `快照 ${snapshotId} 不是有效的思维导图文档，已拒绝恢复`, 'doc')
+    }
+    await this.enqueue(async () => {
+      await this.snapshot(id, '回退前自动备份')
+      await this.writeDoc(parsed as unknown as MindMapDoc)
+    })
+    return this.get(id)
   }
 
   async remove(id: string): Promise<void> {

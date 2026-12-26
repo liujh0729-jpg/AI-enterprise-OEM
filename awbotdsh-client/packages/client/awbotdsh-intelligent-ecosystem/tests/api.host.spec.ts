@@ -93,6 +93,8 @@ describe('对外契约：能力清单', () => {
       'mail.sync',
       'mail.read',
       'appcenter.catalog',
+      'creation.settings',
+      'creation.projects',
     ])
   })
 

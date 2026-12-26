@@ -2,7 +2,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createHash } from 'node:crypto'
 import { open, lstat, readFile, realpath, mkdir, writeFile, stat } from 'node:fs/promises'
-import { basename, extname, join, resolve, sep } from 'node:path'
+import { basename, extname, isAbsolute, join, resolve, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { createPanelHost, readJsonBody } from '@aipdd/dsh-awbotdsh-host-kit'
 import type {} from '@deepseek-ai/dsh-host-webserver'
@@ -14,6 +14,10 @@ import type { InsightAnalysisService } from './analysis-service.ts'
 import type { CorpusScope } from './corpus/constants.ts'
 import type { CorpusService } from './corpus/service.ts'
 import { dailyAction } from './daily/routes.ts'
+import { imageMime, imageStore } from './daily/artifacts.ts'
+import {
+  digestOfBytes, findWorkspaceImport, recordWorkspaceImport, removeWorkspaceImport, type WorkspaceImportKind,
+} from './daily/workspace-imports.ts'
 import { assetAction } from './asset-analysis/routes.ts'
 import type { AssetAssistService } from './asset-analysis/assist.ts'
 import type { DailyService } from './daily/service.ts'
@@ -47,7 +51,7 @@ type Peer = Parameters<Handler>[2]
 
 const host = createPanelHost({
   packageRoot: new URL('../', import.meta.url),
-  staticFiles: ['panel.css', 'dist/locales.js', 'dist/ui-icons.js', 'dist/analysis-views.js', 'dist/word-editor.js', 'dist/excel-editor.js', 'dist/ppt-editor.js', 'dist/prototype-canvas.js', 'dist/daily-views.js', 'dist/prototype-views.js', 'dist/meeting-views.js', 'dist/asset-views.js', 'dist/collect-views.js', 'dist/app.js', 'icon.svg'],
+  staticFiles: ['panel.css', 'dist/locales.js', 'dist/ui-icons.js', 'dist/analysis-views.js', 'dist/word-editor.js', 'dist/excel-editor.js', 'dist/ppt-editor.js', 'dist/prototype-canvas.js', 'dist/artifact-image.js', 'dist/artifact-preview.js', 'dist/creation-views.js', 'dist/daily-views.js', 'dist/prototype-views.js', 'dist/meeting-views.js', 'dist/asset-views.js', 'dist/collect-views.js', 'dist/app.js', 'icon.svg'],
   csp: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'self'",
 })
 const { staticFiles: STATIC_FILES } = host
@@ -203,6 +207,98 @@ function sendResource (res: ServerResponse, type: string, body: string | Buffer)
     'content-security-policy': RESOURCE_CSP,
   })
   res.end(body)
+}
+
+/**
+ * 是否为绝对路径：`path.isAbsolute` 在 Windows 上覆盖盘符（`C:\...` / `C:/...`）与 UNC（`\\server\share`），
+ * 在 POSIX 上覆盖 `/...`。
+ */
+function isAbsolutePath (value: string): boolean {
+  return isAbsolute(value)
+}
+
+/** 工作区文件按扩展名对应的 AI 文档类型；不支持时返回 null。 */
+function workspaceImportKind (extension: string): WorkspaceImportKind | null {
+  if (extension === 'md' || extension === 'markdown' || extension === 'txt'
+    || extension === 'html' || extension === 'htm' || extension === 'docx' || extension === 'pdf') return 'word'
+  if (extension === 'xlsx' || extension === 'xls' || extension === 'csv') return 'excel'
+  if (extension === 'json' || extension === 'pptx') return 'ppt'
+  return null
+}
+
+/** 文档对象上的数字 id（Word / Excel / PPT 都是 `{ id: number }`）。 */
+function workspaceDocumentId (_kind: WorkspaceImportKind, doc: unknown): number {
+  const id = doc && typeof doc === 'object' ? (doc as { id?: unknown }).id : undefined
+  return Math.floor(Number(id) || 0)
+}
+
+/** 从「已有登记」里取一份文档；文档已被删除时返回 null。 */
+function workspaceDocumentOf (daily: DailyService, kind: WorkspaceImportKind, docId: number): unknown {
+  if (docId <= 0) return null
+  try {
+    if (kind === 'word') return daily.word.get(docId)
+    if (kind === 'excel') return daily.excel.get(docId)
+    return daily.ppt.get(docId)
+  } catch {
+    return null
+  }
+}
+
+/** 来源登记里仍指向一份现存文档时返回登记，否则清掉过期登记并返回 null。 */
+async function existingWorkspaceDocument (
+  daily: DailyService, kind: WorkspaceImportKind, sourcePath: string,
+): Promise<{ docId: number; digest: string } | null> {
+  const entry = await findWorkspaceImport(kind, sourcePath)
+  if (entry === null) return null
+  if (workspaceDocumentOf(daily, kind, entry.docId) === null) {
+    await removeWorkspaceImport(kind, sourcePath).catch(() => undefined)
+    return null
+  }
+  return { docId: entry.docId, digest: entry.digest }
+}
+
+interface WorkspaceImportInput {
+  bytes: Buffer
+  title: string
+  raw: string
+  filename: string
+}
+
+/** 新建一份 AI 文档并从工作区文件导入内容。 */
+async function createWorkspaceDocument (
+  daily: DailyService, kind: WorkspaceImportKind, extension: string, input: WorkspaceImportInput,
+): Promise<unknown> {
+  const bytes = new Uint8Array(input.bytes)
+  if (kind === 'word') {
+    const doc = await daily.word.create({ title: input.title })
+    if (extension === 'docx') return daily.word.importDocx(doc.id, { bytes })
+    if (extension === 'pdf') return daily.word.importPdf(doc.id, { bytes })
+    return daily.word.importText(doc.id, { text: input.raw, format: extension === 'html' || extension === 'htm' ? 'html' : 'markdown' })
+  }
+  if (kind === 'excel') {
+    if (extension === 'csv') return daily.excel.importCsv({ bytes, filename: input.filename })
+    return daily.excel.importXlsx({ bytes, filename: input.filename })
+  }
+  if (extension === 'json') return daily.ppt.importJson(input.raw)
+  return daily.ppt.importPptx({ bytes, title: input.title })
+}
+
+/** 把工作区文件的新内容重新导入到已有 AI 文档上（保留文档 id）。 */
+async function reimportWorkspaceDocument (
+  daily: DailyService, kind: WorkspaceImportKind, docId: number, extension: string, input: WorkspaceImportInput,
+): Promise<unknown> {
+  const bytes = new Uint8Array(input.bytes)
+  if (kind === 'word') {
+    if (extension === 'docx') return daily.word.importDocx(docId, { bytes })
+    if (extension === 'pdf') return daily.word.importPdf(docId, { bytes })
+    return daily.word.importText(docId, { text: input.raw, format: extension === 'html' || extension === 'htm' ? 'html' : 'markdown' })
+  }
+  if (kind === 'excel') {
+    if (extension === 'csv') return daily.excel.replaceCsv(docId, { bytes, filename: input.filename })
+    return daily.excel.replaceXlsx(docId, { bytes, filename: input.filename })
+  }
+  if (extension === 'json') return daily.ppt.replaceJson(docId, input.raw)
+  return daily.ppt.replacePptx(docId, { bytes, title: input.title })
 }
 
 export function registerRoutes (
@@ -366,7 +462,28 @@ export function registerRoutes (
           }
           if (what === 'pdf') {
             const { record, bytes } = await daily.pdf.bytes(id)
-            return sendFile(res, 200, 'application/pdf', Buffer.from(bytes), `attachment; filename*=UTF-8''${encodeURIComponent(record.name)}`)
+            // 默认作为附件下载；产物工作台的 iframe 预览用 disposition=inline 让浏览器直接展示。
+            const disposition = url.searchParams.get('disposition') === 'inline' ? 'inline' : 'attachment'
+            return sendFile(res, 200, 'application/pdf', Buffer.from(bytes), `${disposition}; filename*=UTF-8''${encodeURIComponent(record.name)}`)
+          }
+          if (what === 'image') {
+            const store = await imageStore()
+            const { record, bytes } = await store.bytes(idText)
+            const type = imageMime(record.ext)
+            const disposition = `inline; filename*=UTF-8''${encodeURIComponent(record.name)}`
+            // 图片既作预览（inline）也作下载。SVG 是同源可执行文档：与缩略图一样附加禁脚本的 CSP。
+            if (type === 'image/svg+xml') {
+              res.writeHead(200, {
+                'content-type': type,
+                'cache-control': 'no-store',
+                'x-content-type-options': 'nosniff',
+                'content-security-policy': RESOURCE_CSP,
+                'content-disposition': disposition,
+              })
+              res.end(Buffer.from(bytes))
+              return
+            }
+            return sendFile(res, 200, type, Buffer.from(bytes), disposition)
           }
           send(res, 404, { error: '资源不存在' })
         } catch (error) {
@@ -757,7 +874,8 @@ export function registerRoutes (
           }))
         }
         // 文档模型里可能内嵌图片（base64），PPT / Word 的写入动作要放宽到与图片上限匹配的大小。
-  const largeBody = action === 'daily/mindmap/import' || action === 'daily/prototype/replace' || action === 'daily/prototype/import-package' || action === 'media/transcribe'
+  const largeBody = action === 'daily/mindmap/import' || action === 'daily/prototype/replace' || action === 'daily/prototype/import-package'
+    || action === 'media/transcribe' || action === 'daily/image/save'
     ? 70 * 1024 * 1024
           : action === 'daily/memos/attachment/add'
             // 10MB 附件 base64 约 13.4MB，留出 JSON 包装与文件名余量。
@@ -811,17 +929,30 @@ export function registerRoutes (
           const workspace = ctx.get('workspaceFiles') as WorkspaceFilesLike | undefined
           const scope = sessionId && workspace ? await workspace.scopeOf(sessionId) : undefined
           if (!scope || !scope.workspaceRoot) return reply(400, { error: '会话工作区不可用' })
-          const what = body.what === 'word' ? 'word' : body.what === 'excel' ? 'excel' : 'ppt'
+          const what = body.what === 'word' ? 'word' : body.what === 'excel' ? 'excel' : body.what === 'ppt' ? 'ppt'
+            : body.what === 'pdf' ? 'pdf' : body.what === 'mindmap' ? 'mindmap' : body.what === 'flowchart' ? 'flowchart'
+              : body.what === 'prototype' ? 'prototype' : body.what === 'image' ? 'image' : ''
+          if (!what) return reply(400, { error: '不支持的导出类型' })
           const id = numeric(body.id)
-          const exported = what === 'word'
-            ? daily.word.export(id, 'docx')
-            : what === 'excel'
-              ? daily.excel.exportXlsx(id)
-              : daily.ppt.export(id, 'pptx')
+          const idText = typeof body.id === 'string' ? body.id : String(id)
+          let exported: { filename: string; type: string; body: string | Uint8Array }
+          if (what === 'word') exported = daily.word.export(id, 'docx')
+          else if (what === 'excel') exported = daily.excel.exportXlsx(id)
+          else if (what === 'ppt') exported = daily.ppt.export(id, 'pptx')
+          else if (what === 'pdf') {
+            const { record, bytes } = await daily.pdf.bytes(id)
+            exported = { filename: record.name, type: 'application/pdf', body: bytes }
+          } else if (what === 'mindmap') exported = await daily.mindmap.export(idText, 'xmind')
+          else if (what === 'flowchart') exported = await daily.flowchart.export(idText, 'html')
+          else if (what === 'prototype') exported = await daily.prototype.export(idText, 'html')
+          else {
+            const { record, bytes } = await (await imageStore()).bytes(idText)
+            exported = { filename: record.name, type: imageMime(record.ext), body: bytes }
+          }
           const bytes = typeof exported.body === 'string' ? Buffer.from(exported.body, 'utf8') : Buffer.from(exported.body)
           const directory = join(scope.workspaceRoot, 'ai-docs')
           await mkdir(directory, { recursive: true })
-          const name = `${what}-${id}-${basename(exported.filename).replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_')}`
+          const name = `${what}-${idText}-${basename(exported.filename).replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_')}`
           await writeFile(join(directory, name), bytes, { mode: 0o600 })
           return reply(200, { path: `ai-docs/${name}`, name, bytes: bytes.length })
         }
@@ -831,10 +962,13 @@ export function registerRoutes (
           const workspace = ctx.get('workspaceFiles') as WorkspaceFilesLike | undefined
           const scope = sessionId && workspace ? await workspace.scopeOf(sessionId) : undefined
           if (!scope || !scope.workspaceRoot) return reply(400, { error: '会话工作区不可用' })
-          const relative = typeof body.path === 'string' ? body.path.trim().replace(/^[/\\]+/, '') : ''
-          if (!relative) return reply(400, { error: '缺少文件路径' })
+          const rawPath = typeof body.path === 'string' ? body.path.trim() : ''
+          if (!rawPath) return reply(400, { error: '缺少文件路径' })
           const root = await realpath(scope.workspaceRoot)
-          const target = await realpath(join(root, relative)).catch(() => '')
+          // 面板传来的路径可能是工作区相对路径（如 ai-docs/a.docx），也可能是绝对路径
+          // （dsh-resource://file/session/<id>/<absolute path> 与工具栏 absolutePath）；两者都按工作区根校验。
+          const candidate = isAbsolutePath(rawPath) ? rawPath : join(root, rawPath.replace(/^[/\\]+/, ''))
+          const target = await realpath(candidate).catch(() => '')
           // 逐段比较，避免子串式前缀误判（/ws 与 /ws-other）。
           const normalized = process.platform === 'win32' ? target.toLowerCase() : target
           const base = process.platform === 'win32' ? root.toLowerCase() : root
@@ -849,36 +983,52 @@ export function registerRoutes (
           const extension = extname(target).toLowerCase().replace('.', '')
           const title = basename(target, extname(target)).slice(0, 200)
           const bytes = await readFile(target)
-          if (extension === 'md' || extension === 'markdown' || extension === 'txt' || extension === 'html' || extension === 'htm') {
-            const raw = bytes.toString('utf8')
-            const doc = await daily.word.create({ title })
-            if (extension === 'html' || extension === 'htm') {
-              return reply(200, { what: 'word', doc: await daily.word.importText(doc.id, { text: raw, format: 'html' }) })
+          const kind = workspaceImportKind(extension)
+          if (!kind) {
+            // PPT 旧版二进制格式需要专用解析器：如实拒绝并建议另存为 .pptx；其它类型提示可支持的格式。
+            const suffix = extension ? '.' + extension : '无扩展名'
+            if (extension === 'ppt') {
+              throw new Error('暂不能在 AI PPT 中打开 .ppt：请用「Office 原生预览」，或将 PPT 另存为 .pptx 后再导入')
             }
-            return reply(200, { what: 'word', doc: await daily.word.importText(doc.id, { text: raw, format: 'markdown' }) })
+            throw new Error(`暂不支持在 AI 编辑器中打开 ${suffix}：支持 Word（.md/.markdown/.txt/.html/.htm/.docx/.pdf）、Excel（.xlsx/.xls/.csv）、PPT（.pptx/.json）`)
           }
-          if (extension === 'docx') {
-            const doc = await daily.word.create({ title })
-            return reply(200, { what: 'word', doc: await daily.word.importDocx(doc.id, { bytes: new Uint8Array(bytes) }) })
+          const digest = digestOfBytes(bytes)
+          const existing = await existingWorkspaceDocument(daily, kind, target)
+          if (existing !== null) {
+            if (existing.digest === digest) {
+              // 文件没变：直接打开上次导入的 AI 文档继续编辑，不新建。
+              const doc = workspaceDocumentOf(daily, kind, existing.docId)
+              if (doc !== null) return reply(200, { what: kind, doc, reused: true, updated: false })
+            } else {
+              // 文件内容变了：在原文档上重新导入（保留文档 id），再更新登记。
+              try {
+                const doc = await reimportWorkspaceDocument(daily, kind, existing.docId, extension, {
+                  bytes, title, raw: bytes.toString('utf8'), filename: basename(target),
+                })
+                await recordWorkspaceImport(kind, target, existing.docId, digest).catch((error: unknown) => {
+                  ctx.logger.warn(`记录工作区导入来源失败：${error instanceof Error ? error.message : String(error)}`)
+                })
+                return reply(200, { what: kind, doc, reused: true, updated: true })
+              } catch (error) {
+                // 原文档已不存在（被删除）时清掉过期登记，走新建。
+                if (workspaceDocumentOf(daily, kind, existing.docId) === null) {
+                  await removeWorkspaceImport(kind, target).catch(() => undefined)
+                } else {
+                  throw error
+                }
+              }
+            }
           }
-          if (extension === 'pdf') {
-            const doc = await daily.word.create({ title })
-            return reply(200, { what: 'word', doc: await daily.word.importPdf(doc.id, { bytes: new Uint8Array(bytes) }) })
+          const doc = await createWorkspaceDocument(daily, kind, extension, {
+            bytes, title, raw: bytes.toString('utf8'), filename: basename(target),
+          })
+          const id = workspaceDocumentId(kind, doc)
+          if (id > 0) {
+            await recordWorkspaceImport(kind, target, id, digest).catch((error: unknown) => {
+              ctx.logger.warn(`记录工作区导入来源失败：${error instanceof Error ? error.message : String(error)}`)
+            })
           }
-          if (extension === 'xlsx' || extension === 'xls') {
-            return reply(200, { what: 'excel', doc: await daily.excel.importXlsx({ bytes: new Uint8Array(bytes), filename: basename(target) }) })
-          }
-          if (extension === 'csv') {
-            return reply(200, { what: 'excel', doc: await daily.excel.importCsv({ bytes: new Uint8Array(bytes), filename: basename(target) }) })
-          }
-          if (extension === 'json') {
-            return reply(200, { what: 'ppt', doc: await daily.ppt.importJson(bytes.toString('utf8')) })
-          }
-          if (extension === 'pptx') {
-            return reply(200, { what: 'ppt', doc: await daily.ppt.importPptx({ bytes: new Uint8Array(bytes), title }) })
-          }
-          // PPT 旧版二进制格式需要专用解析器：如实拒绝并建议另存为 .pptx。
-          throw new Error(`暂不能在 AI PPT 中打开 .${extension}：请用「Office 原生预览」，或将 PPT 另存为 .pptx 后再导入`)
+          return reply(200, { what: kind, doc, reused: false, updated: false })
         }
         if (daily && action === 'daily/sync-asset') {
           // 导出当前文档到会话工作区，再交给平台的数字资产上传接口（设备绑定时才可用）。

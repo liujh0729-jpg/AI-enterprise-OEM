@@ -96,12 +96,62 @@ Web 客户端的界面由 `@deepseek-ai/dsh-client-ui-slots` 的槽位系统组�
 
 ## 5. 我们的插件
 
-自研插件均以 `@aipdd/dsh-awbotdsh-*` 命名，位于 `packages/client/`：
+自研插件均以 `@aipdd/dsh-awbotdsh-*` 命名，位于 `packages/client/`。插件关系按依赖方向分三层：底层能力 → 生态核心与业务 → 消费方/独立业务插件；插件之间只通过 Cordis 服务和 `src/<插件>/public.ts`（或 `./api`）协作，不直接 import 对方运行时实现。
 
+```
+                 ┌──────────────────────────────┐
+                 │ 宿主内核（@deepseek-ai/dsh-*）│
+                 └──────────────┬───────────────┘
+                                │
+      ┌─────────────────────────▼─────────────────────────┐
+      │ awbotdsh-api-link（底层平台能力，被所有业务插件依赖）│
+      │ awbotdshLink · awbotdshPlatformModel · awbotdshMediaApi │
+      │ aipddMedia · awbotdshPlatformAssets · awbotdshEnv · aiSurface │
+      │ awbotdshBrowser · awbotdshLocalCompute · awbotdshPluginPackages │
+      │ awbotdshApproval · awbotdshSelfWake · taskBoard · p2pEnv │
+      └──────────────┬───────────────────────┬──────────────┘
+                     │                       │
+     ┌───────────────▼──────────────┐   ┌────▼─────────────────────┐
+     │ awbotdsh-intelligent-ecosystem│   │ awbotdsh-media（创作）   │
+     │ 生态核心 + 业务（./api 契约）  │   │ 72 工具箱 / ComfyUI /    │
+     │ world · p2p · tickets · ledger │   │ AIPDDCut / 画布 / 3D 舞台 │
+     │ apps · knowledge · mail · docs │   │ 完整创作工作台           │
+     │ diagrams · content · runner    │   └────────────────────────────┘
+     │ appCenter · creation 等       │
+     └───┬──────────────────┬────────┘
+         │                  │
+   ┌─────▼───────────┐  ┌───▼─────────────┐
+   │awbotdsh-secret-realm│  │awbotdsh-market │
+   │消费 ./api（契约镜像） │  │技能/插件市场（独立）│
+   └──────────────────┘  └─────────────────┘
+
+  @aipdd/dsh-awbotdsh-host-kit：非插件，宿主面板路由/静态文件/JSON 收窄的公共库
+```
+
+### 5.0 各插件职责与依赖关系
+
+| 插件 | 角色 | 提供的服务 | 依赖 | 谁在用 |
+|---|---|---|---|---|
+| `awbotdsh-api-link` | 底层平台能力 | `awbotdshLink`、`awbotdshPlatformModel`、`awbotdshModelDefaults`、`awbotdshMediaApi`、`aipddMedia`、`awbotdshPlatformAssets`、`awbotdshEnv`、`awbotdshBrowser`、`awbotdshLocalCompute`、`awbotdshPluginPackages`、`awbotdshApproval`、`awbotdshSelfWake`、`aiSurface`、`taskBoard`、`p2pEnv` | 只依赖宿主内核与 Remote fork（`mountRemote`） | 除 `awbotdsh-market` 外的业务插件 |
+| `awbotdsh-intelligent-ecosystem` | 生态核心 + 业务主插件 | `./api` 契约：`awbotdshWorld`、`awbotdshP2P`、`awbotdshTickets`、`awbotdshReciprocity`、`awbotdshLedger`、`awbotdshApps`、`awbotdshIdentity`、`awbotdshContent`、`awbotdshKnowledge`、`awbotdshDocuments`、`awbotdshDiagrams`、`awbotdshRunner`、`awbotdshMail`、`awbotdshAppCenter`、`awbotdshCreation`、`awbotdshEcosystemInfo` | `@aipdd/dsh-awbotdsh-host-kit`；`awbotdsh-api-link`（media/env/platform/browser 等） | `awbotdsh-secret-realm`、外部插件 |
+| `awbotdsh-media` | 完整创作（「创作」入口） | 无对外服务（内部 `src/tools/aipddcut`、原生工具箱 72 项等） | `awbotdsh-api-link`、`@aipdd/dsh-awbotdsh-host-kit` | 直接服务用户 |
+| `awbotdsh-market` | 技能 / 插件市场（`main: awbotdsh-skills`） | 无 | 仅宿主 | 直接服务用户 |
+| `awbotdsh-secret-realm` | 独立游戏插件（秘境奇遇） | `awbotdshSecretRealm` | `awbotdsh-intelligent-ecosystem` 的 `./api` | 直接服务用户 |
+
+约束：
+- **单向依赖**：`api-link` 不 import 任何业务插件；`secret-realm` 只 import 生态的 `./api` 类型，运行时经 `ctx.get` 解析服务；`media` 只依赖 `api-link` 与 `host-kit`。
+- **契约镜像防漂移**：`secret-realm/src/contract.ts` 镜像 `ECOSYSTEM_SERVICE_NAMES`，`contract-drift.spec.ts` 对照生态常量；生态更新服务名时必须同步镜像，否则测试失败（本次已补上 `creation`）。
+- **创作域归属**：`awbotdsh-intelligent-ecosystem/src/creations/` 是按生态模型融合的创作域（设置 42 字段、项目/分集/分镜、提示词、6 个文本工具箱执行器、图片生成、ComfyUI 连接、AIPDDCut 只读草稿、产物工作台聚合）；`awbotdsh-media` 仍是完整创作功能的实现（72 项工具箱、ComfyUI 工作台、AIPDDCut 41 个工具等），尚未全部迁完。两者数据根不同（生态 `$DSH_HOME/awbotdsh-ecosystem/creations`，media `$DSH_HOME/awbotdsh-media`，后者仅作为生态的只读导入源）；融合完成后 `awbotdsh-media` 从 `DEFAULT_PROFILE_PLUGINS` 移除并进入 `RETIRED_BUNDLES`。
+
+各插件详情：
 - **awbotdsh-api-link**：底层插件。承载 API 连接、模型网关、P2P 环境配置、平台资产与消息中心等共享能力，以及 AI 处理面与浏览器工作台（原独立 `awbotdsh-ai-surface`、`awbotdsh-browser` 已并入）；很多插件依赖它的配置与服务。
-- **awbotdsh-media**（原 awbotdsh-drama）：音视频创作（含 AIPDDCut 本地剪辑草稿，原独立插件已并入）。
-- **awbotdsh-intelligent-ecosystem**（`@aipdd/dsh-awbotdsh-intelligent-ecosystem`）：智慧生态。原 `awbotdsh-intelligent-work`（智慧工作）与 `awbotdsh-small-world`（小世界）合并为一个侧栏入口，旧插件 id 只作为迁移来源；数据根为 `$DSH_HOME/awbotdsh-ecosystem`。插件内按域组织：世界（社交、私域直播、供需）、应用中心、智慧分析、日常工作（含编程卡片）、营销工具、AI 邮箱、知识库与数字资产；域之间经服务或签名记录协作，不互相 import 运行时实现。`src/p2p/` 仍是插件内公共 P2P 服务（`awbotdshP2P`）：大数据分片按声明可用母机（Origin），数字资产记录自签、无母机。日常工作里的演示画布（`src/daily/presentation/`）以帧序列组织画布，帧只引用已有产物（PPT 页、表格视图、Markdown、HTML 原型、思维导图、公开网页嵌入），放映页在 `/api/intelligent-work/daily/presentation/present` 按需解析。知识库沿用文档/纲要/摘要/剪藏线（`src/knowledge/doc-markdown.ts`、`src/knowledge/clip.ts`），PDF 分节读取在 `src/daily/pdf/outline.ts`。
-- **awbotdsh-market**：AIPDD 技能与插件市场。
+- **awbotdsh-media**（原 awbotdsh-drama）：音视频创作。内置 AIPDDCut 本地剪辑草稿（原独立 `awbotdsh-vectcut` 插件已改名为 AIPDDCut 并入，退役名保留在 `RETIRED_BUNDLES`），以及原生工具箱（72 个工具种类）、ComfyUI 工作台、影视画布、3D 导演台、3D 服装设计、素材库与资产管理。它是生态创作域（`src/creations/`，逐步融合中）的完整实现来源。
+- **awbotdsh-intelligent-ecosystem**（`@aipdd/dsh-awbotdsh-intelligent-ecosystem`）：智慧生态。原 `awbotdsh-intelligent-work`（智慧工作）与 `awbotdsh-small-world`（小世界）合并为一个侧栏入口，旧插件 id 只作为迁移来源；数据根为 `$DSH_HOME/awbotdsh-ecosystem`。插件内按域组织：世界（社交、私域直播、供需）、应用中心、智慧分析、日常工作（含编程卡片）、创作域（`src/creations/`）、营销工具、AI 邮箱、知识库与数字资产；域之间经服务或签名记录协作，不互相 import 运行时实现。`src/p2p/` 仍是插件内公共 P2P 服务（`awbotdshP2P`）：大数据分片按声明可用母机（Origin），数字资产记录自签、无母机。日常工作里的演示画布（`src/daily/presentation/`）以帧序列组织画布，帧只引用已有产物（PPT 页、表格视图、Markdown、HTML 原型、思维导图、公开网页嵌入），放映页在 `/api/intelligent-work/daily/presentation/present` 按需解析。知识库沿用文档/纲要/摘要/剪藏线（`src/knowledge/doc-markdown.ts`、`src/knowledge/clip.ts`），PDF 分节读取在 `src/daily/pdf/outline.ts`。
+- **awbotdsh-market**：AIPDD 技能与插件市场。只依赖宿主，不依赖 `api-link` 也不依赖 `host-kit`。
+- **awbotdsh-secret-realm**：秘境奇遇，独立游戏插件；单向依赖生态 `./api`。生态缺失时仍注册状态查询路由与工具，但业务动作返回 `ECOSYSTEM_REQUIRED`（阻塞态）。
+- **@aipdd/dsh-awbotdsh-host-kit**：宿主面板的公共工具库（面板静态文件白名单 / 所有者校验 / JSON 收窄），不是 Cordis 插件。
+
+已退役并已从 `packages/client/` 清理的旧目录：`awbotdsh-insight`、`awbotdsh-knowledge`、`awbotdsh-supply`、`awbotdsh-small-world`、`awbotdsh-vectcut`（对应实现已分别并入 `awbotdsh-intelligent-ecosystem` 与 `awbotdsh-media`；其中 `awbotdsh-knowledge`、`awbotdsh-small-world`、`awbotdsh-vectcut` 的旧包名保留在 `packages/util/official-bundles/src/bundles.ts` 的 `RETIRED_BUNDLES` 里供老 profile 识别）。
 
 平台远程接入（Remote，`@aipdd/aipdd-ds-harness-remote`）不再作为独立 bundle 加载：它由 `awbotdsh-api-link` 在 `src/integrations/remote.ts` 里以子 fiber 唯一挂载，配置放在 api-link 条目的 `remote` 字段下（`src/config.ts` 的 `remote` volatile 段）。否则 `dshRemoteControl` 会被重复注册（`SERVICE_PROVIDE_CONFLICT`）。
 

@@ -35,6 +35,7 @@ export const ECOSYSTEM_SERVICE_NAMES = {
   runner: 'awbotdshRunner',
   mail: 'awbotdshMail',
   appCenter: 'awbotdshAppCenter',
+  creation: 'awbotdshCreation',
 } as const
 
 /** 只读取命名服务的最小 Context 面；宿主 Context 结构上满足它。 */

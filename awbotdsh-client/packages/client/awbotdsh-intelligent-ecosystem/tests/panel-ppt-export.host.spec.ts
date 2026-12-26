@@ -254,13 +254,15 @@ function downloadResponse (options: { ok?: boolean; status?: number; headers?: R
 }
 
 const clickedLinks: Array<{ href: string | null; download: string; display: string }> = []
+/** 每次 createObjectURL 返回唯一地址：上一用例遗留的真实定时器回收旧地址时不会污染当前用例的断言。 */
+let blobSeq = 0
 let createObjectURL: ReturnType<typeof vi.fn>
 let revokeObjectURL: ReturnType<typeof vi.fn>
 
 beforeEach(() => {
   document.body.innerHTML = '<div id="app"></div><div id="modal-root"></div><div id="toast-root"></div>'
   clickedLinks.length = 0
-  createObjectURL = vi.fn(() => 'blob:mock-ppt-download')
+  createObjectURL = vi.fn(() => `blob:mock-ppt-download-${++blobSeq}`)
   revokeObjectURL = vi.fn()
   ;(URL as unknown as { createObjectURL: unknown }).createObjectURL = createObjectURL
   ;(URL as unknown as { revokeObjectURL: unknown }).revokeObjectURL = revokeObjectURL
@@ -296,7 +298,8 @@ describe('ppt editor local export', () => {
     expect(createObjectURL).toHaveBeenCalledTimes(1)
     expect(createObjectURL.mock.calls[0]?.[0]).toBeInstanceOf(Blob)
     expect(clickedLinks).toHaveLength(1)
-    expect(clickedLinks[0]).toMatchObject({ href: 'blob:mock-ppt-download', download: '季度汇报.pptx', display: 'none' })
+    const createdUrl = createObjectURL.mock.results[0]?.value as string
+    expect(clickedLinks[0]).toMatchObject({ href: createdUrl, download: '季度汇报.pptx', display: 'none' })
     // 临时 <a> 点击后已移除，不残留在文档里。
     expect(document.querySelectorAll('a[download]').length).toBe(0)
     expect(requireButton('导出 PPTX').disabled).toBe(false)
@@ -325,9 +328,10 @@ describe('ppt editor local export', () => {
       requireButton('导出 PPTX').click()
       for (let index = 0; index < 30; index += 1) await Promise.resolve()
       expect(clickedLinks).toHaveLength(1)
-      expect(revokeObjectURL).not.toHaveBeenCalled()
+      const created = createObjectURL.mock.results[0]?.value as string
+      expect(revokeObjectURL).not.toHaveBeenCalledWith(created)
       vi.advanceTimersByTime(1000)
-      expect(revokeObjectURL).toHaveBeenCalledWith('blob:mock-ppt-download')
+      expect(revokeObjectURL).toHaveBeenCalledWith(created)
     } finally {
       vi.useRealTimers()
     }

@@ -902,6 +902,77 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
       return false
     }
 
+    /**
+     * 把当前选中元素与修改要求交给宿主 AI 做编辑。
+     * @param instruction - 用户的修改要求。
+     * @param selection - 当前选中元素的文本（可为空）。
+     * @returns 是否成功交给宿主（没有宿主时返回 false，调用方退回页内 AI 助手）。
+     */
+    function askHostAiEdit (instruction: string, selection: string): boolean {
+      if (!D.deck) return false
+      if (!kit.askAiAgentEdit) return false
+      return kit.askAiAgentEdit({ kind: 'daily-ppt', title: t('daily.pptTitle'), what: 'ppt', id: D.deck.id, instruction: instruction, selection: selection })
+    }
+
+    /** 当前选中元素的文本（没有选中或不是文本元素时为空）。 */
+    function currentSelectionText (): string {
+      try {
+        var element = selectedElement()
+        if (!element) return ''
+        return typeof element.text === 'string' ? element.text : ''
+      } catch (error) {
+        return ''
+      }
+    }
+
+    /** 打开「AI 编辑」弹窗：收集修改要求后交给宿主 AI；没有宿主时退回页内 AI 助手。 */
+    function openAiEditDialog (): void {
+      if (!D.deck) { toast(t('pp2.noDeck'), 'error'); return }
+      var selection = currentSelectionText()
+      var children: any[] = []
+      if (selection) {
+        children.push(h('p', { class: 'muted' }, t('pp2.aiEditHint')))
+        children.push(h('pre', { class: 'art-ocr-text' }, selection))
+      }
+      var closeDialog: () => void = function () {}
+      var submit = function (): void {
+        var node = document.getElementById('ppt2-ai-edit-input') as any
+        var value = String(node && node.value !== undefined ? node.value : '').trim()
+        if (!value) { toast(t('pp2.aiEditNeedInstruction'), 'error'); return }
+        closeDialog()
+        if (!askHostAiEdit(value, selection)) { toast(t('pp2.aiEditLocalFallback')); toggleLocalAi() }
+      }
+      children.push(h('label', { class: 'field-label', 'for': 'ppt2-ai-edit-input' }, t('pp2.aiEditInstruction')))
+      children.push(h('input', {
+        type: 'text',
+        class: 'grow-input',
+        id: 'ppt2-ai-edit-input',
+        value: '',
+        placeholder: t('pp2.aiEditPlaceholder'),
+        onkeydown: function (event: any) {
+          if (!event || event.key !== 'Enter') return
+          event.preventDefault()
+          if (event.isComposing) return
+          submit()
+        },
+      }))
+      var modal = showModal(t('pp2.aiEdit'), h('div', { class: 'art-modal-form' }, children), [
+        {
+          label: t('common.ok'),
+          kind: 'primary',
+          onClick: function (close: () => void) {
+            closeDialog = close
+            submit()
+          },
+        },
+      ])
+      if (modal && typeof modal.close === 'function') closeDialog = modal.close
+      setTimeout(function () {
+        var node = document.getElementById('ppt2-ai-edit-input')
+        if (node && typeof node.focus === 'function') node.focus()
+      }, 0)
+    }
+
     /** 切换页内 AI 助手侧栏。 */
     function toggleLocalAi (): void {
       D.aiOpen = !D.aiOpen
@@ -1019,6 +1090,7 @@ if (!(window as any).AwbotdshInsightPptEditor) (function () {
           ribbonButton(t('pp2.aiButton'), t('pp2.aiAgentHint'), function () {
             if (!askHostAi()) toggleLocalAi()
           }, { disabled: busy || !D.deck, icon: 'spark', iconFallback: '' }),
+          ribbonButton(t('pp2.aiEdit'), t('pp2.aiEditHint'), openAiEditDialog, { disabled: busy || !D.deck, icon: 'spark', iconFallback: '✦' }),
           ribbonButton(t('pp2.ai'), t('pp2.ai'), toggleLocalAi, { active: D.aiOpen, disabled: busy || !D.deck, icon: 'spark', iconFallback: '' }),
           ribbonButton(t('pp2.checkLayout'), t('pp2.checkLayout'), function () { runPptCheck() }, { disabled: busy || !D.deck, icon: 'search', iconFallback: '' }),
           ribbonButton(t('pp2.fixLayout'), t('pp2.fixLayout'), function () { fixPptLayout() }, { disabled: busy || !D.deck, icon: 'brush', iconFallback: '' }),

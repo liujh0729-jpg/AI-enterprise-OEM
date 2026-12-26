@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pluginRoot } from '../../settings.ts'
+import { listSnapshots, parseSnapshotDocument, readSnapshot, saveSnapshot, type SnapshotEntry } from '../snapshot-store.ts'
 import { pdfFromJpeg } from '../mindmap/pdf.ts'
 import { rasterizeSvg } from '../mindmap/raster.ts'
 import { renderFlowSvg, renderFlowThumbnail } from './render.ts'
@@ -365,6 +366,8 @@ export class FlowchartService {
       next.id = current.id
       next.revision = current.revision + 1
       next.updatedAt = new Date().toISOString()
+      // 覆盖前先把旧正文存一份快照，供产物历史回退；快照失败不阻断保存。
+      await this.snapshot(current.id, '修改前自动备份').catch(() => undefined)
       await this.writeDoc(next)
       return next
     })
@@ -396,6 +399,37 @@ export class FlowchartService {
       ...this.index.filter(item => item.id !== normalized.id),
     ]
     await this.persistIndex()
+  }
+
+  /** 快照目录：保存旧正文供产物历史回退，最多保留 10 份。 */
+  private historyDir(id: string): string {
+    return join(this.root, 'history', this.safeId(id))
+  }
+
+  /** 把当前正文存为一份快照，返回快照描述。 */
+  async snapshot(id: string, label = ''): Promise<SnapshotEntry> {
+    const raw = await readFile(this.docFile(id))
+    return saveSnapshot(this.historyDir(id), '.json', raw, label)
+  }
+
+  /** 列出某个文档的历史快照（最新在前）。 */
+  async snapshots(id: string): Promise<SnapshotEntry[]> {
+    return listSnapshots(this.historyDir(id), '.json')
+  }
+
+  /** 回退到指定快照：先备份当前正文，再用快照内容覆盖并刷新索引。 */
+  async restoreSnapshot(id: string, snapshotId: string): Promise<FlowDoc> {
+    const bytes = await readSnapshot(this.historyDir(id), '.json', snapshotId)
+    if (!bytes) throw new FlowError('not_found', `快照不存在：${snapshotId}`, 'path')
+    const parsed = parseSnapshotDocument(bytes, `流程图 ${id}`)
+    if (!Array.isArray(parsed.nodes)) {
+      throw new FlowError('bad_request', `快照 ${snapshotId} 不是有效的流程图文档，已拒绝恢复`, 'doc')
+    }
+    await this.enqueue(async () => {
+      await this.snapshot(id, '回退前自动备份')
+      await this.writeDoc(parsed as unknown as FlowDoc)
+    })
+    return this.get(id)
   }
 
   async remove(id: string): Promise<void> {

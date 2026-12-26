@@ -18,6 +18,11 @@ import type { CodeRunKind } from './code/types.ts'
 import { uiUxCatalog, uiUxDesignSystem, uiUxGuidance, uiUxReference, uiUxSearch } from './ui-ux.ts'
 import { parseMergeSource } from './office/merge-source.ts'
 import { codingPrinciples } from './code/coding-principles.ts'
+import {
+  getArtifact, historyOf, imageMime, imageRecordSummary, imageStore, listArtifacts, removeArtifact, renameArtifact, revertArtifact,
+} from './artifacts.ts'
+import { createTesseractEngine, DEFAULT_OCR_LANGUAGE } from './pdf/ocr.ts'
+import { creationAction } from '../creations/public.ts'
 
 /** 导入文件的扩展名白名单：只认卡片自己支持的格式。 */
 const IMPORT_EXTENSION = { mindmap: '.xmind' } as const
@@ -255,6 +260,28 @@ export async function dailyAction(service: DailyService, method: 'GET' | 'POST',
     if (action === 'code/apitest/template') return service.code.apiTest.template(strOf(query.get('format')) === 'yaml' ? 'yaml' : 'json')
     if (action === 'convert/catalog') return service.convert.catalog()
     if (action === 'pdf/list') return service.pdf.list()
+    if (action.startsWith('creation/')) {
+      const result = await creationAction(service.creation, 'GET', action.slice('creation/'.length), {}, query)
+      if (result !== undefined) return result
+    }
+    if (action === 'artifacts/list') {
+      return listArtifacts(service, {
+        ...(strOf(query.get('kind')) ? { kind: strOf(query.get('kind')) } : {}),
+        ...(strOf(query.get('q')) ? { q: strOf(query.get('q')) } : {}),
+        ...(num(query.get('limit')) ? { limit: num(query.get('limit')) } : {}),
+        ...(num(query.get('offset')) ? { offset: num(query.get('offset')) } : {}),
+        ...(strOf(query.get('sort')) ? { sort: strOf(query.get('sort')) as never } : {}),
+      })
+    }
+    if (action === 'artifacts/get') return getArtifact(service, query.get('kind'), query.get('id'))
+    if (action === 'artifacts/history') return historyOf(service, query.get('kind'), query.get('id'))
+    if (action === 'image/list') return (await imageStore()).list()
+    if (action === 'image/ocr') {
+      const { bytes } = await (await imageStore()).bytes(strOf(query.get('id')))
+      const language = strOf(query.get('language')) || DEFAULT_OCR_LANGUAGE
+      const recognized = await createTesseractEngine().recognize(bytes, { language })
+      return { text: recognized.lines.join('\n'), lines: recognized.lines, confidence: recognized.confidence, language, engine: 'tesseract' }
+    }
     if (action === 'pdf/text') return service.pdf.text(num(query.get('id')))
     if (action === 'office/search') {
       return service.searchOffice({
@@ -836,6 +863,23 @@ export async function dailyAction(service: DailyService, method: 'GET' | 'POST',
       ...(strOf(body.mode) ? { mode: strOf(body.mode) } : {}),
     })
   }
+  if (action.startsWith('creation/')) {
+    const result = await creationAction(service.creation, 'POST', action.slice('creation/'.length), body, query)
+    if (result !== undefined) return result
+  }
+  if (action === 'artifacts/remove') return removeArtifact(service, body.kind, body.id)
+  if (action === 'artifacts/rename') return renameArtifact(service, body.kind, body.id, body.title)
+  if (action === 'artifacts/revert') return revertArtifact(service, body.kind, body.id, body.versionId)
+  if (action === 'image/save') {
+    const record = await (await imageStore()).save({ name: body.name, base64: body.base64, source: body.source })
+    return imageRecordSummary(record)
+  }
+  if (action === 'image/update') {
+    const record = await (await imageStore()).rename(strOf(body.id), body.name)
+    return imageRecordSummary(record)
+  }
+  if (action === 'image/remove') return (await imageStore()).remove(strOf(body.id)).then(() => ({ removed: true }))
+  if (action === 'image/mime') return imageMime(strOf(body.ext))
   if (action === 'pdf/import') {
     const base64 = strOf(body.base64)
     if (!base64) throw new Error('导入需要 base64 编码的 PDF 内容')

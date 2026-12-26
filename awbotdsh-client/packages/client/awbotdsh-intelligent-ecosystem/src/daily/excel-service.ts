@@ -2034,6 +2034,14 @@ export interface ExcelHistoryResult {
   redoable: number
 }
 
+/** `parseXlsxInput` 的解析结果：原始字节、工作表、定义名称与标题。 */
+interface ParsedXlsxInput {
+  bytes: Uint8Array
+  sheets: ExcelSheet[]
+  definedNames?: Record<string, string>
+  title: string
+}
+
 export interface ExcelImportInput {
   bytes: Uint8Array
   title?: unknown
@@ -2268,12 +2276,8 @@ export class ExcelService {
     })
   }
 
-  /**
-   * 导入 .xlsx 字节创建项目：拒绝宏、旧版 .xls 与超限文件。
-   * @param input 文件字节、可选标题与来源文件名。
-   * @returns 新建工作簿的完整模型。
-   */
-  async importXlsx(input: ExcelImportInput): Promise<ExcelWorkbook> {
+  /** 解析 .xlsx 字节：校验上限、宏与旧版格式，返回工作表、定义名称、标题与原始字节。 */
+  private async parseXlsxInput(input: ExcelImportInput): Promise<ParsedXlsxInput> {
     const filename = typeof input.filename === 'string' ? input.filename.slice(0, 200) : ''
     let bytes = input.bytes
     if (bytes.length === 0) throw new Error('请选择要导入的 .xlsx 文件')
@@ -2295,11 +2299,21 @@ export class ExcelService {
     }
     const fallbackTitle = filename.replace(/\.[^.]+$/, '').slice(0, 200)
     const title = typeof input.title === 'string' && input.title.trim() ? input.title.trim().slice(0, 200) : fallbackTitle || '未命名工作簿'
+    return { bytes, sheets: parsed.sheets, ...(parsed.definedNames ? { definedNames: parsed.definedNames } : {}), title }
+  }
+
+  /**
+   * 导入 .xlsx 字节创建项目：拒绝宏、旧版 .xls 与超限文件。
+   * @param input 文件字节、可选标题与来源文件名。
+   * @returns 新建工作簿的完整模型。
+   */
+  async importXlsx(input: ExcelImportInput): Promise<ExcelWorkbook> {
+    const parsed = await this.parseXlsxInput(input)
     const workbook = await this.db.mutate((db) => {
       const now = new Date().toISOString()
       const record: ExcelRecord = {
         id: db.nextId++,
-        title,
+        title: parsed.title,
         sheets: parsed.sheets,
         activeSheet: parsed.sheets[0]?.id ?? '',
         ...(parsed.definedNames ? { definedNames: parsed.definedNames } : {}),
@@ -2312,7 +2326,31 @@ export class ExcelService {
       db.projects.push(record)
       return structuredClone(publicView(record))
     })
-    await this.saveSource(workbook.id, bytes)
+    await this.saveSource(workbook.id, parsed.bytes)
+    return workbook
+  }
+
+  /**
+   * 用新的 .xlsx 字节覆盖已有工作簿的内容（保留 id，记一步撤销，递增 revision）。
+   * 工作簿不存在时抛出可读错误。
+   * @param id - 已有项目 id。
+   * @param input - 文件字节、可选标题与来源文件名。
+   * @returns 更新后的工作簿。
+   */
+  async replaceXlsx(id: number, input: ExcelImportInput): Promise<ExcelWorkbook> {
+    const parsed = await this.parseXlsxInput(input)
+    const workbook = await this.db.mutate((db) => {
+      const project = findRecord(db, id)
+      pushHistory(project, '重新导入文件')
+      project.title = parsed.title
+      project.sheets = parsed.sheets
+      project.activeSheet = parsed.sheets[0]?.id ?? ''
+      if (parsed.definedNames) project.definedNames = parsed.definedNames
+      else delete project.definedNames
+      project.future = []
+      return this.finishEdit(project)
+    })
+    await this.saveSource(workbook.id, parsed.bytes)
     return workbook
   }
 
@@ -2399,11 +2437,8 @@ export class ExcelService {
     })
   }
 
-  /**
-   * 导入 CSV（UTF-8，可带 BOM）创建单表工作簿；支持引号、转义引号与字段内换行。
-   * 数值 / 布尔自动识别，其余按文本保存；超出工作簿行列与单元格上限时拒绝。
-   */
-  async importCsv(input: { bytes: Uint8Array; filename?: unknown; title?: unknown }): Promise<ExcelWorkbook> {
+  /** 解析 CSV 字节：支持引号、转义引号与字段内换行，校验行列与单元格上限。 */
+  private parseCsvInput(input: { bytes: Uint8Array; filename?: unknown; title?: unknown }): { sheet: ExcelSheet; title: string } {
     const filename = typeof input.filename === 'string' ? input.filename.slice(0, 200) : ''
     if (!input.bytes.length) throw new Error('请选择要导入的 .csv 文件')
     if (input.bytes.length > MAX_SOURCE_BYTES) throw new Error(`文件超过 ${Math.floor(MAX_SOURCE_BYTES / 1024 / 1024)} MB 上限`)
@@ -2418,14 +2453,43 @@ export class ExcelService {
     const title = typeof input.title === 'string' && input.title.trim() ? input.title.trim().slice(0, 200) : fallbackTitle || '导入的表格'
     const rawName = (fallbackTitle || 'Sheet1').replace(/[[\]:*?/\\]/g, '_').slice(0, MAX_SHEET_NAME_CHARS) || 'Sheet1'
     const sheet: ExcelSheet = { id: randomUUID(), name: rawName, rows, merges: [] }
+    return { sheet, title }
+  }
+
+  /**
+   * 导入 CSV（UTF-8，可带 BOM）创建单表工作簿；支持引号、转义引号与字段内换行。
+   * 数值 / 布尔自动识别，其余按文本保存；超出工作簿行列与单元格上限时拒绝。
+   */
+  async importCsv(input: { bytes: Uint8Array; filename?: unknown; title?: unknown }): Promise<ExcelWorkbook> {
+    const parsed = this.parseCsvInput(input)
     return this.db.mutate((db) => {
       const now = new Date().toISOString()
       const record: ExcelRecord = {
-        id: db.nextId++, title, sheets: [sheet], activeSheet: sheet.id,
+        id: db.nextId++, title: parsed.title, sheets: [parsed.sheet], activeSheet: parsed.sheet.id,
         revision: 0, createdAt: now, updatedAt: now, history: [], future: [],
       }
       db.projects.push(record)
       return structuredClone(publicView(record))
+    })
+  }
+
+  /**
+   * 用新的 CSV 字节覆盖已有工作簿的内容（保留 id，记一步撤销，递增 revision）。
+   * @param id - 已有项目 id。
+   * @param input - 文件字节、可选标题与来源文件名。
+   * @returns 更新后的工作簿。
+   */
+  async replaceCsv(id: number, input: { bytes: Uint8Array; filename?: unknown; title?: unknown }): Promise<ExcelWorkbook> {
+    const parsed = this.parseCsvInput(input)
+    return this.db.mutate((db) => {
+      const project = findRecord(db, id)
+      pushHistory(project, '重新导入文件')
+      project.title = parsed.title
+      project.sheets = [parsed.sheet]
+      project.activeSheet = parsed.sheet.id
+      delete project.definedNames
+      project.future = []
+      return this.finishEdit(project)
     })
   }
 
@@ -3014,6 +3078,17 @@ export class ExcelService {
   }
 
   /**
+   * 只撤销最近一步 AI 修改：撤销栈顶不是 AI 修改时拒绝，避免产物历史「回退」误撤手动编辑。
+   * @returns 工作簿与剩余可撤销 / 可重做步数。
+   */
+  async undoAi(id: number): Promise<ExcelHistoryResult> {
+    const top = this.record(id).history[this.record(id).history.length - 1]
+    if (!top) throw new Error('没有可回退的 AI 修改历史')
+    if (!top.instruction) throw new Error('最近一步不是 AI 修改，无法按 AI 历史回退')
+    return this.undo(id)
+  }
+
+  /**
    * 重做最近一次撤销。
    * @returns 工作簿与剩余可撤销 / 可重做步数。
    */
@@ -3093,18 +3168,23 @@ function pushHistory(project: ExcelRecord, label: string, instruction?: string):
   if (project.history.length > MAX_HISTORY) project.history.shift()
 }
 
-/** AI 修订历史的一项：可撤销的 AI 修改（标签、指令与时间）。 */
+/** AI 修订历史的一项：AI 修改（标签、指令与时间）及是否可直接回退。 */
 export interface ExcelRevision {
   label: string
   instruction: string
   at: string
+  /** 仅在撤销栈顶是 AI 修改时为 true（与 undoAi 的判断一致）。 */
+  canRevert: boolean
 }
 
-/** AI 修订历史：最近的可撤销 AI 修改，最新在前。 */
+/** AI 修订历史（最新在前）：撤销栈顶的 AI 修改可直接回退，其余仅作记录展示。 */
 export function excelRevisions(project: ExcelRecord): ExcelRevision[] {
+  const top = project.history[project.history.length - 1]
   return project.history
     .filter(entry => Boolean(entry.instruction))
-    .map(entry => ({ label: entry.label, instruction: entry.instruction ?? '', at: entry.at ?? '' }))
+    .map(entry => ({
+      label: entry.label, instruction: entry.instruction ?? '', at: entry.at ?? '', canRevert: entry === top,
+    }))
     .reverse()
 }
 

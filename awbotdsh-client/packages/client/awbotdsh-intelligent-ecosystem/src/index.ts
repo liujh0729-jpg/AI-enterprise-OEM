@@ -70,7 +70,7 @@ import type { CodeEnvProvider, CodeExecutor } from './daily/code/service.ts'
 import { flowchartTools } from './daily/flowchart/tools.ts'
 import { mindmapTools } from './daily/mindmap/tools.ts'
 import { prototypeTools } from './daily/prototype/tools.ts'
-import type { PrototypeMediaBridge } from './daily/prototype/types.ts'
+import type { PrototypeMediaBridge } from './daily/public.ts'
 import { uiUxTools } from './daily/ui-ux-tools.ts'
 import {
   UI_UX_SKILL_CONTENT,
@@ -133,6 +133,7 @@ import {
   FEISHU_SKILL_WHEN_TO_USE,
 } from './feishu/public.ts'
 import type { FeishuProductRouteService } from './feishu/routes.ts'
+import { CreationService } from './creations/public.ts'
 
 export const name = 'awbotdsh-intelligent-ecosystem'
 export const inject = ['webServer', 'credentials', 'llm', 'web', 'agentDefaultModel', 'tools', 'skills']
@@ -458,8 +459,16 @@ export async function apply(ctx: Context): Promise<void> {
     }, 'awbotdsh-intelligent-ecosystem: API/UI 测试框架提示')
   })
   const dailyLlm = createLlmRunner(ctx, () => service.getSettings())
+  // 创作域：设置与数据根（$DSH_HOME/awbotdsh-ecosystem/creations），首次读取时从旧创作插件只读导入；
+  // 模型调用复用日常工作域的宿主模型网关封装。
+  const creation = await CreationService.create({
+    llm: dailyLlm,
+    media: (ctx.get('awbotdshMediaApi') as PrototypeMediaBridge | undefined) ?? null,
+  })
+  for (const warning of creation.warnings()) ctx.logger.warn(`创作设置：${warning}`)
   const daily = await DailyService.create({
     llm: dailyLlm,
+    creation,
     web: ctx.web,
     knowledge: (query, limit) => knowledge.context(query, limit),
     knowledgeProjects: () => knowledge.projects(),
