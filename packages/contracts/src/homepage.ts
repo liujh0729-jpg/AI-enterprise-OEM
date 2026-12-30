@@ -32,6 +32,24 @@ export const homepageFaqSchema = z.object({
   a: z.string(),
 });
 
+export const homepageLeadSchema = z.object({
+  title: z.string(),
+  subtitle: z.string(),
+  /** 留资成功后给访客看的提示。 */
+  successText: z.string(),
+  /** 进入 CRM 时固定的线索来源。 */
+  source: z.string(),
+  /** 是否已在后台配置可用的 CRM API Key：未配置时前台不能提交，管理端提醒去配置。 */
+  apiKeyReady: z.boolean(),
+  /** 已配置的 API Key 脱敏展示（如 ek_26a****0997）；未配置为空串。 */
+  apiKeyMasked: z.string(),
+});
+
+/** 首页配置里可被公开读到的部分与 CRM API Key 状态分开：Key 的可用性只暴露布尔值。 */
+export const homepageLeadPublicSchema = homepageLeadSchema.omit({
+  apiKeyMasked: true,
+});
+
 export const homepageSettingsSchema = z.object({
   /** 首页模式：builtin＝本站动态生成首页（下方各字段生效）；custom＝自定义 html 官网（上传 zip 包后替换首页）。 */
   mode: z.enum(["builtin", "custom"]),
@@ -89,6 +107,8 @@ export const homepageSettingsSchema = z.object({
     primaryLabel: z.string(),
     secondaryLabel: z.string(),
   }),
+  /** 留线索板块：访客填写的表单经标准 CRM 接口 POST /api/v1/crm/leads 写入本站账号自己的 CRM。 */
+  lead: homepageLeadSchema,
   footer: z.object({
     slogan: z.string(),
     /** 支持 {year} 占位，渲染时替换为当前年份。 */
@@ -101,8 +121,48 @@ export const homepageSettingsSchema = z.object({
     steps: z.boolean(),
     faq: z.boolean(),
     cta: z.boolean(),
+    lead: z.boolean(),
   }),
 });
+
+/** 内置首页「留线索」表单（公开访客提交）：姓名 / 手机号必填，其余选填。 */
+export const homepageLeadSubmitSchema = z.object({
+  name: z
+    .string({ error: "请填写姓名" })
+    .trim()
+    .min(2, "请填写姓名（至少 2 个字）")
+    .max(60, "姓名最多 60 个字"),
+  phone: z
+    .string({ error: "请填写手机号" })
+    .trim()
+    .regex(/^1[3-9]\d{9}$/, "请填写 11 位手机号码"),
+  company: z.string().trim().max(200).default(""),
+  remark: z.string().trim().max(2000).default(""),
+  page: z.string().trim().max(512).default(""),
+});
+export type HomepageLeadSubmit = z.infer<typeof homepageLeadSubmitSchema>;
+
+/** 公开读取的首页设置：保留完整结构，但把线索的 API Key 脱敏值去掉，只留是否已配置。 */
+export const homepagePublicSettingsSchema = homepageSettingsSchema.extend({
+  lead: homepageLeadPublicSchema,
+});
+export type HomepagePublicSettings = z.infer<
+  typeof homepagePublicSettingsSchema
+>;
+
+/** 管理端配置首页留线索的 CRM API Key：明文只在提交时传一次，读取只返回脱敏值。 */
+export const homepageLeadApiKeySchema = z.object({
+  /** 传空串表示清除已配置的 Key。 */
+  apiKey: z.string().trim().max(200).default(""),
+});
+export type HomepageLeadApiKeyInput = z.infer<typeof homepageLeadApiKeySchema>;
+
+/** 首页留线索 API Key 状态（管理端读取 / 保存后返回，不含明文）。 */
+export const homepageLeadKeyStatusSchema = z.object({
+  configured: z.boolean(),
+  masked: z.string(),
+});
+export type HomepageLeadKeyStatus = z.infer<typeof homepageLeadKeyStatusSchema>;
 
 export type HomepageMode = "builtin" | "custom";
 export type HomepageCustomSite = {
@@ -117,6 +177,7 @@ export type HomepageScene = z.infer<typeof homepageSceneSchema>;
 export type HomepageServiceItem = z.infer<typeof homepageServiceSchema>;
 export type HomepageStep = z.infer<typeof homepageStepSchema>;
 export type HomepageFaq = z.infer<typeof homepageFaqSchema>;
+export type HomepageLead = z.infer<typeof homepageLeadSchema>;
 export type HomepageSettings = z.infer<typeof homepageSettingsSchema>;
 
 /**
@@ -244,6 +305,14 @@ export const DEFAULT_HOMEPAGE: HomepageSettings = {
     primaryLabel: "免费注册",
     secondaryLabel: "已有账号，去登录",
   },
+  lead: {
+    title: "留下联系方式，顾问 1 个工作日内回电",
+    subtitle: "提交后线索会进入本站 CRM 线索池，由专属顾问跟进。",
+    successText: "已收到，我们会在 1 个工作日内联系你。",
+    source: "官网留资",
+    apiKeyReady: false,
+    apiKeyMasked: "",
+  },
   footer: {
     slogan: "AI 原生企业服务操作系统",
     copyright: "© {year} 企业服务工作台 · 保留所有权利",
@@ -255,5 +324,6 @@ export const DEFAULT_HOMEPAGE: HomepageSettings = {
     steps: true,
     faq: true,
     cta: true,
+    lead: true,
   },
 };

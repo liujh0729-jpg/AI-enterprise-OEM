@@ -744,7 +744,7 @@ export function ModelPlazaAdminTab() {
       const result = await modelPlazaAdminApi.seed();
       if (!result) throw new Error("初始化返回为空");
       message.success(
-        `已补齐内置清单：新增 ${result.created} 个，跳过 ${result.skipped} 个`,
+        `已同步 AIPDD 内置清单：新增 ${result.created} 个、更新 ${result.updated} 个、下架 ${result.disabled} 个、未变化 ${result.skipped} 个`,
       );
       await Promise.all([loadCatalog(1), loadOverview()]);
     } catch (cause) {
@@ -1064,7 +1064,7 @@ export function ModelPlazaAdminTab() {
                         icon={<ThunderboltOutlined aria-hidden />}
                         onClick={() => void seed()}
                       >
-                        补齐内置清单
+                        同步 AIPDD 模型清单
                       </Button>
                     </Space>
                   }
@@ -1864,7 +1864,7 @@ export function ModelPlazaAdminTab() {
                 value={catalogDraft.modelKey}
                 className="mono"
                 maxLength={128}
-                placeholder="ap-deepseek-v4-flash"
+                placeholder="deepseek-v4.1-flash"
                 onChange={(event) =>
                   setCatalogDraft((prev) => ({
                     ...prev,

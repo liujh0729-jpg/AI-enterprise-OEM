@@ -895,10 +895,21 @@ export function registerAccountBusinessRoutes(
     const body = z
       .object({ key: z.string().min(8).max(200) })
       .parse(await c.req.json());
+    const keyView = await module.aipdd.savePlatformKey(
+      userOf(c).userId,
+      body.key,
+    );
+    // 平台管理员保存 / 更新 AIPDD Key 后，自动重新拉取一遍 AIPDD 模型清单并同步到模型广场。
+    // 拉取失败不影响 Key 已保存，结果随响应带回供界面提示。
+    const modelSync = module.services.modelPlaza?.catalog
+      ? await module.services.modelPlaza.catalog.syncAipddModels()
+      : null;
     return json(
       c,
-      await module.aipdd.savePlatformKey(userOf(c).userId, body.key),
-      '平台 AIPDD APIKey 已保存',
+      { ...keyView, modelSync },
+      modelSync?.pullError
+        ? `平台 AIPDD APIKey 已保存，但重新拉取 AIPDD 模型列表失败：${modelSync.pullError}`
+        : '平台 AIPDD APIKey 已保存，并已重新拉取 AIPDD 模型列表',
     );
   });
   app.delete('/enterprise/admin/account/aipdd-platform-key', async (c) => {

@@ -50,6 +50,19 @@ export const modelPlazaCategorySchema = z.enum([
 ]);
 export type ModelPlazaCategory = z.infer<typeof modelPlazaCategorySchema>;
 
+/** 平台默认模型可按能力分别继承；与内容创作槽位口径一致（音乐/增强无广场模型，不列入）。 */
+export const mpPlatformCapabilities = [
+  "text",
+  "vision",
+  "image",
+  "video",
+  "asr",
+  "audio",
+  "embedding",
+  "threeD",
+] as const;
+export type MpPlatformCapability = (typeof mpPlatformCapabilities)[number];
+
 /** 三条火山产品线：MediaKit 媒体工具、方舟模型、豆包语音识别。 */
 export const mpMediaProviderSchema = z.enum([
   "MediaKit",
@@ -456,6 +469,15 @@ export const mpCatalogSchema = z.object({
   providers: z.array(z.object({ name: z.string(), count: z.number().int().nonnegative() })),
   vendors: z.array(z.string()),
   tags: z.array(z.string()),
+  /** 管理员「模型广场 → 默认模型」里当前可用的默认：各端口读取后作为未设置分类默认时的回落。 */
+  platformDefaults: z.partialRecord(
+    z.enum(mpPlatformCapabilities),
+    z.object({
+      catalogId: z.number().int().positive(),
+      modelKey: z.string(),
+      displayName: z.string(),
+    }),
+  ),
 });
 export type MpCatalog = z.infer<typeof mpCatalogSchema>;
 
@@ -780,19 +802,6 @@ const usageFilter = {
   from: z.string().trim().max(32).default(""),
   to: z.string().trim().max(32).default(""),
 };
-
-/** 平台默认模型可按能力分别继承；与内容创作槽位口径一致（音乐/增强无广场模型，不列入）。 */
-export const mpPlatformCapabilities = [
-  "text",
-  "vision",
-  "image",
-  "video",
-  "asr",
-  "audio",
-  "embedding",
-  "threeD",
-] as const;
-export type MpPlatformCapability = (typeof mpPlatformCapabilities)[number];
 
 export const mpPlatformCapabilityLabels: Record<MpPlatformCapability, string> = {
   text: "文本",
@@ -1122,7 +1131,16 @@ export const modelPlazaAdminEndpoints = {
     params: z.object({}),
     query: emptyQuery,
     body: z.undefined(),
-    response: envelope(z.object({ created: z.number().int().nonnegative(), skipped: z.number().int().nonnegative() })),
+    response: envelope(
+      z.object({
+        created: z.number().int().nonnegative(),
+        skipped: z.number().int().nonnegative(),
+        /** 按最新内置清单同步了展示元数据的已有 AIPDD 内置模型数。 */
+        updated: z.number().int().nonnegative(),
+        /** 已被 AIPDD 最新清单移除并下架的旧内置模型数。 */
+        disabled: z.number().int().nonnegative(),
+      }),
+    ),
   },
   AdminMp_channelPolicy: {
     method: "get" as const,

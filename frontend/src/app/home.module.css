@@ -678,6 +678,138 @@
   margin-top: 38px;
 }
 
+/* ---------- 留线索（CRM 线索收集） ---------- */
+
+.lead {
+  margin-top: clamp(48px, 7vw, 96px);
+}
+
+.leadCard {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: clamp(24px, 4vw, 40px);
+  background: #0b0e14;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 20px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
+}
+
+.leadCard h2 {
+  margin: 0 0 8px;
+  font-size: clamp(24px, 3vw, 34px);
+  font-weight: 600;
+  line-height: 1.25;
+  color: #fff;
+}
+
+.leadCard > p {
+  margin: 0 0 22px;
+  color: rgba(255, 255, 255, 0.56);
+  font-size: 14px;
+  line-height: 1.8;
+}
+
+.leadNotice {
+  margin: 0 0 20px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(250, 173, 20, 0.45);
+  background: rgba(250, 173, 20, 0.12);
+  color: #ffe0a3;
+  font-size: 13px;
+  line-height: 1.8;
+}
+
+.leadNotice code {
+  font-family: inherit;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.leadRow {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+
+.leadField {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.leadField span {
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.leadInput {
+  width: 100%;
+  padding: 11px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.04);
+  color: #fff;
+  font-size: 14px;
+  font-family: inherit;
+  transition: border-color 0.2s, background-color 0.2s;
+}
+
+.leadInput::placeholder {
+  color: rgba(255, 255, 255, 0.32);
+}
+
+.leadInput:focus {
+  outline: none;
+  border-color: #6ea8ff;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.leadInput:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.leadSubmit {
+  width: 100%;
+  margin-top: 6px;
+  padding: 12px 20px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: #fff;
+  color: #06070a;
+  font-size: 15px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background-color 0.2s, opacity 0.2s;
+}
+
+.leadSubmit:hover:not(:disabled) {
+  background: #d9e4f5;
+}
+
+.leadSubmit:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.leadStatus {
+  margin: 14px 0 0;
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+.leadStatus[data-tone="ok"] {
+  color: #5eead4;
+}
+
+.leadStatus[data-tone="err"] {
+  color: #ffb4a2;
+}
+
 /* ---------- 页脚：站点配置（名称 / logo / 简介 / 链接 / ICP） ---------- */
 
 .footer {
@@ -744,6 +876,12 @@
   .steps {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     row-gap: 36px;
+  }
+}
+
+@media (max-width: 640px) {
+  .leadRow {
+    grid-template-columns: 1fr;
   }
 }
 

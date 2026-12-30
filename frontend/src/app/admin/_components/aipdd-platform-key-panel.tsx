@@ -52,9 +52,19 @@ export function AipddPlatformKeyPanel() {
 
   const save = async (values: KeyForm) => {
     try {
-      await saveMutation.mutateAsync(values.key.trim());
+      const saved = await saveMutation.mutateAsync(values.key.trim());
       form.resetFields();
-      message.success("平台 AIPDD APIKey 已保存，基础数据调用立即生效");
+      if (saved?.modelSync?.pullError) {
+        message.warning(
+          `平台 AIPDD APIKey 已保存，但重新拉取 AIPDD 模型列表失败：${saved.modelSync.pullError}`,
+        );
+      } else if (saved?.modelSync) {
+        message.success(
+          `平台 AIPDD APIKey 已保存，已重新拉取 AIPDD 模型列表（上游 ${saved.modelSync.pulled} 个，清单新增 ${saved.modelSync.created + saved.modelSync.added} 个）`,
+        );
+      } else {
+        message.success("平台 AIPDD APIKey 已保存，基础数据调用立即生效");
+      }
     } catch {
       // 操作错误由统一 Mutation Hook 呈现。
     }
@@ -120,9 +130,10 @@ export function AipddPlatformKeyPanel() {
         />
       </div>
       <Notice variant="info">
-        平台统一 Key，用于加载省市字典、平台字典项等基础数据（参照数据与用户身份无关）。
-        用户社交、业务、服务商城与撮合动作使用各自在「模型服务 → API Key 管理」绑定的
-        Key，不受此处影响。Key 加密保存、只回显掩码；更换需重新填写。
+        平台统一 Key，用于加载省市字典、平台字典项等基础数据（参照数据与用户身份无关），
+        并作为模型广场默认 AIPDD 算力的平台 Key。保存 / 更新后会自动重新拉取一遍 AIPDD
+        模型列表并同步到模型广场。用户社交、业务、服务商城与撮合动作使用各自在「模型服务 →
+        API Key 管理」绑定的 Key，不受此处影响。Key 加密保存、只回显掩码；更换需重新填写。
       </Notice>
       {loading ? (
         <Spin style={{ marginTop: 16 }} />

@@ -804,7 +804,7 @@ export default function ModelPlazaPage() {
 {`curl ${baseUrl}/chat/completions \\
   -H "Authorization: Bearer <你的 API Key>" \\
   -H "Content-Type: application/json" \\
-  -d '{"model":"ap-deepseek-v4-flash","messages":[{"role":"user","content":"你好"}]}'`}
+  -d '{"model":"deepseek-v4.1-flash","messages":[{"role":"user","content":"你好"}]}'`}
                 </pre>
               </div>
               <div>

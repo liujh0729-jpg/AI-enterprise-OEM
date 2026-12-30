@@ -42,7 +42,7 @@ import {
   loadChannelCredentials,
 } from '../ai/ai-channels';
 import { LOCALAPI_CHANNEL_ID } from '../model-plaza/localapi';
-import { platformModelFor } from '../model-plaza/platform-defaults.service';
+import { platformDefaultModels } from '../model-plaza/platform-defaults.service';
 import { ContentModelCatalogService } from '../content/model-catalog.service';
 import { ContentChannelPolicyService } from '../content/channel-policy.service';
 import { aipddBaseUrl } from '../content/content-shared';
@@ -629,18 +629,17 @@ export class BotHostService {
       })
       .catch(() => null);
     if (!slot || !slot.model) {
-      // 账号没配模型时继承平台默认（与站内 AI 调用同口径）：
+      // 账号没配模型时读取管理员「模型广场 → 默认模型」里的文本默认：
       // 手机配对完成后第一次心跳就能拿到渠道与 Key，不需要额外配置步骤。
-      const platform = await platformModelFor(
-        this.prisma,
-        userId,
-        'text',
-      ).catch(() => null);
-      if (!platform) return null;
+      const defaults = await platformDefaultModels(this.prisma).catch(
+        (): Record<string, string> => ({}),
+      );
+      const model = text(defaults.text);
+      if (!model) return null;
       return {
         channelId: LOCALAPI_CHANNEL_ID,
         channelName: this.channelLabel(LOCALAPI_CHANNEL_ID),
-        model: platform.modelKey,
+        model,
         available: true,
         source: 'default',
       };
@@ -1787,28 +1786,9 @@ export class BotHostService {
         }
       }),
     );
-    const defaultCapabilities = [
-      'text',
-      'vision',
-      'image',
-      'video',
-      'asr',
-      'audio',
-      'embedding',
-      'threeD',
-    ] as const;
-    const defaultHits = await Promise.all(
-      defaultCapabilities.map(async (capability) => ({
-        capability,
-        hit: await platformModelFor(this.prisma, host.userId, capability).catch(
-          () => null,
-        ),
-      })),
-    );
-    const defaults: Record<string, string> = {};
-    for (const { capability, hit } of defaultHits) {
-      if (hit?.modelKey) defaults[capability] = hit.modelKey;
-    }
+    // 模型广场维护 → 默认模型：管理员配置的可用默认模型，按能力下发；
+    // 客户端各分类默认留空时用它预选，不看单个用户是否已充值（充值/额度在调用时校验）。
+    const defaults = await platformDefaultModels(this.prisma).catch(() => ({}));
     return {
       channels: channels.filter(
         (row): row is NonNullable<typeof row> => row !== null,

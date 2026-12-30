@@ -108,7 +108,7 @@ function kindFromName(name: string): ContentMediaType {
   )
     return 'threeD';
   if (
-    /(seedance|sora|veo|video|kling|hailuo|runway|pika|wan2|hunyuan-video|minimax-h3)/.test(
+    /(seedance|sora|veo|video|kling|hailuo|runway|pika|wan2|hunyuan-video|minimax-h3|happywan)/.test(
       id,
     )
   )
@@ -163,10 +163,17 @@ export function classifyModel(entry: Record<string, unknown>) {
   };
 }
 
-/** `aipdd.capabilities.media_metadata` 里的可调档位；没有声明就不带这一项。 */
+/**
+ * `aipdd.capabilities.media_metadata` 里的可调档位；没有声明就不带这一项。
+ * 输入图片数上限兼容网关的两种声明位置：`media_metadata.maxInputImages`
+ * 与上游目录的 `capabilities.imageCapabilities.maxInputImages`。
+ */
 function modelCapabilities(meta: Record<string, unknown>) {
   const capabilities = (meta.capabilities || {}) as Record<string, unknown>;
   const media = (capabilities.media_metadata || {}) as Record<string, unknown>;
+  const image = (capabilities.imageCapabilities ||
+    meta.imageCapabilities ||
+    {}) as Record<string, unknown>;
   const strings = (value: unknown) =>
     Array.isArray(value)
       ? value.map((item) => readText(item).trim()).filter(Boolean)
@@ -179,13 +186,19 @@ function modelCapabilities(meta: Record<string, unknown>) {
     typeof value === 'number' && Number.isFinite(value) ? value : undefined;
   const minDuration = durationOf(media.minDurationSeconds);
   const maxDuration = durationOf(media.maxDurationSeconds);
+  const maxInputImages = inputImagesOf(
+    media.maxInputImages,
+    image.maxInputImages,
+    meta.maxInputImages,
+  );
   const hasDuration = minDuration !== undefined || maxDuration !== undefined;
   if (
     !sizes.length &&
     !qualities.length &&
     !aspectRatios.length &&
     !resolutions.length &&
-    !hasDuration
+    !hasDuration &&
+    maxInputImages === undefined
   ) {
     return null;
   }
@@ -196,7 +209,22 @@ function modelCapabilities(meta: Record<string, unknown>) {
     resolutions,
     ...(minDuration !== undefined ? { minDurationSeconds: minDuration } : {}),
     ...(maxDuration !== undefined ? { maxDurationSeconds: maxDuration } : {}),
+    ...(maxInputImages !== undefined ? { maxInputImages } : {}),
   };
+}
+
+/** 第一个非负整数候选；非数字或负数视为未声明。 */
+function inputImagesOf(...candidates: unknown[]): number | undefined {
+  for (const candidate of candidates) {
+    if (
+      typeof candidate === 'number' &&
+      Number.isFinite(candidate) &&
+      candidate >= 0
+    ) {
+      return Math.floor(candidate);
+    }
+  }
+  return undefined;
 }
 
 export function shortUpstreamMessage(status: number, body: string) {

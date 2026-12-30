@@ -564,6 +564,55 @@ const approvalTodoQuery = pageQuerySchema.extend({
   formType: z.string().optional(),
 });
 
+/**
+ * 机器通道（`/api/v1/crm/leads`，`ek_` API Key）新建 CRM 线索的请求体：
+ * 标准 CRM 线索字段，各场景（官网表单、展会、外部系统、脚本）按需选填；
+ * 表单里额外的自定义字段统一放进 `custom`（任意 JSON 对象，原样入库）。
+ * 线索归属 Key 所属账号自己的 CRM（受该账号当前主体与 CRM 角色权限约束）。
+ */
+export const openApiCrmLeadCreateBodySchema = z
+  .object({
+    /** 线索名称（必填，1–120 字），如企业名或联系人名。 */
+    name: z
+      .string({ error: "请填写线索名称" })
+      .trim()
+      .min(1, "请填写线索名称")
+      .max(120),
+    /** 联系人姓名（选填，最多 60 字）。 */
+    contactName: z.string().max(60).default(""),
+    /** 联系电话（选填，最多 40 字）。 */
+    phone: z.string().max(40).default(""),
+    /** 联系邮箱（选填，最多 120 字）。 */
+    email: z.string().max(120).default(""),
+    /** 线索来源（选填，最多 60 字，如「官网留资」「展会」「API」）。 */
+    source: z.string().max(60).default(""),
+    /** 线索阶段（默认 NEW，取值见 CRM_LEAD_STAGES）。 */
+    stage: z.enum(CRM_LEAD_STAGES).default("NEW"),
+    /** 负责人账号 id（选填，默认 Key 所属账号本人）。 */
+    ownerId: z.string().default(""),
+    /** 线索池 id（选填，>0 时线索入池）。 */
+    poolId: z.number().int().default(0),
+    /** 意向产品（选填）。 */
+    products: z.array(z.string()).default([]),
+    /** 备注（选填，最多 2000 字）。 */
+    remark: z.string().max(2000).default(""),
+    /** 自定义字段（选填，任意 JSON 对象，原样存入库）。 */
+    custom: z.record(z.string(), z.unknown()).default({}),
+  })
+  .passthrough();
+export type OpenApiCrmLeadCreateBody = z.infer<
+  typeof openApiCrmLeadCreateBodySchema
+>;
+
+/** 机器通道查询线索列表的查询参数：与站内线索列表同口径，按 Key 所属账号的数据范围裁剪。 */
+const openApiCrmLeadQuery = pageQuerySchema.extend({
+  view: z.enum(["all", "mine", "pool"]).default("all"),
+  stage: z.string().optional(),
+  keyword: z.string().optional(),
+  poolId: z.coerce.number().optional(),
+  ownerId: z.string().optional(),
+});
+
 export const crmEndpoints = {
   // ---------- 工作台 / 搜索 / 报表 ----------
   Crm_workbench: {
@@ -2507,6 +2556,24 @@ export const crmEndpoints = {
     response: envelope(
       z.object({ explanation: z.string(), suggestion: z.string() }),
     ),
+  },
+
+  // ---------- 机器通道（/api/v1，ek_ API Key）：按 Key 所属账号的标准 CRM 线索接口 ----------
+  OpenApi_crmLeads: {
+    method: "get" as const,
+    path: "/api/v1/crm/leads",
+    params: z.object({}),
+    query: openApiCrmLeadQuery,
+    body: z.undefined(),
+    response: envelope(pageSchema(leadRow)),
+  },
+  OpenApi_crmCreateLead: {
+    method: "post" as const,
+    path: "/api/v1/crm/leads",
+    params: z.object({}),
+    query: emptyQuery,
+    body: openApiCrmLeadCreateBodySchema,
+    response: envelope(leadRow),
   },
 };
 

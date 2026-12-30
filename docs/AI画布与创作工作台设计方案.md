@@ -579,7 +579,7 @@ frontend/src/components/content/
 | 卡片 | 未填时长时生成按钮置灰，悬停提示「先在右侧面板填写视频时长（秒）」 |
 | 后端 | `planNodeRun` 入口守卫：无有效时长（非有限数或 ≤ 0）直接抛 `400 请先填写视频时长（秒），再生成视频`——前端漏拦也不会把时长塌成 1 秒计费 |
 
-> 与上游能力声明一致：可填范围取模型 `capabilities.minDurationSeconds / maxDurationSeconds`（如 `ap-minimax-h3` 为 1–30），界面提示与后端守卫同口径。
+> 与上游能力声明一致：可填范围取模型 `capabilities.minDurationSeconds / maxDurationSeconds`（如 `MiniMax-H3` 为 4–30 秒），界面提示与后端守卫同口径。
 
 **规格「显示值＝提交值」**：原先换模型后，下拉框会把越界值显示为兜底档（如模型不认 720p 时显示 480p），但节点里存的还是旧值（720p），提交时下发的是旧值，上游以「分辨率无效」拒单——「明明选着对的档位却报错」。
 

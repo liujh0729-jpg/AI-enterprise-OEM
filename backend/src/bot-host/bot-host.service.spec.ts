@@ -206,6 +206,9 @@ function setup(input: {
   // 主机只读镜像账号「模型设置 → 文本」槽位；缺省就是「账号没配模型」，回落到平台默认。
   const contentModelSlot = table([]);
   const contentModelChannel = table([]);
+  // 模型广场默认模型读取：管理员配置的默认槽位指向目录模型与上游可用性。
+  const modelCatalog = table([]);
+  const modelUpstream = table([]);
   // 渠道算力开关与平台 AIPDD Key 都挂在 system_settings 上；缺省行＝全部支持、平台没配 Key。
   const systemSetting = table([]);
   // API 广场积分通道读平台签发的 API Key；缺省没有 Key，只回「先签发一把」的提示。
@@ -222,6 +225,8 @@ function setup(input: {
     workbuddyHostPairCode,
     contentModelSlot,
     contentModelChannel,
+    modelCatalog,
+    modelUpstream,
     systemSetting,
     apiKey,
     contentAgentConversation,
@@ -244,6 +249,8 @@ function setup(input: {
     workbuddyHostSchedule,
     workbuddyHostPairCode,
     contentModelSlot,
+    modelCatalog,
+    modelUpstream,
     systemSetting,
     contentAgentMessage,
   };
@@ -977,6 +984,133 @@ describe('BotHostService', () => {
     expect(grant.grant).toMatchObject({
       source: 'default',
       model: 'platform-default',
+    });
+  });
+
+  it('model-config 下发管理员「模型广场 → 默认模型」配置（按能力，含向量 / 3D，未充值也能读取）', async () => {
+    const { service, systemSetting, modelCatalog, modelUpstream } = setup({
+      hosts: [hostRow],
+    });
+    modelUpstream.rows.push({ id: 5, enabled: true, keyCipher: 'cipher' });
+    const catalogSeed = [
+      {
+        id: 1,
+        upstreamId: 5,
+        modelKey: 'deepseek-v4.1-flash',
+        displayName: 'DeepSeek V4.1 Flash',
+        endpoints: ['/chat/completions'],
+        modalities: { input: ['text'] },
+      },
+      {
+        id: 2,
+        upstreamId: 5,
+        modelKey: 'ap-image-2.0',
+        displayName: 'AP Image 2.0',
+        endpoints: ['/images/generations'],
+        modalities: { input: ['text'] },
+      },
+      {
+        id: 3,
+        upstreamId: 5,
+        modelKey: 'ap-embed-1',
+        displayName: 'AP Embed 1',
+        endpoints: ['/embeddings'],
+        modalities: { input: ['text'] },
+      },
+      {
+        id: 4,
+        upstreamId: 5,
+        modelKey: 'hy3d-2.1',
+        displayName: 'Hy3D 2.1',
+        endpoints: ['/3d/generations'],
+        modalities: { input: ['image'] },
+      },
+    ];
+    for (const row of catalogSeed) {
+      modelCatalog.rows.push({
+        ...row,
+        enabled: true,
+        billingUnit: 'call',
+        sort: 100,
+        inputRmbPrice: 0,
+        outputRmbPrice: 0,
+        callRmbPrice: 0,
+        cacheReadRmbPrice: 0,
+        cacheWriteRmbPrice: 0,
+        minimumRmb: 0,
+        tiers: [],
+        components: [],
+        discountRate: 1,
+      });
+    }
+    systemSetting.rows.push({
+      id: 9,
+      key: 'model_platform_defaults',
+      value: JSON.stringify({
+        enabled: true,
+        models: {
+          text: { catalogId: 1, modelKey: 'deepseek-v4.1-flash' },
+          image: { catalogId: 2, modelKey: 'ap-image-2.0' },
+          embedding: { catalogId: 3, modelKey: 'ap-embed-1' },
+          threeD: { catalogId: 4, modelKey: 'hy3d-2.1' },
+        },
+        limits: { perCallPoints: 0, dailyPoints: 0, monthlyPoints: 0 },
+      }),
+    });
+    const principal = {
+      id: 1,
+      userId: 'u1',
+      name: 'PC',
+      clientKind: 'DESKTOP' as const,
+    };
+    const config = await service.modelChannels(principal);
+    expect(config.defaults).toEqual({
+      text: 'deepseek-v4.1-flash',
+      image: 'ap-image-2.0',
+      embedding: 'ap-embed-1',
+      threeD: 'hy3d-2.1',
+    });
+  });
+
+  it('账号未设置文本槽位时，心跳模型授权回退到模型广场配置的默认文本模型', async () => {
+    const { service, systemSetting, modelCatalog, modelUpstream } = setup({
+      hosts: [hostRow],
+    });
+    modelUpstream.rows.push({ id: 5, enabled: true, keyCipher: 'cipher' });
+    modelCatalog.rows.push({
+      id: 1,
+      upstreamId: 5,
+      modelKey: 'deepseek-v4.1-flash',
+      displayName: 'DeepSeek V4.1 Flash',
+      enabled: true,
+      billingUnit: 'token',
+      endpoints: ['/chat/completions'],
+      modalities: { input: ['text'] },
+      inputRmbPrice: 0,
+      outputRmbPrice: 0,
+      callRmbPrice: 0,
+      cacheReadRmbPrice: 0,
+      cacheWriteRmbPrice: 0,
+      minimumRmb: 0,
+      tiers: [],
+      components: [],
+      discountRate: 1,
+      sort: 100,
+    });
+    systemSetting.rows.push({
+      id: 9,
+      key: 'model_platform_defaults',
+      value: JSON.stringify({
+        enabled: true,
+        models: { text: { catalogId: 1, modelKey: 'deepseek-v4.1-flash' } },
+        limits: { perCallPoints: 0, dailyPoints: 0, monthlyPoints: 0 },
+      }),
+    });
+    const grant = await service.modelGrant(user, '1');
+    expect(grant.grant).toMatchObject({
+      source: 'default',
+      channelId: -1,
+      model: 'deepseek-v4.1-flash',
     });
   });
 

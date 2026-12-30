@@ -259,6 +259,70 @@ export async function isPlatformEligible(
   return count > 0;
 }
 
+export type ResolvedPlatformDefault = {
+  capability: PlatformCapability;
+  catalogId: number;
+  modelKey: string;
+  displayName: string;
+};
+
+/**
+ * 平台默认模型配置的只读解析：只认管理员开启且当前可用的槽位
+ * （目录已上架、能力匹配、上游渠道可用），不看调用者的充值资格或额度。
+ *
+ * 供 AWBotDSH 等客户端与终端把管理员配置的默认模型当作「用户未设置分类默认」
+ * 时的默认值读取；走平台默认模型扣费的运行时链路仍由 {@link platformModelFor} 把关。
+ */
+export async function resolvedPlatformDefaults(
+  prisma: PrismaService,
+): Promise<Partial<Record<PlatformCapability, ResolvedPlatformDefault>>> {
+  const config = await readPlatformDefaults(prisma).catch(() => null);
+  if (!config?.enabled) return {};
+  const slots = PLATFORM_CAPABILITIES.flatMap((capability) => {
+    const ref = config.models[capability];
+    return ref?.catalogId ? [{ capability, catalogId: ref.catalogId }] : [];
+  });
+  if (!slots.length) return {};
+  const rows = await prisma.modelCatalog
+    .findMany({
+      where: {
+        id: { in: slots.map((slot) => slot.catalogId) },
+        enabled: true,
+      },
+    })
+    .catch(() => []);
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const resolved: Partial<Record<PlatformCapability, ResolvedPlatformDefault>> =
+    {};
+  for (const slot of slots) {
+    const row = byId.get(slot.catalogId);
+    if (!row || !row.enabled) continue;
+    if (!capabilitiesOf(row).includes(slot.capability)) continue;
+    if (!(await upstreamUsable(prisma, row.upstreamId).catch(() => false))) {
+      continue;
+    }
+    resolved[slot.capability] = {
+      capability: slot.capability,
+      catalogId: row.id,
+      modelKey: row.modelKey,
+      displayName: row.displayName || row.modelKey,
+    };
+  }
+  return resolved;
+}
+
+/** 平台默认模型的 `{能力: 模型 id}` 映射；管理员未开启或没有可用槽位时为空对象。 */
+export async function platformDefaultModels(
+  prisma: PrismaService,
+): Promise<Record<string, string>> {
+  const resolved = await resolvedPlatformDefaults(prisma);
+  const out: Record<string, string> = {};
+  for (const item of Object.values(resolved)) {
+    if (item?.modelKey) out[item.capability] = item.modelKey;
+  }
+  return out;
+}
+
 export type PlatformBudget = {
   allowed: boolean;
   todayPoints: number;

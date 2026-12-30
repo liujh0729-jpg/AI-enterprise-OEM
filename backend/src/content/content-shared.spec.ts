@@ -101,8 +101,51 @@ describe('classifyModel', () => {
     ).toBe('text');
   });
 
+  it('classifies happywan as a video model without metadata', () => {
+    expect(classifyModel({ id: 'happywan' }).kind).toBe('video');
+    expect(classifyModel({ id: 'happywan-prime' }).kind).toBe('video');
+  });
+
   it('marks vision models from the name even without metadata', () => {
     expect(classifyModel({ id: 'qwen3-vl-plus' }).vision).toBe(true);
     expect(classifyModel({ id: 'deepseek-v4.1-flash' }).vision).toBe(false);
+  });
+});
+
+describe('classifyModel capabilities', () => {
+  it('reads maxInputImages from aipdd.capabilities.media_metadata', () => {
+    const model = classifyModel({
+      id: 'ap-image-2.0',
+      aipdd: {
+        kind: 'image',
+        capabilities: {
+          media_metadata: {
+            supportedSizes: ['1024x1024'],
+            supportedQualities: ['auto'],
+            supportedAspectRatios: ['1:1'],
+            supportedResolutions: ['1K'],
+            maxInputImages: 8,
+          },
+        },
+      },
+    });
+    expect(model.capabilities).toMatchObject({ maxInputImages: 8 });
+  });
+
+  it('also reads maxInputImages from the upstream imageCapabilities block', () => {
+    const model = classifyModel({
+      id: 'ap-image-2.0',
+      aipdd: {
+        kind: 'image',
+        capabilities: { imageCapabilities: { maxInputImages: 3 } },
+      },
+    });
+    expect(model.capabilities).toMatchObject({ maxInputImages: 3 });
+  });
+
+  it('omits capabilities when nothing is declared', () => {
+    expect(
+      classifyModel({ id: 'ap-image-2.0', aipdd: { kind: 'image' } }),
+    ).not.toHaveProperty('capabilities');
   });
 });

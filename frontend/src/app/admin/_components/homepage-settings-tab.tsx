@@ -1,10 +1,15 @@
 "use client";
 
-import { App, Button, Collapse, Form, Input, Radio, Switch, Upload } from "antd";
+import { App, Button, Collapse, Form, Input, Popconfirm, Radio, Space, Switch, Tag, Upload } from "antd";
+import { DownloadOutlined } from "@ant-design/icons";
 import { useEffect, useRef, useState } from "react";
-import type { HomepageSettings } from "@enterprise/contracts";
+import type { HomepageLeadKeyStatus, HomepageSettings } from "@enterprise/contracts";
 import { DEFAULT_HOMEPAGE } from "@enterprise/contracts";
-import { homepageApi } from "@/api/homepage";
+import {
+  HOMEPAGE_SAMPLE_ZIP_HREF,
+  homepageApi,
+  homepageCustomSiteEntryHref,
+} from "@/api/homepage";
 import { Notice, Panel } from "@/components/ui/panel";
 import { RawImg } from "@/components/ui/raw-img";
 import { useOperationMutation } from "@/query/business";
@@ -79,6 +84,13 @@ export function HomepageSettingsTab() {
   const [mode, setMode] = useState<HomepageSettings["mode"]>("builtin");
   const serverModeRef = useRef<HomepageSettings["mode"] | null>(null);
   const [uploading, setUploading] = useState(false);
+  // 留线索板块的 CRM API Key（只写不读：读取只拿脱敏值）
+  const [leadApiKey, setLeadApiKey] = useState("");
+  const [leadKeyStatus, setLeadKeyStatus] = useState<HomepageLeadKeyStatus>({
+    configured: false,
+    masked: "",
+  });
+  const [leadKeySaving, setLeadKeySaving] = useState(false);
   const save = useOperationMutation(
     (body: HomepageSettings) => homepageApi.adminSave(body),
     ["homepage", "*"],
@@ -87,6 +99,51 @@ export function HomepageSettingsTab() {
     () => homepageApi.adminRemoveCustomSite(),
     ["homepage", "*"],
   );
+
+  const loadLeadKeyStatus = async () => {
+    try {
+      const status = await homepageApi.adminLeadKeyStatus();
+      setLeadKeyStatus(status);
+    } catch {
+      setLeadKeyStatus({ configured: false, masked: "" });
+    }
+  };
+
+  const onSaveLeadKey = async () => {
+    if (!leadApiKey.trim()) {
+      message.error("请填写 ek_ 开头的 CRM API Key");
+      return;
+    }
+    setLeadKeySaving(true);
+    try {
+      const status = await homepageApi.adminSaveLeadKey(leadApiKey.trim());
+      setLeadKeyStatus(status);
+      setLeadApiKey("");
+      message.success("CRM API Key 已保存，首页留线索立即可以使用");
+      await reload();
+    } catch (error) {
+      if (error instanceof Error)
+        presentMutationError(error, (text) => message.error(text));
+    } finally {
+      setLeadKeySaving(false);
+    }
+  };
+
+  const onClearLeadKey = async () => {
+    setLeadKeySaving(true);
+    try {
+      const status = await homepageApi.adminClearLeadKey();
+      setLeadKeyStatus(status);
+      setLeadApiKey("");
+      message.success("CRM API Key 已清除");
+      await reload();
+    } catch (error) {
+      if (error instanceof Error)
+        presentMutationError(error, (text) => message.error(text));
+    } finally {
+      setLeadKeySaving(false);
+    }
+  };
 
   useEffect(() => {
     if (!data) return;
@@ -101,6 +158,10 @@ export function HomepageSettingsTab() {
       integrationPointsText: data.integration.points.join("\n"),
     });
   }, [data, form]);
+
+  useEffect(() => {
+    void loadLeadKeyStatus();
+  }, []);
 
   const customSite = data?.customSite;
   const customReady = Boolean(customSite?.uploaded);
@@ -136,6 +197,7 @@ export function HomepageSettingsTab() {
       steps: values.steps ?? base.steps,
       faq: values.faq ?? base.faq,
       cta: values.cta ?? base.cta,
+      lead: values.lead ?? base.lead,
       footer: values.footer ?? base.footer,
       sections: values.sections ?? base.sections,
     };
@@ -231,7 +293,22 @@ export function HomepageSettingsTab() {
           </div>
           {mode === "custom" && (
             <div style={{ marginTop: 16 }}>
+              <div className="text-12 muted" style={{ marginBottom: 10 }}>
+                zip 包根目录需有入口文件 <code>index.html</code>；页面里的样式、脚本、图片请使用相对路径（如
+                <code>assets/css/style.css</code>、<code>assets/js/main.js</code>），不要写
+                <code>/assets/...</code> 这类站内绝对路径。样例 zip 含完整结构与「加入共创调研」客户留资表单
+                （提交到标准 CRM 接口 <code>POST /api/v1/crm/leads</code>，需在请求头带 <code>ek_</code> API Key，
+                线索进入 Key 所属账号自己的 CRM「线索」）：<code>index.html</code>、
+                <code>assets/css/style.css</code>、<code>assets/js/main.js</code>、<code>README.md</code>。
+              </div>
               <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
+                <Button
+                  icon={<DownloadOutlined />}
+                  href={HOMEPAGE_SAMPLE_ZIP_HREF}
+                  target="_blank"
+                >
+                  下载样例 zip 包
+                </Button>
                 <Upload
                   accept=".zip"
                   showUploadList={false}
@@ -255,7 +332,10 @@ export function HomepageSettingsTab() {
                   </Button>
                 )}
                 {customReady && (
-                  <Button href="/api/public/homepage-site/" target="_blank">
+                  <Button
+                    href={homepageCustomSiteEntryHref(customSite?.entry)}
+                    target="_blank"
+                  >
                     预览自定义官网
                   </Button>
                 )}
@@ -591,6 +671,91 @@ export function HomepageSettingsTab() {
                 ),
               },
               {
+                key: "lead",
+                forceRender: true,
+                label: "留线索（CRM 线索收集）",
+                children: (
+                  <>
+                    <Notice variant="info">
+                      首页的「留线索」板块会把访客提交的信息写入 CRM 的「线索」。CRM
+                      接口通过 <code>ek_</code> API Key 鉴权：请先在「模型服务 → API
+                      Key 管理」生成 Key，再在这里保存，否则前台访客无法提交。
+                    </Notice>
+                    <div
+                      style={{
+                        margin: "12px 0",
+                        padding: 12,
+                        border: "1px solid #f0f0f0",
+                        borderRadius: 8,
+                      }}
+                    >
+                      <Space wrap style={{ marginBottom: 10 }}>
+                        <Tag color={leadKeyStatus.configured ? "green" : "orange"}>
+                          {leadKeyStatus.configured ? "CRM API Key 已配置" : "CRM API Key 未配置"}
+                        </Tag>
+                        {leadKeyStatus.configured && leadKeyStatus.masked ? (
+                          <span className="text-12 muted">
+                            当前 Key：<span className="mono">{leadKeyStatus.masked}</span>
+                          </span>
+                        ) : (
+                          <span className="text-12 muted">
+                            未配置 API Key 时，前台首页「留线索」会提示先配置，访客无法提交。
+                          </span>
+                        )}
+                      </Space>
+                      <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+                        <Input.Password
+                          value={leadApiKey}
+                          onChange={(event) => setLeadApiKey(event.target.value)}
+                          placeholder="填写 ek_ 开头的 CRM API Key"
+                          maxLength={200}
+                          autoComplete="new-password"
+                          style={{ width: 360 }}
+                          disabled={leadKeySaving}
+                        />
+                        <Button
+                          type="primary"
+                          loading={leadKeySaving}
+                          onClick={() => void onSaveLeadKey()}
+                        >
+                          {leadKeyStatus.configured ? "更新 CRM API Key" : "保存 CRM API Key"}
+                        </Button>
+                        {leadKeyStatus.configured ? (
+                          <Popconfirm
+                            title="清除已配置的 CRM API Key？"
+                            description="清除后首页「留线索」将无法提交，访客会看到需先配置 API Key 的提示。"
+                            okText="清除"
+                            okButtonProps={{ danger: true }}
+                            cancelText="取消"
+                            onConfirm={() => void onClearLeadKey()}
+                          >
+                            <Button danger disabled={leadKeySaving}>
+                              清除
+                            </Button>
+                          </Popconfirm>
+                        ) : null}
+                      </div>
+                    </div>
+                    <Form.Item name={["lead", "title"]} label="板块标题">
+                      <Input maxLength={80} />
+                    </Form.Item>
+                    <Form.Item name={["lead", "subtitle"]} label="板块说明">
+                      <Input maxLength={160} />
+                    </Form.Item>
+                    <Form.Item name={["lead", "successText"]} label="提交成功提示">
+                      <Input maxLength={160} />
+                    </Form.Item>
+                    <Form.Item
+                      name={["lead", "source"]}
+                      label="CRM 线索来源"
+                      extra="写入 CRM 线索时的「来源」字段，默认「官网留资」。"
+                    >
+                      <Input maxLength={60} />
+                    </Form.Item>
+                  </>
+                ),
+              },
+              {
                 key: "sections",
                 forceRender: true,
                 label: "板块显隐",
@@ -612,6 +777,9 @@ export function HomepageSettingsTab() {
                       <Switch />
                     </Form.Item>
                     <Form.Item name={["sections", "cta"]} label="底部行动区" valuePropName="checked">
+                      <Switch />
+                    </Form.Item>
+                    <Form.Item name={["sections", "lead"]} label="留线索（CRM 线索收集）" valuePropName="checked">
                       <Switch />
                     </Form.Item>
                   </div>

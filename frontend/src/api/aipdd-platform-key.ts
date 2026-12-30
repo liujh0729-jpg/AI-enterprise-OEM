@@ -15,6 +15,18 @@ export interface AipddPlatformKeyStatus {
   /** 脱敏串（sk-****abcd），接口永不回显原文。 */
   masked: string;
   updatedAt: string | null;
+  /** 保存 Key 后自动重新拉取 AIPDD 模型列表的结果（仅 PUT 响应带回）。 */
+  modelSync?: AipddModelSyncResult | null;
+}
+
+export interface AipddModelSyncResult {
+  created: number;
+  updated: number;
+  disabled: number;
+  skipped: number;
+  pulled: number;
+  added: number;
+  pullError: string;
 }
 
 export interface AipddIntegrationStatus {

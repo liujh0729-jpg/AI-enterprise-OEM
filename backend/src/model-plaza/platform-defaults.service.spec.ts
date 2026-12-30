@@ -9,7 +9,9 @@ import {
   PLATFORM_DEFAULT_SETTINGS_KEY,
   PlatformDefaultsService,
   capacityOfMediaType,
+  platformDefaultModels,
   platformModelFor,
+  resolvedPlatformDefaults,
 } from './platform-defaults.service';
 import { categoryOf } from './model-plaza.category';
 import { PLAZA_ENDPOINTS } from './upstream.service';
@@ -192,5 +194,144 @@ describe('模型广场分类与槽位：3D 模型', () => {
     ).rejects.toThrow(
       /请先在「模型设置」里为「3D 模型」选择默认模型；完成充值并到账后，未配置的类型也会自动继承平台默认模型/,
     );
+  });
+});
+
+describe('平台默认模型的可读数据（客户端 / 终端读取，不看用户资格与额度）', () => {
+  const textRow = catalogRow({
+    id: 11,
+    modelKey: 'deepseek-v4.1-flash',
+    displayName: 'DeepSeek V4.1 Flash',
+    endpoints: ['/chat/completions'],
+    modalities: { input: ['text'], output: ['text'] },
+    callRmbPrice: 0,
+  });
+  const imageRow = catalogRow({
+    id: 12,
+    modelKey: 'ap-image-2.0',
+    displayName: 'AP Image 2.0',
+    endpoints: ['/images/generations'],
+    modalities: { input: ['text'], output: ['image'] },
+  });
+  const embeddingRow = catalogRow({
+    id: 13,
+    modelKey: 'ap-embed-1',
+    displayName: 'AP Embed 1',
+    endpoints: ['/embeddings'],
+    modalities: { input: ['text'], output: ['embedding'] },
+  });
+  const threeDRow = catalogRow({
+    id: 14,
+    modelKey: 'hy3d-2.1',
+    displayName: 'Hy3D 2.1',
+  });
+
+  function buildReaderPrisma(
+    options: { enabled?: boolean; rows?: Record<string, unknown>[] } = {},
+  ) {
+    const config = {
+      enabled: options.enabled ?? true,
+      models: {
+        text: { catalogId: 11, modelKey: 'deepseek-v4.1-flash' },
+        image: { catalogId: 12, modelKey: 'ap-image-2.0' },
+        embedding: { catalogId: 13, modelKey: 'ap-embed-1' },
+        threeD: { catalogId: 14, modelKey: 'hy3d-2.1' },
+      },
+      limits: { perCallPoints: 0, dailyPoints: 0, monthlyPoints: 0 },
+      updatedBy: 'admin',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+      history: [],
+    };
+    const rows = options.rows ?? [textRow, imageRow, embeddingRow, threeDRow];
+    return {
+      systemSetting: {
+        findUnique: jest.fn(async ({ where }: { where: { key: string } }) =>
+          where.key === PLATFORM_DEFAULT_SETTINGS_KEY
+            ? { key: where.key, value: JSON.stringify(config) }
+            : where.key === 'aipdd_platform_key'
+              ? {
+                  key: where.key,
+                  value: 'platform-key-cipher',
+                  updatedAt: new Date('2026-12-01T00:00:00.000Z'),
+                }
+              : null,
+        ),
+      },
+      modelCatalog: {
+        findMany: jest.fn(
+          async ({ where }: { where: { id?: { in?: number[] } } }) => {
+            const ids = where.id?.in;
+            return ids
+              ? rows.filter((row) => ids.includes(Number(row.id)))
+              : rows;
+          },
+        ),
+        findUnique: jest.fn(
+          async ({ where }: { where: { id: number } }) =>
+            rows.find((row) => row.id === where.id) ?? null,
+        ),
+      },
+      modelUpstream: {
+        findUnique: jest.fn(async () => ({
+          enabled: true,
+          keyCipher: 'cipher',
+        })),
+      },
+      rechargeOrder: { count: jest.fn(async () => 0) },
+      modelUsageLog: {
+        aggregate: jest.fn(async () => ({ _sum: { pointsCost: 0 } })),
+      },
+    };
+  }
+
+  it('按能力返回管理员配置且可用的默认模型（含 embedding / threeD），不依赖充值资格与额度', async () => {
+    const prisma = buildReaderPrisma();
+    const resolved = await resolvedPlatformDefaults(
+      stub<PrismaService>(prisma),
+    );
+    expect(resolved.text).toEqual({
+      capability: 'text',
+      catalogId: 11,
+      modelKey: 'deepseek-v4.1-flash',
+      displayName: 'DeepSeek V4.1 Flash',
+    });
+    expect(resolved.image?.modelKey).toBe('ap-image-2.0');
+    expect(resolved.embedding?.modelKey).toBe('ap-embed-1');
+    expect(resolved.threeD?.modelKey).toBe('hy3d-2.1');
+    expect(resolved.vision).toBeUndefined();
+    await expect(
+      platformDefaultModels(stub<PrismaService>(prisma)),
+    ).resolves.toEqual({
+      text: 'deepseek-v4.1-flash',
+      image: 'ap-image-2.0',
+      embedding: 'ap-embed-1',
+      threeD: 'hy3d-2.1',
+    });
+    // 只读平台配置：不查充值单与用量额度，未充值用户也能读取默认模型数据。
+    expect(prisma.rechargeOrder.count).not.toHaveBeenCalled();
+    expect(prisma.modelUsageLog.aggregate).not.toHaveBeenCalled();
+  });
+
+  it('总开关关闭或目录模型下架 / 能力不匹配时不下发该能力默认', async () => {
+    await expect(
+      platformDefaultModels(
+        stub<PrismaService>(buildReaderPrisma({ enabled: false })),
+      ),
+    ).resolves.toEqual({});
+
+    const broken = buildReaderPrisma({
+      rows: [
+        textRow,
+        { ...imageRow, enabled: false },
+        { ...embeddingRow, endpoints: ['/chat/completions'] },
+        threeDRow,
+      ],
+    });
+    await expect(
+      platformDefaultModels(stub<PrismaService>(broken)),
+    ).resolves.toEqual({
+      text: 'deepseek-v4.1-flash',
+      threeD: 'hy3d-2.1',
+    });
   });
 });

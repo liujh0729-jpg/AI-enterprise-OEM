@@ -177,6 +177,85 @@ describe('Hono routing and session boundary', () => {
       data: { items: [], total: 0, page: 1, pageSize: 20 },
     });
   });
+  it('机器通道 POST /api/v1/crm/leads：按 ek_ Key 识别账号并写入该账号自己的 CRM', async () => {
+    const key = 'ek_unit_crm_key';
+    jest.spyOn(services.prisma.apiKey, 'findFirst').mockResolvedValue(
+      stub<Awaited<ReturnType<typeof services.prisma.apiKey.findFirst>>>({
+        id: 7,
+        userId: 'key-owner-9',
+        status: 'ACTIVE',
+        lastUsedAt: new Date(),
+      }),
+    );
+    jest
+      .spyOn(services.prisma.auditLog, 'create')
+      .mockResolvedValue(
+        stub<Awaited<ReturnType<typeof services.prisma.auditLog.create>>>({}),
+      );
+    jest.spyOn(services.users, 'requireActiveUser').mockResolvedValue({
+      id: 'key-owner-9',
+      username: 'owner9',
+      displayName: 'Owner 9',
+      enabled: true,
+      avatarUrl: null,
+      personalIntro: null,
+      createdAt: new Date(0).toISOString(),
+    });
+    const create = jest
+      .spyOn(services.crm.leadsService, 'create')
+      .mockResolvedValue({
+        id: 12,
+        name: '云茶商贸',
+        contactName: '李总',
+        phone: '13800138000',
+        maskedPhone: '138****8000',
+        email: '',
+        maskedEmail: '',
+        source: '官网留资',
+        stage: 'NEW',
+        stageLabel: '新建',
+        ownerId: 'key-owner-9',
+        ownerName: '',
+        poolId: 0,
+        poolName: '',
+        inPool: false,
+        products: [],
+        transitionType: '',
+        transitionId: 0,
+        lastFollowerId: '',
+        lastFollowerName: '',
+        lastFollowAt: '',
+        frozen: false,
+        freezeReason: '',
+        approvalStatus: '',
+        approvalStatusLabel: '',
+        custom: { industry: 'tea' },
+        remark: '',
+        createdAt: '2026-12-28T00:00:00.000Z',
+        updatedAt: '2026-12-28T00:00:00.000Z',
+      });
+
+    const res = await app.request('/api/v1/crm/leads', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-api-key': key,
+      },
+      body: JSON.stringify({
+        name: '云茶商贸',
+        contactName: '李总',
+        phone: '13800138000',
+        source: '官网留资',
+        custom: { industry: 'tea' },
+      }),
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ code: 0, message: 'ok' });
+    expect(create).toHaveBeenCalledTimes(1);
+    const [actor] = create.mock.calls[0];
+    expect(actor.userId).toBe('key-owner-9');
+    expect(actor.role).toBe('user');
+  });
   it('documents every route exactly once and does not expose credentials', async () => {
     const r = await app.request('/api/openapi.json');
     expect(r.status).toBe(200);

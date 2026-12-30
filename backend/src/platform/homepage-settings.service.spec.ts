@@ -36,6 +36,22 @@ function service() {
 }
 
 describe('HomepageSettingsService', () => {
+  // 自定义官网文件落盘目录：每个用例独立临时目录，不读写部署机的 update/homepage-site。
+  const dirs: string[] = [];
+  const previousDir = process.env.HOMEPAGE_CUSTOM_SITE_DIR;
+  beforeEach(async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'homepage-site-'));
+    dirs.push(dir);
+    process.env.HOMEPAGE_CUSTOM_SITE_DIR = join(dir, 'site');
+  });
+  afterEach(async () => {
+    for (const item of dirs.splice(0)) {
+      await rm(item, { recursive: true, force: true });
+    }
+    if (previousDir === undefined) delete process.env.HOMEPAGE_CUSTOM_SITE_DIR;
+    else process.env.HOMEPAGE_CUSTOM_SITE_DIR = previousDir;
+  });
+
   it('未保存过时返回内置默认内容（登录 / 注册入口不依赖后台配置）', async () => {
     const { homepage } = service();
     const view = await homepage.view();
@@ -126,22 +142,6 @@ describe('HomepageSettingsService', () => {
   });
 
   describe('自定义html官网 zip 包', () => {
-    const dirs: string[] = [];
-    const previous = process.env.HOMEPAGE_CUSTOM_SITE_DIR;
-    let dir = '';
-    beforeEach(async () => {
-      dir = await mkdtemp(join(tmpdir(), 'homepage-site-'));
-      dirs.push(dir);
-      process.env.HOMEPAGE_CUSTOM_SITE_DIR = join(dir, 'site');
-    });
-    afterEach(async () => {
-      for (const item of dirs.splice(0)) {
-        await rm(item, { recursive: true, force: true });
-      }
-      if (previous === undefined) delete process.env.HOMEPAGE_CUSTOM_SITE_DIR;
-      else process.env.HOMEPAGE_CUSTOM_SITE_DIR = previous;
-    });
-
     it('上传 zip 解压后记录 meta，读取文件成功，路径穿越与元数据文件被拒绝', async () => {
       const { homepage } = service();
       const zip = buildStoreZip([

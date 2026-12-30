@@ -15,6 +15,7 @@ import {
 import type { PlazaBillingUnit } from './model-plaza.pricing';
 import { categoryOf } from './model-plaza.category';
 import { ensurePlazaSeed } from './model-plaza.seed';
+import { resolvedPlatformDefaults } from './platform-defaults.service';
 import { mediaMetaOf, parseMediaMetering } from './media.pricing';
 import type { MediaProvider } from './media.types';
 import { ModelUpstreamService } from './upstream.service';
@@ -341,6 +342,21 @@ export class ModelCatalogService {
         (providerCount.get(item.provider) ?? 0) + 1,
       );
     }
+    const resolvedDefaults = await resolvedPlatformDefaults(this.prisma).catch(
+      () => ({}),
+    );
+    const platformDefaults: Record<
+      string,
+      { catalogId: number; modelKey: string; displayName: string }
+    > = {};
+    for (const item of Object.values(resolvedDefaults)) {
+      if (!item) continue;
+      platformDefaults[item.capability] = {
+        catalogId: item.catalogId,
+        modelKey: item.modelKey,
+        displayName: item.displayName,
+      };
+    }
     return {
       rate,
       balance: summary.balance,
@@ -354,6 +370,8 @@ export class ModelCatalogService {
         new Set(list.map((item) => item.vendor).filter(Boolean)),
       ).sort(),
       tags: Array.from(new Set(list.flatMap((item) => item.tags))).sort(),
+      // 管理员「模型广场 → 默认模型」的可用配置：各端口读取后作为未设置分类默认时的回落。
+      platformDefaults,
     };
   }
 
@@ -852,5 +870,100 @@ export class ModelCatalogService {
 
   async reseed() {
     return ensurePlazaSeed(this.prisma);
+  }
+
+  /**
+   * 重新拉取 AIPDD 模型清单（平台管理员保存 / 更新 AIPDD 平台 API Key 时自动调用）：
+   * 1. 先用内置最新清单同步默认 AIPDD 模型（补新增、更新内置元数据与缺失分档、下架已移除的旧内置模型）；
+   * 2. 再实时请求 AIPDD `GET /v1/models`：清单外的新模型以「待核价」状态入库（默认不上架，
+   *    避免 0 价导致免费调用），返回 `pulled` / `added` 供界面提示；
+   * 3. 拉取失败（Key 无效、网络不通等）不影响 Key 保存，错误放进 `pullError`。
+   * @returns 同步结果（新增 / 更新 / 下架 / 拉取到的上游模型数 / 新入库待核价数量 / 拉取错误）。
+   */
+  async syncAipddModels(): Promise<{
+    created: number;
+    updated: number;
+    disabled: number;
+    skipped: number;
+    pulled: number;
+    added: number;
+    pullError: string;
+  }> {
+    const seed = await ensurePlazaSeed(this.prisma);
+    let pulled = 0;
+    let added = 0;
+    let pullError = '';
+    try {
+      const { models } = await this.upstreams.discoverModels({
+        upstreamId: 0,
+        baseUrl: '',
+        apiKey: '',
+        protocol: 'openai',
+      });
+      pulled = models.length;
+      const existing = await this.prisma.modelCatalog.findMany({
+        where: { provider: 'AIPDD' },
+        select: { modelKey: true },
+      });
+      const known = new Set(existing.map((row) => row.modelKey));
+      const modalityOf = (category: string) => {
+        if (category === 'image') return { input: ['text'], output: ['image'] };
+        if (category === 'video') return { input: ['text'], output: ['video'] };
+        if (category === 'audio') return { input: ['text'], output: ['audio'] };
+        if (category === 'embedding')
+          return { input: ['text'], output: ['embedding'] };
+        return { input: ['text'], output: ['text'] };
+      };
+      const fresh = models.filter((row) => !known.has(row.modelKey));
+      for (const row of fresh) {
+        await this.prisma.modelCatalog.create({
+          data: {
+            upstreamId: 0,
+            provider: 'AIPDD',
+            modelKey: row.modelKey,
+            upstreamModelKey: row.modelKey,
+            displayName: row.displayName || row.modelKey,
+            vendor: '',
+            description: '',
+            quotaType: row.billingUnit === 'token' ? 'TOKEN' : 'CALL',
+            billingUnit: row.billingUnit,
+            category: row.category,
+            inputRmbPrice: row.inputRmbPrice,
+            outputRmbPrice: row.outputRmbPrice,
+            callRmbPrice: row.callRmbPrice,
+            cacheReadRmbPrice: row.cacheReadRmbPrice,
+            cacheWriteRmbPrice: row.cacheWriteRmbPrice,
+            minimumRmb: row.minimumRmb,
+            tiers: toJsonInput(row.tiers),
+            components: toJsonInput(row.components),
+            discountRate: 1,
+            contextWindow: 0,
+            maxOutputTokens: 0,
+            modalities: toJsonInput(modalityOf(row.category)),
+            endpoints: row.endpoints,
+            tags: [],
+            // 未核价的新模型先不上架，管理员在「模型广场」填好价格再开启，避免 0 元免费调用。
+            enabled: false,
+            sort: 0,
+            remark: 'AIPDD 拉取待核价',
+            createdBy: 'system',
+          },
+        });
+        added += 1;
+      }
+    } catch (error) {
+      pullError =
+        error instanceof Error ? error.message : '拉取 AIPDD 模型列表失败';
+    }
+    await this.prisma.auditLog
+      .create({
+        data: {
+          userId: 'system',
+          action: 'AIPDD_MODELS_SYNC',
+          detail: `seed created=${seed.created} updated=${seed.updated} disabled=${seed.disabled}; pulled=${pulled} added=${added}${pullError ? `; error=${pullError}` : ''}`,
+        },
+      })
+      .catch(() => undefined);
+    return { ...seed, pulled, added, pullError };
   }
 }

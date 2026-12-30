@@ -299,7 +299,7 @@ export function SettingsPanel() {
           <Input
             value={String(form.aiModel || "")}
             onChange={(event) => setForm({ ...form, aiModel: event.target.value })}
-            placeholder="例如 qwen3.8-max"
+            placeholder="例如 qwen4-max"
           />
         </label>
       </div>

@@ -736,6 +736,8 @@ const AGENT_ACTION_TEXT: Record<string, string> = {
   Lead_chat: "AI 对话",
   OpenApi_dataTableCreateRows: "批量新建数据表行",
   OpenApi_overseasCreate: "新建出口退税单",
+  OpenApi_crmLeads: "查询CRM线索",
+  OpenApi_crmCreateLead: "新建CRM线索",
   Rpa_createTasks: "批量新建任务",
   Rpa_paramsChat: "参数对话",
   // 本地 Chrome 插件 RPA（设备 + 会话 + 逐步回放）

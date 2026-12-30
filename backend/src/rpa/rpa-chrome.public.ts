@@ -8,6 +8,7 @@ import { BusinessException } from '../common/business.exception';
 import { findOperation } from '../mcp/mcp-catalog';
 import type { McpService } from '../mcp/mcp.service';
 import { toJsonObject } from '../shared/json-value';
+import { platformDefaultModels } from '../model-plaza/platform-defaults.service';
 import type { ChromeDevicePrincipal } from './chrome-device.service';
 
 /**
@@ -139,26 +140,46 @@ export function registerRpaChromePublic(
   app.post('/api/public/rpa-chrome/bootstrap', (c) =>
     handle(c, async (device) => {
       const user = await devices.currentUser(device);
-      const [catalog, settings] = await Promise.all([
-        services.rpaChrome.catalog.userCatalog(user),
-        devices.settingsOf(device.userId),
-      ]);
+      const [catalog, settings, textSlot, platformDefaults] = await Promise.all(
+        [
+          services.rpaChrome.catalog.userCatalog(user),
+          devices.settingsOf(device.userId),
+          services.prisma.contentModelSlot
+            .findUnique({
+              where: {
+                userId_mediaType: { userId: device.userId, mediaType: 'text' },
+              },
+            })
+            .catch(() => null),
+          platformDefaultModels(services.prisma).catch(
+            (): Record<string, string> => ({}),
+          ),
+        ],
+      );
       // 能力指纹回灌给侧边栏：面板展示「这台插件会什么」，插件也据此在本地先拦不支持的动作。
       const [caps, primitives] = await Promise.all([
         devices.deviceCaps(device.userId, device.clientId),
         devices.availablePrimitives(device.userId, device.clientId),
       ]);
+      const models = catalog.list
+        .filter((item) => item.available)
+        .map((item) => ({
+          key: item.modelKey,
+          label: item.displayName,
+          modelKey: item.modelKey,
+        }));
+      const availableKeys = new Set(models.map((item) => item.key));
+      // 默认模型：账号「模型设置 → 文本」优先，未配置时读取管理员「模型广场 → 默认模型」的文本默认；
+      // 只回当前可用列表里的模型，避免侧边栏选中一个不存在的项。
+      const defaultModelKey =
+        [text(textSlot?.model), text(platformDefaults.text)].find(
+          (candidate) => candidate && availableKeys.has(candidate),
+        ) || '';
       return {
-        models: catalog.list
-          .filter((item) => item.available)
-          .map((item) => ({
-            key: item.modelKey,
-            label: item.displayName,
-            modelKey: item.modelKey,
-          })),
+        models,
         balance: catalog.balance,
         rate: catalog.rate,
-        defaultModelKey: '',
+        defaultModelKey,
         limits: {
           maxSteps: settings.maxSteps,
           stepTimeoutSeconds: settings.stepTimeoutSeconds,

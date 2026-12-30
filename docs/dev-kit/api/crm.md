@@ -6,6 +6,8 @@
 
 | 操作 ID | 方法 | 路径 | 动作 | 读写 | 通道 | 路径参数 | 查询 | 请求体 | 响应 |
 |---|---|---|---|---|---|---|---|---|---|
+| `OpenApi_crmLeads` | GET | `/api/v1/crm/leads` | 查询CRM线索 | 读 | key(API Key) |  | page, pageSize, view, stage, keyword, poolId, ownerId |  | data |
+| `OpenApi_crmCreateLead` | POST | `/api/v1/crm/leads` | 新建CRM线索 | 写 | key(API Key) |  |  | name, contactName, phone, email, source, stage, ownerId, poolId, products, remark, custom | data |
 | `Crm_analyzeOpportunity` | POST | `/enterprise/crm/ai/analyze-opportunity` | AI商机分析 | 写 | session(会话) |  |  | opportunityId | data |
 | `Crm_aiCollectionDraft` | POST | `/enterprise/crm/ai/collection-draft` | AI催收草稿 | 写 | session(会话) |  |  | contractId, channel | data |
 | `Crm_aiDraftLead` | POST | `/enterprise/crm/ai/draft-lead` | AI识别线索 | 写 | session(会话) |  |  | text | data |

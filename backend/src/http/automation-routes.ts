@@ -303,6 +303,12 @@ export function registerAutomationRoutes(
         i.json,
       ),
 
+    // ---------- CRM（机器通道）：按 Key 所属账号的标准 CRM 线索接口 ----------
+    OpenApi_crmLeads: async (i) =>
+      ok(await c.openApiCrmController.leads(i.user, i.query)),
+    OpenApi_crmCreateLead: async (i) =>
+      ok(await c.openApiCrmController.createLead(i.user, i.json)),
+
     // ---------- RPA（界面侧） ----------
     Rpa_scripts: async (i) => c.rpaController.listScripts(i.user, i.query),
     Rpa_generateScript: async (i) =>

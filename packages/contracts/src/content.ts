@@ -244,6 +244,8 @@ export const contentModelCapabilitiesSchema = z.object({
   resolutions: z.array(z.string()),
   minDurationSeconds: z.number().optional(),
   maxDurationSeconds: z.number().optional(),
+  /** 模型单次请求可接收的输入图片数上限（含编辑时的源图）；未声明时不带这一项 */
+  maxInputImages: z.number().optional(),
 });
 
 export const contentModelSchema = z.object({

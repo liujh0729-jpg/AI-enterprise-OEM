@@ -19,6 +19,17 @@ import {
   HOMEPAGE_CUSTOM_ZIP_MAX_BYTES,
   type HomepageSettings,
 } from './homepage-settings.service';
+import { HomepageLeadService } from './homepage-lead.service';
+import {
+  homepageLeadSubmitSchema,
+  homepageLeadApiKeySchema,
+} from '@enterprise/contracts';
+import { RateWindow } from '../common/rate-window';
+import {
+  buildHomepageSampleZip,
+  HOMEPAGE_SAMPLE_ZIP_NAME,
+  HOMEPAGE_SAMPLE_ZIP_PATH,
+} from './homepage-sample';
 import { ExtensionEntryService } from './extension-entry.service';
 import type { ExtensionCatalogService } from './extension-catalog.service';
 import { ContactPageService } from './contact-page.service';
@@ -26,16 +37,27 @@ import { ContactPageService } from './contact-page.service';
 export class PlatformModule {
   readonly site: SiteSettingsService;
   readonly homepage: HomepageSettingsService;
+  /** 首页「留线索」板块：用后台配置的 ek_ API Key 写入该账号自己的 CRM。 */
+  readonly homepageLead: HomepageLeadService;
   readonly contact: ContactPageService;
   readonly extension: ExtensionEntryService;
   readonly catalog: ExtensionCatalogService;
   /** 站点素材上传要落系统资产台账（按管理员账号归属）。 */
   readonly services: Services;
+  /** 首页留线索公开提交的按 IP 限流（每分钟 20 次）。 */
+  readonly leadRate = new RateWindow(20, 60_000);
 
   constructor(services: Services) {
     this.services = services;
     this.site = new SiteSettingsService(services.prisma);
-    this.homepage = new HomepageSettingsService(services.prisma);
+    this.homepageLead = new HomepageLeadService(
+      services.prisma,
+      services.users,
+      services.controllers?.crmController?.leadsService,
+    );
+    this.homepage = new HomepageSettingsService(services.prisma, () =>
+      this.homepageLead.status(),
+    );
     this.contact = new ContactPageService(services.prisma);
     this.extension = new ExtensionEntryService(services.prisma, this.site);
     // 复用服务容器里的单例：派发链路（获客插件/分发）与后台管理必须看到同一份能力状态。
@@ -56,19 +78,61 @@ export function registerPlatformPublicRoutes(
     c.json(ok(await module.site.view())),
   );
   // 官网首页（静态落地页）的可编辑内容：未登录也要能读，缺失时返回内置默认。
+  // 公开视图不含 API Key 脱敏串，只回 apiKeyReady（是否已配置可用 Key）。
   app.get('/api/homepage', async (c) =>
-    c.json(ok(await module.homepage.view())),
+    c.json(ok(await module.homepage.viewPublic())),
   );
+  // 内置首页「留线索」板块表单提交（公开访客）：用后台配置的 ek_ API Key 写入该账号自己的 CRM。
+  app.post('/api/public/homepage/lead', async (c) => {
+    const ip = clientIp(c);
+    module.leadRate.consume(`homepage-lead:${ip}`, '提交太频繁，请稍后再试');
+    const parsed = homepageLeadSubmitSchema.safeParse(
+      await c.req.json().catch(() => null),
+    );
+    if (!parsed.success) {
+      const first = parsed.error.issues[0];
+      throw new BusinessException(
+        ErrorCode.BAD_REQUEST,
+        first?.message || '留资信息格式不正确',
+      );
+    }
+    const settings = await module.homepage.viewPublic();
+    const lead = await module.homepageLead.submit(
+      parsed.data,
+      settings.lead.source,
+      {
+        ip,
+        userAgent: c.req.header('user-agent') || '',
+      },
+    );
+    return c.json(ok({ received: true, id: lead.id }));
+  });
   // 联系我们（公开富文本页）：未登录访客可读。
   app.get('/api/contact-page', async (c) =>
     c.json(ok(await module.contact.view())),
   );
+  // 自定义 html 官网样例 zip 包下载（首页设置 → 自定义html官网 下方）：
+  // 现场生成含 index.html / assets / README 的最小可运行样例，供管理员参考结构与相对路径。
+  app.get(HOMEPAGE_SAMPLE_ZIP_PATH, () => {
+    const bytes = buildHomepageSampleZip();
+    return new Response(new Uint8Array(bytes), {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/zip',
+        'Content-Disposition': `attachment; filename="${HOMEPAGE_SAMPLE_ZIP_NAME}"`,
+        'Content-Length': String(bytes.length),
+        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'no-store',
+      },
+    });
+  });
   // 自定义 html 官网（首页设置 → 自定义html官网）：未登录访客直接读取 zip 解压后的静态文件。
   // 只读该目录，禁止目录穿越，元数据文件不可见；空路径与 `/` 落到入口文件。
   app.get('/api/public/homepage-site/*', async (c) => {
     const prefix = '/api/public/homepage-site/';
-    const relative = c.req.path.startsWith(prefix)
-      ? c.req.path.slice(prefix.length)
+    const requestPath = c.req.path;
+    const relative = requestPath.startsWith(prefix)
+      ? requestPath.slice(prefix.length)
       : '';
     const hit = relative
       ? module.homepage.readCustomSiteFile(relative)
@@ -81,15 +145,72 @@ export function registerPlatformPublicRoutes(
         headers: { 'Content-Type': 'text/plain; charset=utf-8' },
       });
     }
-    return new Response(new Uint8Array(hit.content), {
+    const contentType = homepageContentType(hit.filePath);
+    // 目录 / 裸路径请求没有文件名结尾，相对资源会解析到上一级：给 HTML 注入 <base href>
+    // 让 `assets/...` 回到官网根目录；直接请求 `index.html` 等文件时不注入，
+    // 保持页面内 `#锚点` 只滚动不跳转的原生行为。
+    const isDirectoryRequest = !relative || relative.endsWith('/');
+    const body =
+      contentType.startsWith('text/html') && isDirectoryRequest
+        ? injectBaseHref(
+            hit.content.toString('utf8'),
+            homepageBaseHref(requestPath, prefix),
+          )
+        : new Uint8Array(hit.content);
+    return new Response(body, {
       status: 200,
       headers: {
-        'Content-Type': homepageContentType(hit.filePath),
+        'Content-Type': contentType,
         'X-Content-Type-Options': 'nosniff',
         'Cache-Control': 'no-cache',
       },
     });
   });
+}
+
+/**
+ * 自定义官网页面的 `<base href>`：取所请求 HTML 所在目录（以 `/` 结尾）。
+ * 页面里的相对资源（`assets/css/...`）因此始终解析到 `/api/public/homepage-site/...`，
+ * 即使访客从 `/api/public/homepage-site`（无末尾斜杠）进入也不会把资源解析到上一级。
+ */
+function homepageBaseHref(requestPath: string, prefix: string): string {
+  const path = String(requestPath || '')
+    .split(/[?#]/)[0]
+    .replace(/\\/g, '/');
+  if (!path.startsWith(prefix)) return prefix;
+  const slash = path.lastIndexOf('/');
+  const dir = slash >= prefix.length - 1 ? path.slice(0, slash + 1) : prefix;
+  return dir.replace(/\/+$/, '/') || prefix;
+}
+
+/** 在 HTML 的 `<head>` 开头注入 `<base href>`；页面已自带 `<base>` 时原样返回。 */
+function injectBaseHref(html: string, baseHref: string): string {
+  if (/<base[\s>]/i.test(html)) return html;
+  const tag = `<base href="${baseHref
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')}"/>`;
+  const headOpen = /<head\b[^>]*>/i.exec(html);
+  if (headOpen) {
+    const at = headOpen.index + headOpen[0].length;
+    return `${html.slice(0, at)}${tag}${html.slice(at)}`;
+  }
+  const markdown = /<html\b[^>]*>/i.exec(html);
+  if (markdown) {
+    const at = markdown.index + markdown[0].length;
+    return `${html.slice(0, at)}<head>${tag}</head>${html.slice(at)}`;
+  }
+  return `${tag}${html}`;
+}
+
+/** 公开请求的来源 IP（经过反向代理时取第一个转发地址）。 */
+function clientIp(c: Context<ApiEnv>): string {
+  return (
+    (c.req.header('x-forwarded-for') || '').split(',')[0].trim() ||
+    c.req.header('x-real-ip') ||
+    '0.0.0.0'
+  );
 }
 
 /** 自定义官网静态文件的 Content-Type：按扩展名判定，未知类型按二进制下载不内联执行。 */
@@ -319,6 +440,38 @@ export function registerPlatformAdminRoutes(
     requireAdmin(userOf(c));
     const customSite = module.homepage.removeCustomSite();
     return json(c, customSite, '自定义官网已删除');
+  });
+
+  /** 首页设置 → 留线索：读取 CRM API Key 配置状态（只回脱敏值，永不回显明文）。 */
+  app.get('/enterprise/admin/homepage/lead-key', async (c) => {
+    requireAdmin(userOf(c));
+    return json(c, await module.homepageLead.status());
+  });
+  /** 首页设置 → 留线索：保存（或传入空串清除）CRM API Key，保存前校验是有效的 ACTIVE ek_ Key。 */
+  app.put('/enterprise/admin/homepage/lead-key', async (c) => {
+    requireAdmin(userOf(c));
+    const body = homepageLeadApiKeySchema.parse(await c.req.json());
+    if (!body.apiKey) {
+      return json(
+        c,
+        await module.homepageLead.clearApiKey(),
+        'CRM API Key 已清除',
+      );
+    }
+    return json(
+      c,
+      await module.homepageLead.saveApiKey(body.apiKey),
+      'CRM API Key 已保存',
+    );
+  });
+  /** 首页设置 → 留线索：清除已配置的 CRM API Key。 */
+  app.delete('/enterprise/admin/homepage/lead-key', async (c) => {
+    requireAdmin(userOf(c));
+    return json(
+      c,
+      await module.homepageLead.clearApiKey(),
+      'CRM API Key 已清除',
+    );
   });
 
   // ---------- 联系我们（系统设置 → 联系我们页签；公开页 /contact） ----------

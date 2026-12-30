@@ -454,6 +454,7 @@ import { CrmApprovalService } from '../crm/crm.approval.service';
 import { CrmReportService } from '../crm/crm.report.service';
 import { CrmAiService } from '../crm/crm.ai.service';
 import { CrmController } from '../crm/crm.controller';
+import { OpenApiCrmController } from '../crm/crm.open.controller';
 import { TencentQidianCrypto } from '../tencent-qidian/tp-crypto';
 import { TencentQidianService } from '../tencent-qidian/tp.service';
 import { TencentQidianController } from '../tencent-qidian/tp.controller';
@@ -2586,6 +2587,7 @@ export function createServices() {
     crmReportService,
     crmAiService,
   );
+  const openApiCrmController = new OpenApiCrmController(crmLeadService);
   // HRM 组织口径：企点客户导入要判断 SCRM 同步源，与 SCRM 共用同一套组织归属。
   const tencentQidianService = new TencentQidianService(
     prismaService,
@@ -4633,6 +4635,7 @@ export function createServices() {
       taxController,
       dataTableController,
       dataTableOpenController,
+      openApiCrmController,
       dataTableFeishuController,
       rpaController,
       rpaOpenController,

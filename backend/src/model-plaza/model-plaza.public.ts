@@ -10,6 +10,7 @@ import { httpRequest, TransportError } from '../http/transport';
 import { isLocalApiKey, parseLocalApiKey } from './localapi';
 import {
   platformBudget,
+  platformDefaultModels,
   readPlatformDefaults,
 } from './platform-defaults.service';
 import {
@@ -652,12 +653,19 @@ export function registerModelPlazaPublic(
     // 同时附 AIPDD 文档的 aipdd 元数据（kind/endpoint/pricing/display_name），
     // 让按 aipdd.kind 自动选择模型的客户端（如 AWBotDSH）能正确识别图片/视频/音频模型。
     if (method === 'GET' && path === '/v1/models') {
-      const rows = await services.prisma.modelCatalog.findMany({
-        where: { enabled: true },
-        orderBy: [{ sort: 'desc' }, { id: 'asc' }],
-      });
+      const [rows, platformDefaults] = await Promise.all([
+        services.prisma.modelCatalog.findMany({
+          where: { enabled: true },
+          orderBy: [{ sort: 'desc' }, { id: 'asc' }],
+        }),
+        platformDefaultModels(services.prisma).catch(
+          (): Record<string, string> => ({}),
+        ),
+      ]);
       return c.json({
         object: 'list',
+        // 管理员在「模型广场 → 默认模型」配置的各能力默认模型；用户未设置分类默认时可直接采用。
+        platform_defaults: platformDefaults,
         data: rows.map((row) => ({
           id: row.modelKey,
           object: 'model',

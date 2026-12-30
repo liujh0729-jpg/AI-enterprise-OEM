@@ -54,6 +54,7 @@ function build(
     upstreamOfTask?: jest.Mock;
     aipddCredentials?: jest.Mock;
     row?: Record<string, unknown>;
+    platformConfig?: Record<string, unknown>;
   } = {},
 ) {
   const catalogRow = { ...modelRow, ...(options.row ?? {}) };
@@ -132,6 +133,19 @@ function build(
       modelCatalog: {
         findFirst: jest.fn(async () => catalogRow),
         findMany: jest.fn(async () => [catalogRow]),
+      },
+      systemSetting: {
+        findUnique: jest.fn(async ({ where }: { where: { key: string } }) =>
+          where.key === 'model_platform_defaults' && options.platformConfig
+            ? { key: where.key, value: JSON.stringify(options.platformConfig) }
+            : null,
+        ),
+      },
+      modelUpstream: {
+        findUnique: jest.fn(async () => ({
+          enabled: true,
+          keyCipher: 'cipher',
+        })),
       },
     },
   });
@@ -362,6 +376,23 @@ describe('模型广场对外网关 · AIPDD 协议对齐', () => {
         '/systemone',
       ],
     });
+  });
+
+  it('模型列表附带平台默认模型 platform_defaults，供其它端口读取', async () => {
+    const { app } = build({
+      row: { upstreamId: 5 },
+      platformConfig: {
+        enabled: true,
+        models: { image: { catalogId: 1, modelKey: 'demo-image' } },
+        limits: { perCallPoints: 0, dailyPoints: 0, monthlyPoints: 0 },
+      },
+    });
+    const res = await app.request('/v1/models', { headers: auth });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      platform_defaults: Record<string, string>;
+    };
+    expect(body.platform_defaults).toEqual({ image: 'demo-image' });
   });
 
   it('Idempotency-Key 原样转发给上游', async () => {

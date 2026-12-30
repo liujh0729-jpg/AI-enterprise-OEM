@@ -38,7 +38,7 @@
 | `connections` | 达人建联 | 10 | `connections.md` |
 | `content` | 内容创作与 Agent | 100 | `content.md` |
 | `contracts` | 签约管理 | 18 | `contracts.md` |
-| `crm` | CRM | 155 | `crm.md` |
+| `crm` | CRM | 157 | `crm.md` |
 | `data-tables` | 多维表格 | 38 | `data-tables.md` |
 | `digital-human` | digital-human | 64 | `digital-human.md` |
 | `distribution` | 多平台内容分发 | 9 | `distribution.md` |

@@ -92,7 +92,32 @@ export function homepageCustomSiteDir(): string {
 export class HomepageSettingsService {
   static readonly KEY = 'homepage_settings';
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    /** 留线索 API Key 的可用状态（由 HomepageLeadService 提供）；未注入时按未配置处理。 */
+    private readonly leadStatus?: () => Promise<{
+      configured: boolean;
+      masked: string;
+    }>,
+  ) {}
+
+  /** 把留线索 API Key 状态补进首页设置；公开读取时不暴露脱敏串。 */
+  private async withLeadStatus(
+    settings: HomepageSettings,
+    options: { publicView?: boolean } = {},
+  ): Promise<HomepageSettings> {
+    const status = this.leadStatus
+      ? await this.leadStatus()
+      : { configured: false, masked: '' };
+    return {
+      ...settings,
+      lead: {
+        ...settings.lead,
+        apiKeyReady: status.configured,
+        apiKeyMasked: options.publicView ? '' : status.masked,
+      },
+    };
+  }
 
   /** 磁盘上的自定义官网状态；`fileCount` 与 `uploadedAt` 以落盘结果为准，不信任库内值。 */
   private readCustomMeta(): CustomSiteMeta | null {
@@ -138,6 +163,21 @@ export class HomepageSettingsService {
   }
 
   async view(): Promise<HomepageSettings> {
+    const base = await this.readSettings();
+    return this.withLeadStatus(base);
+  }
+
+  /**
+   * 公开读取（GET /api/homepage）：与后台视图同形，但不返回 API Key 的脱敏串，
+   * 只保留 apiKeyReady 供首页决定是否允许提交。
+   * @returns 前台可读的首页设置。
+   */
+  async viewPublic(): Promise<HomepageSettings> {
+    const base = await this.readSettings();
+    return this.withLeadStatus(base, { publicView: true });
+  }
+
+  private async readSettings(): Promise<HomepageSettings> {
     const row = await this.prisma.systemSetting.findUnique({
       where: { key: HomepageSettingsService.KEY },
     });
@@ -166,7 +206,7 @@ export class HomepageSettingsService {
       },
       update: { value: JSON.stringify(next) },
     });
-    return this.withCustomSite(next);
+    return this.withLeadStatus(this.withCustomSite(next));
   }
 
   /**
@@ -245,13 +285,17 @@ export class HomepageSettingsService {
       return null;
     const target = resolve(dir, decoded);
     if (target === dir || !target.startsWith(dir + sep)) return null;
-    try {
-      const stat = statSync(target);
-      if (!stat.isFile()) return null;
-      return { filePath: target, content: readFileSync(target) };
-    } catch {
-      return null;
+    // 目录路径（带末尾斜杠或实际是目录）落到该目录下的 index.html
+    const direct = readFileIfFile(target);
+    if (direct) return direct;
+    if (decoded.endsWith('/') || isDirectory(target)) {
+      const fallback = resolve(target, 'index.html');
+      if (fallback.startsWith(dir + sep)) {
+        const file = readFileIfFile(fallback);
+        if (file) return file;
+      }
     }
+    return null;
   }
 
   private normalize(input: HomepageSettingsInput): HomepageSettings {
@@ -266,6 +310,7 @@ export class HomepageSettingsService {
     const steps: DeepPartial<HomepageSettings['steps']> = input.steps ?? {};
     const faq: DeepPartial<HomepageSettings['faq']> = input.faq ?? {};
     const cta: DeepPartial<HomepageSettings['cta']> = input.cta ?? {};
+    const lead: DeepPartial<HomepageSettings['lead']> = input.lead ?? {};
     const footer: DeepPartial<HomepageSettings['footer']> = input.footer ?? {};
     const sections: DeepPartial<HomepageSettings['sections']> =
       input.sections ?? {};
@@ -362,6 +407,14 @@ export class HomepageSettingsService {
         primaryLabel: text(cta.primaryLabel, d.cta.primaryLabel, 16),
         secondaryLabel: text(cta.secondaryLabel, d.cta.secondaryLabel, 16),
       },
+      lead: {
+        title: text(lead.title, d.lead.title, 80),
+        subtitle: text(lead.subtitle, d.lead.subtitle, 160),
+        successText: text(lead.successText, d.lead.successText, 160),
+        source: text(lead.source, d.lead.source, 60),
+        apiKeyReady: false,
+        apiKeyMasked: '',
+      },
       footer: {
         slogan: text(footer.slogan, d.footer.slogan, 120),
         copyright: text(footer.copyright, d.footer.copyright, 160),
@@ -373,8 +426,30 @@ export class HomepageSettingsService {
         steps: flag(sections.steps, d.sections.steps),
         faq: flag(sections.faq, d.sections.faq),
         cta: flag(sections.cta, d.sections.cta),
+        lead: flag(sections.lead, d.sections.lead),
       },
     };
+  }
+}
+
+/** 读取命中路径：只有普通文件才返回内容，缺失 / 目录 / 无权限都返回 null。 */
+function readFileIfFile(filePath: string): {
+  filePath: string;
+  content: Buffer;
+} | null {
+  try {
+    if (!statSync(filePath).isFile()) return null;
+    return { filePath, content: readFileSync(filePath) };
+  } catch {
+    return null;
+  }
+}
+
+function isDirectory(dirPath: string): boolean {
+  try {
+    return statSync(dirPath).isDirectory();
+  } catch {
+    return false;
   }
 }
 

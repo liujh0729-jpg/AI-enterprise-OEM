@@ -7,6 +7,47 @@ export type HttpOptions = Omit<RequestInit, "body"> & {
   responseType?: "json" | "blob" | "text" | "empty";
 };
 export type HttpResult<T> = { data: T; headers: Headers; status: number };
+
+/**
+ * 服务端组件（RSC / SSR）直连后端的基地址：
+ * 与 next.config.ts 的 rewrites 同口径，默认本机 127.0.0.1:1690（Docker 里为 http://api:1690）。
+ * 只在服务端执行，不会打进浏览器包。
+ */
+export function serverBackendBase(): string {
+  return (process.env.BACKEND_URL || "http://127.0.0.1:1690").replace(/\/+$/, "");
+}
+
+/**
+ * 服务端读取公开 GET 接口（用于 RSC 首屏直出，不带 Cookie、不参与登录态）：
+ * 走与浏览器相同的统一信封解析；失败或响应不符合契约时返回 null，由调用方回落默认值。
+ */
+export async function serverGetJson<T>(
+  path: string,
+  schema: z.ZodType<T>,
+  options: { timeoutMs?: number } = {},
+): Promise<T | null> {
+  const timeoutMs = options.timeoutMs ?? 5000;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(`${serverBackendBase()}${path}`, {
+      headers: { accept: "application/json" },
+      cache: "no-store",
+      signal: controller.signal,
+    });
+    if (!response.ok) return null;
+    const payload: unknown = await response.json();
+    const envelope = envelopeSchema.safeParse(payload);
+    if (!envelope.success || envelope.data.code !== 0) return null;
+    const parsed = schema.safeParse(envelope.data.data);
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 let privateRequests = new AbortController();
 export function cancelSessionRequests() {
   privateRequests.abort();

@@ -197,6 +197,13 @@ curl "${apiBase}/api/v1/..." \\
 curl "${apiBase}/api/backend/enterprise/..." \\
   -H "Authorization: Bearer <本站登录令牌>"
 
+# ③ CRM 线索 API（机器通道，任意语言 / 纯 JS 均可调用，线索归属 Key 所属账号自己的 CRM）
+#    新建线索：POST /api/v1/crm/leads    查询线索：GET /api/v1/crm/leads
+curl "${apiBase}/api/v1/crm/leads" \\
+  -H "x-api-key: ${MCP_API_KEY_PREFIX}你的Key" \\
+  -H "Content-Type: application/json" \\
+  -d '{"name":"云茶商贸","contactName":"李总","phone":"13800138000","source":"官网留资","custom":{"industry":"tea"}}'
+
 # 统一响应信封
 { "code": 0, "message": "ok", "data": ... }
 

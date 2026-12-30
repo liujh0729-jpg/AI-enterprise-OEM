@@ -10,18 +10,31 @@ const mocks = vi.hoisted(() => ({
   adminSave: vi.fn(),
   adminUploadCustomSite: vi.fn(),
   adminRemoveCustomSite: vi.fn(),
+  adminLeadKeyStatus: vi.fn(),
+  adminSaveLeadKey: vi.fn(),
+  adminClearLeadKey: vi.fn(),
 }));
 
-vi.mock("@/api/homepage", () => ({
-  homepageApi: {
-    adminGet: (...args: unknown[]) => mocks.adminGet(...args),
-    adminSave: (...args: unknown[]) => mocks.adminSave(...args),
-    adminUploadCustomSite: (...args: unknown[]) =>
-      mocks.adminUploadCustomSite(...args),
-    adminRemoveCustomSite: (...args: unknown[]) =>
-      mocks.adminRemoveCustomSite(...args),
-  },
-}));
+vi.mock("@/api/homepage", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/api/homepage")>();
+  return {
+    ...actual,
+    homepageApi: {
+      adminGet: (...args: unknown[]) => mocks.adminGet(...args),
+      adminSave: (...args: unknown[]) => mocks.adminSave(...args),
+      adminUploadCustomSite: (...args: unknown[]) =>
+        mocks.adminUploadCustomSite(...args),
+      adminRemoveCustomSite: (...args: unknown[]) =>
+        mocks.adminRemoveCustomSite(...args),
+      adminLeadKeyStatus: (...args: unknown[]) =>
+        mocks.adminLeadKeyStatus(...args),
+      adminSaveLeadKey: (...args: unknown[]) =>
+        mocks.adminSaveLeadKey(...args),
+      adminClearLeadKey: (...args: unknown[]) =>
+        mocks.adminClearLeadKey(...args),
+    },
+  };
+});
 
 vi.mock("@/lib/session", () => ({
   useSession: () => ({
@@ -64,6 +77,13 @@ describe("HomepageSettingsTab 首页模式", () => {
     mocks.adminSave.mockReset();
     mocks.adminUploadCustomSite.mockReset();
     mocks.adminRemoveCustomSite.mockReset();
+    mocks.adminLeadKeyStatus.mockReset();
+    mocks.adminLeadKeyStatus.mockResolvedValue({
+      configured: false,
+      masked: "",
+    });
+    mocks.adminSaveLeadKey.mockReset();
+    mocks.adminClearLeadKey.mockReset();
   });
 
   it("默认界面展示两种模式选项与内置配置区；选择自定义html官网后显示 zip 上传区并隐藏内置配置", async () => {
@@ -81,10 +101,16 @@ describe("HomepageSettingsTab 首页模式", () => {
     expect(screen.getByText("自定义html官网")).toBeTruthy();
     expect(screen.getByText("首屏 Hero")).toBeTruthy();
     expect(screen.queryByText("上传官网 zip 包")).toBeNull();
+    expect(screen.queryByText("下载样例 zip 包")).toBeNull();
 
     fireEvent.click(screen.getByLabelText("自定义html官网"));
     await waitFor(() => expect(screen.getByText("上传官网 zip 包")).toBeTruthy());
     expect(screen.queryByText("首屏 Hero")).toBeNull();
+    // 自定义html官网模式下提供样例 zip 包下载
+    const sample = screen.getByText("下载样例 zip 包").closest("a");
+    expect(sample?.getAttribute("href")).toBe(
+      "/api/public/homepage-site-sample.zip",
+    );
   });
 
   it("已上传 zip 时显示文件信息、重新上传 / 删除 / 预览按钮，并调用上传接口", async () => {
@@ -111,7 +137,10 @@ describe("HomepageSettingsTab 首页模式", () => {
     await waitFor(() => expect(screen.getByText(/site\.zip/)).toBeTruthy());
     expect(screen.getByText("重新上传 zip 包")).toBeTruthy();
     expect(screen.getByText("删除已上传官网")).toBeTruthy();
-    expect(screen.getByText("预览自定义官网")).toBeTruthy();
+    const preview = screen.getByText("预览自定义官网").closest("a");
+    expect(preview?.getAttribute("href")).toBe(
+      "/api/public/homepage-site/index.html",
+    );
 
     const input = document.querySelector('input[type="file"]') as HTMLInputElement;
     expect(input).toBeTruthy();
@@ -227,5 +256,41 @@ describe("HomepageSettingsTab 首页模式", () => {
     await waitFor(() =>
       expect(mocks.adminRemoveCustomSite).toHaveBeenCalledTimes(1),
     );
+  });
+
+  it("留线索折叠面板：未配置时提示先配置 API Key，保存 Key 调用接口并显示脱敏值", async () => {
+    mocks.adminGet.mockResolvedValue(settingsOf());
+    mocks.adminLeadKeyStatus
+      .mockResolvedValueOnce({ configured: false, masked: "" })
+      .mockResolvedValue({ configured: true, masked: "ek_26a****0997" });
+    mocks.adminSaveLeadKey.mockResolvedValue({
+      configured: true,
+      masked: "ek_26a****0997",
+    });
+    renderTab();
+    await waitFor(() => expect(mocks.adminGet).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(mocks.adminLeadKeyStatus).toHaveBeenCalledTimes(1),
+    );
+
+    fireEvent.click(screen.getAllByText("留线索（CRM 线索收集）")[0]);
+    expect(
+      await screen.findByText("CRM API Key 未配置"),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(/未配置 API Key 时，前台首页「留线索」会提示先配置/),
+    ).toBeTruthy();
+
+    const input = screen.getByPlaceholderText("填写 ek_ 开头的 CRM API Key");
+    fireEvent.change(input, {
+      target: { value: "ek_26a67dcca8ee3e9061f739c83262236a15bba49a648f0997" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存 CRM API Key" }));
+    await waitFor(() => expect(mocks.adminSaveLeadKey).toHaveBeenCalledTimes(1));
+    expect(mocks.adminSaveLeadKey).toHaveBeenCalledWith(
+      "ek_26a67dcca8ee3e9061f739c83262236a15bba49a648f0997",
+    );
+    expect(await screen.findByText("CRM API Key 已配置")).toBeTruthy();
+    expect(screen.getByText("ek_26a****0997")).toBeTruthy();
   });
 });
