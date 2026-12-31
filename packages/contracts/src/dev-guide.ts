@@ -51,6 +51,14 @@ export const DEV_KIT_SKILLS = {
       "提交前自检：令牌隔离、顾客态双条件、网络出口唯一，以及必跑的架构守卫与未验证项报告。",
     zipFile: "enterprise-review-v1.0.0.zip",
   },
+  "enterprise-web-deploy": {
+    slug: "enterprise-web-deploy",
+    version: "1.0.0",
+    title: "本系统 Web 项目部署",
+    description:
+      "部署平台服务端（Web + api + 数据库 + Nginx + 必需 awbot-remote），支持 4 核 4G 最小化部署；GEO worker、coturn、upgrade-agent 为非必选服务。覆盖源码生产部署、Docker Compose、首次建表、管理员初始化、systemd、Nginx、健康检查与备份迁移升级；不部署 AWBotDSH 与安卓客户端。",
+    zipFile: "enterprise-web-deploy-v1.0.0.zip",
+  },
 } as const;
 
 export type DevKitSkillKey = keyof typeof DEV_KIT_SKILLS;

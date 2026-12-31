@@ -35,6 +35,7 @@ pnpm check:architecture
 - `enterprise-contract`：新增 / 修改契约端点的标准动作。
 - `enterprise-miniapp`：新增小程序 / 新终端的标准动作。
 - `enterprise-review`：提交前自检（三条红线 + 全量守卫）。
+- `enterprise-web-deploy`：部署 Web 平台与 awbot-remote，支持 4C4G 最小化部署，GEO worker / coturn / upgrade-agent 可选。
 
 技能正文在 `docs/dev-kit/skills/`，安装副本在 `.agents/skills/` 与 `.claude/skills/`。
 

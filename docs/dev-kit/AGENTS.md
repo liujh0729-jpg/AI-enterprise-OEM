@@ -72,3 +72,4 @@ pnpm typecheck && pnpm lint && pnpm check:architecture
 - `enterprise-contract` — 新增或修改契约端点、错误码时的标准动作。
 - `enterprise-miniapp` — 新增小程序 / 新终端的标准动作与公共 core 复用。
 - `enterprise-review` — 提交前自检：三条红线 + `check-architecture` 全量核对。
+- `enterprise-web-deploy` — 部署 Web 平台与 awbot-remote，支持 4C4G 最小化部署；GEO worker / coturn / upgrade-agent 可选，不含 AWBotDSH 与安卓客户端。
